@@ -1,5 +1,6 @@
 export default {
   index: "Rust API Overview",
-  database: "Database and Connection",
+  database: "Database",
+  connection: "Connection",
   query_result: "Query Results",
 };

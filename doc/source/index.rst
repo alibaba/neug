@@ -105,6 +105,7 @@ NeuG documentation
    :hidden:
 
    reference/rust_api/database
+   reference/rust_api/connection
    reference/rust_api/query_result
    reference/c_api/database
    reference/c_api/connection

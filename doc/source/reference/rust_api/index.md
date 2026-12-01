@@ -88,7 +88,8 @@ The result owns its data, so the example can read it after closing the database.
 
 | Reference | What it covers |
 | --- | --- |
-| [Database and connection](database.md) | Database options, parameterized queries, transactions, and named Cypher projections. |
+| [Database](database.md) | Open, configure, and close an embedded database. |
+| [Connection](connection.md) | Parameterized queries, transactions, and named Cypher projections. |
 | [Query results](query_result.md) | Typed and nullable values, borrowed data, result formatting, and errors. |
 
 The [crate API documentation](https://docs.rs/neug) lists the public types and method signatures for published versions.
