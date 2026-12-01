@@ -14,7 +14,10 @@ mod result;
 mod sys;
 mod value;
 
-pub use database::{Connection, Database, Transaction, TransactionMode, version};
+pub use database::{
+    AccessMode, BufferStrategy, Connection, Database, DatabaseConfig, Transaction, TransactionMode,
+    init_logging, version,
+};
 pub use error::{Error, Result, StatusCode};
 pub use params::{Param, Params};
 pub use projection::{NodeProjection, RelationshipProjection};

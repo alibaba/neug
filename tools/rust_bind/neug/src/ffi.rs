@@ -61,6 +61,17 @@ pub(crate) fn handle<T>(
     ))
 }
 
+pub(crate) fn owned_text(
+    call: impl FnOnce(*mut *mut sys::neug_string, *mut *mut sys::neug_error) -> sys::neug_status,
+) -> Result<String> {
+    let mut raw = handle(call)?.as_ptr();
+    // SAFETY: raw is owned here and C keeps this view valid until destroy.
+    let result = unsafe { text(sys::neug_string_data(raw), &raw) }.map(str::to_owned);
+    // SAFETY: result has copied the text, and raw is the original C handle.
+    unsafe { sys::neug_string_destroy(&mut raw) };
+    result
+}
+
 /// The C view must refer to immutable initialized bytes owned by `owner`.
 unsafe fn bytes<T>(view: sys::neug_string_view, _owner: &T) -> Result<&[u8]> {
     if view.size == 0 {

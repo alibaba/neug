@@ -108,11 +108,17 @@ fn find_lite_build(build: &Path, link_name: &str, runtime_name: &str) -> (PathBu
 }
 
 fn check_header(path: &Path) {
+    let header = read_text(path);
     assert!(
-        read_text(path).lines().any(|line| {
+        header.lines().any(|line| {
             line.split_whitespace()
                 .eq(["#define", "NEUG_C_API_VERSION", "1"])
         }),
         "Expected C ABI 1 in the NeuG C API header"
+    );
+    assert!(
+        header.contains("neug_query_with_mode(") && header.contains("neug_value_format_date("),
+        "Expected the extended NeuG C API in {}. Use the Lite SDK for the crate release or a current Lite build.",
+        path.display()
     );
 }

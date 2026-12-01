@@ -12,6 +12,50 @@ pub fn version() -> Result<&'static str> {
         .map_err(Error::Utf8)
 }
 
+/// Initializes process-wide NeuG logging. If the host already initialized
+/// logging, its configuration takes precedence. The first call sets verbosity.
+pub fn init_logging(verbose: bool) -> Result<()> {
+    // SAFETY: C serializes initialization and accepts exactly 0 or 1.
+    ffi::status(|error| unsafe { sys::neug_init_logging(u8::from(verbose), error) })
+}
+
+/// Storage buffer strategy for an embedded database.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BufferStrategy {
+    #[default]
+    InMemory,
+    SyncToFile,
+    HugePagePreferred,
+}
+
+/// Configuration for an embedded database. Defaults match the NeuG C API.
+#[derive(Clone, Debug)]
+pub struct DatabaseConfig<'a> {
+    /// An empty planner lets NeuG use its default.
+    pub planner: &'a str,
+    /// Zero selects hardware concurrency.
+    pub max_threads: u32,
+    pub read_only: bool,
+    pub checkpoint_on_close: bool,
+    pub auto_load_extension: bool,
+    pub wal_sync_full: bool,
+    pub buffer_strategy: BufferStrategy,
+}
+
+impl Default for DatabaseConfig<'_> {
+    fn default() -> Self {
+        Self {
+            planner: "",
+            max_threads: 1,
+            read_only: false,
+            checkpoint_on_close: true,
+            auto_load_extension: false,
+            wal_sync_full: false,
+            buffer_strategy: BufferStrategy::InMemory,
+        }
+    }
+}
+
 /// An embedded database. Open connections borrow this database.
 #[derive(Debug)]
 pub struct Database {
@@ -26,15 +70,25 @@ impl Database {
 
     /// Opens or creates a persistent database in a UTF-8 directory path.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_directory(path.as_ref(), false)
+        Self::open_raw(Self::directory(path.as_ref())?, false)
     }
 
     /// Opens a checkpointed database in read-only mode.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_directory(path.as_ref(), true)
+        Self::open_raw(Self::directory(path.as_ref())?, true)
     }
 
-    fn open_directory(path: &Path, read_only: bool) -> Result<Self> {
+    /// Opens or creates a persistent database with the given configuration.
+    pub fn open_with_config(path: impl AsRef<Path>, config: &DatabaseConfig<'_>) -> Result<Self> {
+        Self::open_configured(Self::directory(path.as_ref())?, config)
+    }
+
+    /// Opens a temporary database with the given configuration.
+    pub fn temporary_with_config(config: &DatabaseConfig<'_>) -> Result<Self> {
+        Self::open_configured("", config)
+    }
+
+    fn directory(path: &Path) -> Result<&str> {
         let path = path
             .to_str()
             .ok_or(Error::InvalidInput("database path must be UTF-8"))?;
@@ -43,7 +97,7 @@ impl Database {
                 "expected a database directory; use Database::temporary() for a temporary database",
             ));
         }
-        Self::open_raw(path, read_only)
+        Ok(path)
     }
 
     fn open_raw(path: &str, read_only: bool) -> Result<Self> {
@@ -54,6 +108,31 @@ impl Database {
         options.read_only = u8::from(read_only);
         // SAFETY: options and its path are valid until open returns; C copies the path.
         let raw = ffi::handle(|out, error| unsafe { sys::neug_db_open(&options, out, error) })?;
+        Ok(Self { raw: Some(raw) })
+    }
+
+    fn open_configured(path: &str, config: &DatabaseConfig<'_>) -> Result<Self> {
+        let max_threads = i32::try_from(config.max_threads)
+            .map_err(|_| Error::InvalidInput("max_threads must fit in a signed 32-bit integer"))?;
+        let mut options = sys::neug_db_config::default();
+        // SAFETY: options is writable and has the layout of the C configuration.
+        unsafe { sys::neug_db_config_init(&mut options) };
+        options.path = ffi::input(path.as_bytes());
+        options.planner = ffi::input(config.planner.as_bytes());
+        options.max_thread_num = max_threads;
+        options.read_only = u8::from(config.read_only);
+        options.checkpoint_on_close = u8::from(config.checkpoint_on_close);
+        options.auto_load_extension = u8::from(config.auto_load_extension);
+        options.wal_sync_full = u8::from(config.wal_sync_full);
+        options.buffer_strategy = match config.buffer_strategy {
+            BufferStrategy::InMemory => sys::NEUG_BUFFER_IN_MEMORY as u8,
+            BufferStrategy::SyncToFile => sys::NEUG_BUFFER_SYNC_TO_FILE as u8,
+            BufferStrategy::HugePagePreferred => sys::NEUG_BUFFER_HUGE_PAGE_PREFERRED as u8,
+        };
+        // SAFETY: the configuration and both strings live until C copies them.
+        let raw = ffi::handle(|out, error| unsafe {
+            sys::neug_db_open_with_config(&options, out, error)
+        })?;
         Ok(Self { raw: Some(raw) })
     }
 
@@ -123,6 +202,26 @@ pub enum TransactionMode {
     ReadWrite,
 }
 
+/// The access mode NeuG should use for a Cypher query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessMode {
+    Read,
+    Insert,
+    Update,
+    Schema,
+}
+
+impl AccessMode {
+    fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Self::Read => b"read",
+            Self::Insert => b"insert",
+            Self::Update => b"update",
+            Self::Schema => b"schema",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransactionState {
     Idle,
@@ -142,12 +241,30 @@ pub struct Connection<'db> {
 impl<'db> Connection<'db> {
     pub fn query(&mut self, cypher: &str) -> Result<QueryResult> {
         self.require_idle()?;
-        self.run_query(cypher, None)
+        self.run_query(cypher, None, None)
     }
 
     pub fn query_with(&mut self, cypher: &str, params: &Params) -> Result<QueryResult> {
         self.require_idle()?;
-        self.run_query(cypher, Some(params))
+        self.run_query(cypher, None, Some(params))
+    }
+
+    /// Runs a query with an explicit access mode. Parameters may include NaN
+    /// and infinities when the query declares a floating-point type.
+    pub fn query_with_mode(
+        &mut self,
+        cypher: &str,
+        mode: AccessMode,
+        params: Option<&Params>,
+    ) -> Result<QueryResult> {
+        self.require_idle()?;
+        self.run_query(cypher, Some(mode), params)
+    }
+
+    /// Returns the database schema visible to this connection as owned JSON.
+    pub fn schema_json(&self) -> Result<String> {
+        self.require_idle()?;
+        self.read_schema_json()
     }
 
     pub fn execute(&mut self, cypher: &str) -> Result<()> {
@@ -235,18 +352,40 @@ impl<'db> Connection<'db> {
         }
     }
 
-    fn run_query(&mut self, cypher: &str, params: Option<&Params>) -> Result<QueryResult> {
+    fn read_schema_json(&self) -> Result<String> {
         let raw = self.handle()?;
-        let json = params.map(Params::to_json).transpose()?.unwrap_or_default();
-        // SAFETY: raw is live and both input views remain valid for the synchronous call.
+        // SAFETY: this connection is live, and C returns an owned string.
+        ffi::owned_text(|out, error| unsafe {
+            sys::neug_connection_get_schema(raw.as_ptr(), out, error)
+        })
+    }
+
+    fn run_query(
+        &mut self,
+        cypher: &str,
+        mode: Option<AccessMode>,
+        params: Option<&Params>,
+    ) -> Result<QueryResult> {
+        let raw = self.handle()?;
+        let json = params
+            .map(|params| params.to_json(mode.is_some()))
+            .transpose()?
+            .unwrap_or_default();
+        let query = ffi::input(cypher.as_bytes());
+        let parameters = ffi::input(&json);
+        // SAFETY: raw is live and all input views remain valid for the synchronous call.
         let result = ffi::handle(|out, error| unsafe {
-            sys::neug_query(
-                raw.as_ptr(),
-                ffi::input(cypher.as_bytes()),
-                ffi::input(&json),
-                out,
-                error,
-            )
+            match mode {
+                Some(mode) => sys::neug_query_with_mode(
+                    raw.as_ptr(),
+                    query,
+                    ffi::input(mode.as_bytes()),
+                    parameters,
+                    out,
+                    error,
+                ),
+                None => sys::neug_query(raw.as_ptr(), query, parameters, out, error),
+            }
         });
         if result.is_err() && self.state == TransactionState::Active {
             self.state = TransactionState::RollbackOnly;
@@ -306,12 +445,29 @@ pub struct Transaction<'conn, 'db> {
 impl Transaction<'_, '_> {
     pub fn query(&mut self, cypher: &str) -> Result<QueryResult> {
         self.connection.require_active()?;
-        self.connection.run_query(cypher, None)
+        self.connection.run_query(cypher, None, None)
     }
 
     pub fn query_with(&mut self, cypher: &str, params: &Params) -> Result<QueryResult> {
         self.connection.require_active()?;
-        self.connection.run_query(cypher, Some(params))
+        self.connection.run_query(cypher, None, Some(params))
+    }
+
+    /// Runs a query with an explicit access mode within this transaction.
+    pub fn query_with_mode(
+        &mut self,
+        cypher: &str,
+        mode: AccessMode,
+        params: Option<&Params>,
+    ) -> Result<QueryResult> {
+        self.connection.require_active()?;
+        self.connection.run_query(cypher, Some(mode), params)
+    }
+
+    /// Returns owned schema JSON including uncommitted changes visible here.
+    pub fn schema_json(&self) -> Result<String> {
+        self.connection.require_active()?;
+        self.connection.read_schema_json()
     }
 
     pub fn execute(&mut self, cypher: &str) -> Result<()> {

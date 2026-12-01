@@ -66,6 +66,11 @@ pub struct neug_error {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct neug_string {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct neug_string_view {
     pub data: *const ::std::os::raw::c_char,
     pub size: usize,
@@ -145,6 +150,55 @@ impl Default for neug_db_options {
         }
     }
 }
+pub const NEUG_BUFFER_IN_MEMORY: _bindgen_ty_3 = 0;
+pub const NEUG_BUFFER_SYNC_TO_FILE: _bindgen_ty_3 = 1;
+pub const NEUG_BUFFER_HUGE_PAGE_PREFERRED: _bindgen_ty_3 = 2;
+pub type _bindgen_ty_3 = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct neug_db_config {
+    pub struct_size: usize,
+    pub path: neug_string_view,
+    pub planner: neug_string_view,
+    pub max_thread_num: i32,
+    pub read_only: u8,
+    pub checkpoint_on_close: u8,
+    pub auto_load_extension: u8,
+    pub wal_sync_full: u8,
+    pub buffer_strategy: u8,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_db_config"][::std::mem::size_of::<neug_db_config>() - 56usize];
+    ["Alignment of neug_db_config"][::std::mem::align_of::<neug_db_config>() - 8usize];
+    ["Offset of field: neug_db_config::struct_size"]
+        [::std::mem::offset_of!(neug_db_config, struct_size) - 0usize];
+    ["Offset of field: neug_db_config::path"]
+        [::std::mem::offset_of!(neug_db_config, path) - 8usize];
+    ["Offset of field: neug_db_config::planner"]
+        [::std::mem::offset_of!(neug_db_config, planner) - 24usize];
+    ["Offset of field: neug_db_config::max_thread_num"]
+        [::std::mem::offset_of!(neug_db_config, max_thread_num) - 40usize];
+    ["Offset of field: neug_db_config::read_only"]
+        [::std::mem::offset_of!(neug_db_config, read_only) - 44usize];
+    ["Offset of field: neug_db_config::checkpoint_on_close"]
+        [::std::mem::offset_of!(neug_db_config, checkpoint_on_close) - 45usize];
+    ["Offset of field: neug_db_config::auto_load_extension"]
+        [::std::mem::offset_of!(neug_db_config, auto_load_extension) - 46usize];
+    ["Offset of field: neug_db_config::wal_sync_full"]
+        [::std::mem::offset_of!(neug_db_config, wal_sync_full) - 47usize];
+    ["Offset of field: neug_db_config::buffer_strategy"]
+        [::std::mem::offset_of!(neug_db_config, buffer_strategy) - 48usize];
+};
+impl Default for neug_db_config {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
 unsafe extern "C" {
     pub fn neug_version() -> *const ::std::os::raw::c_char;
 }
@@ -155,11 +209,30 @@ unsafe extern "C" {
     pub fn neug_error_destroy(error: *mut *mut neug_error);
 }
 unsafe extern "C" {
+    pub fn neug_string_data(string: *const neug_string) -> neug_string_view;
+}
+unsafe extern "C" {
+    pub fn neug_string_destroy(string: *mut *mut neug_string);
+}
+unsafe extern "C" {
+    pub fn neug_init_logging(verbose: u8, out_error: *mut *mut neug_error) -> neug_status;
+}
+unsafe extern "C" {
     pub fn neug_db_options_init(options: *mut neug_db_options);
 }
 unsafe extern "C" {
     pub fn neug_db_open(
         options: *const neug_db_options,
+        out_db: *mut *mut neug_database,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_db_config_init(config: *mut neug_db_config);
+}
+unsafe extern "C" {
+    pub fn neug_db_open_with_config(
+        config: *const neug_db_config,
         out_db: *mut *mut neug_database,
         out_error: *mut *mut neug_error,
     ) -> neug_status;
@@ -227,6 +300,13 @@ unsafe extern "C" {
     ) -> neug_status;
 }
 unsafe extern "C" {
+    pub fn neug_connection_get_schema(
+        connection: *const neug_connection,
+        out_schema: *mut *mut neug_string,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
     pub fn neug_query(
         connection: *mut neug_connection,
         query: neug_string_view,
@@ -236,7 +316,38 @@ unsafe extern "C" {
     ) -> neug_status;
 }
 unsafe extern "C" {
+    pub fn neug_query_with_mode(
+        connection: *mut neug_connection,
+        query: neug_string_view,
+        access_mode: neug_string_view,
+        parameters_json: neug_string_view,
+        out_result: *mut *mut neug_result,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
     pub fn neug_result_destroy(result: *mut *mut neug_result);
+}
+unsafe extern "C" {
+    pub fn neug_result_from_bytes(
+        bytes: neug_string_view,
+        out_result: *mut *mut neug_result,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_result_get_bolt_response(
+        result: *const neug_result,
+        out_json: *mut *mut neug_string,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_result_get_profile_metrics(
+        result: *const neug_result,
+        out_json: *mut *mut neug_string,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
 }
 unsafe extern "C" {
     pub fn neug_result_row_count(
@@ -323,6 +434,20 @@ unsafe extern "C" {
     pub fn neug_value_get_string(
         value: *const neug_value_view,
         out_value: *mut neug_string_view,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_value_get_graph_json(
+        value: *const neug_value_view,
+        out_json: *mut neug_string_view,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_value_format_date(
+        value: *const neug_value_view,
+        out_date: *mut *mut neug_string,
         out_error: *mut *mut neug_error,
     ) -> neug_status;
 }

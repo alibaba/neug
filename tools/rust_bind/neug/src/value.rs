@@ -135,6 +135,19 @@ impl<'r> ValueRef<'r> {
         T::from_value(self)
     }
 
+    /// Borrows the original JSON of a non-null node, relationship, or path.
+    pub fn graph_json(self) -> Result<&'r str> {
+        let view = self.read(sys::neug_value_get_graph_json)?;
+        // SAFETY: C keeps graph JSON valid for the life of the result.
+        unsafe { ffi::text(view, self.owner) }
+    }
+
+    /// Formats a DATE cell as calendar year, month, and day.
+    pub fn format_date(&self) -> Result<String> {
+        // SAFETY: the cell borrows a live result, and C returns an owned string.
+        ffi::owned_text(|out, error| unsafe { sys::neug_value_format_date(&self.raw, out, error) })
+    }
+
     pub fn child_count(&self) -> Result<u64> {
         self.read(sys::neug_value_size)
     }

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{Error, Result};
 
-/// A JSON-compatible parameter. The Cypher query determines its NeuG type.
+/// A query parameter. The Cypher query determines its NeuG type.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Param {
@@ -18,7 +18,7 @@ pub enum Param {
 }
 
 impl Param {
-    fn validate(&self, depth: usize) -> Result<()> {
+    fn write_json(&self, output: &mut Vec<u8>, depth: usize, extended: bool) -> Result<()> {
         if depth > 64 {
             return Err(Error::InvalidInput(
                 "query parameters exceed the C API nesting limit of 64",
@@ -26,16 +26,31 @@ impl Param {
         }
         match self {
             Self::F64(value) if !value.is_finite() => {
-                return Err(Error::InvalidInput(
-                    "query parameters must contain finite floats",
-                ));
+                if !extended {
+                    return Err(Error::InvalidInput(
+                        "query parameters must contain finite floats",
+                    ));
+                }
+                let literal: &[u8] = if value.is_nan() {
+                    b"NaN"
+                } else if value.is_sign_negative() {
+                    b"-Infinity"
+                } else {
+                    b"Infinity"
+                };
+                output.extend_from_slice(literal);
             }
             Self::Array(items) => {
-                for item in items {
-                    item.validate(depth + 1)?;
+                output.push(b'[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        output.push(b',');
+                    }
+                    item.write_json(output, depth + 1, extended)?;
                 }
+                output.push(b']');
             }
-            _ => {}
+            _ => serde_json::to_writer(output, self).map_err(Error::Parameters)?,
         }
         Ok(())
     }
@@ -81,13 +96,20 @@ impl Params {
         self.0.insert(name.into(), value.into())
     }
 
-    pub(crate) fn to_json(&self) -> Result<Vec<u8>> {
+    pub(crate) fn to_json(&self, extended: bool) -> Result<Vec<u8>> {
         if self.0.is_empty() {
             return Ok(Vec::new());
         }
-        for value in self.0.values() {
-            value.validate(1)?;
+        let mut output = vec![b'{'];
+        for (index, (name, value)) in self.0.iter().enumerate() {
+            if index > 0 {
+                output.push(b',');
+            }
+            serde_json::to_writer(&mut output, name).map_err(Error::Parameters)?;
+            output.push(b':');
+            value.write_json(&mut output, 1, extended)?;
         }
-        serde_json::to_vec(&self.0).map_err(Error::Parameters)
+        output.push(b'}');
+        Ok(output)
     }
 }

@@ -15,6 +15,32 @@ impl QueryResult {
         Self { raw }
     }
 
+    /// Decodes a serialized NeuG `QueryResponse` protobuf message.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        // SAFETY: C reads the exact byte range during this synchronous call.
+        ffi::handle(|out, error| unsafe {
+            sys::neug_result_from_bytes(ffi::input(bytes), out, error)
+        })
+        .map(Self::new)
+    }
+
+    /// Returns the Bolt-style JSON response. Non-finite numbers cause a bad
+    /// encoding error and remain available through the typed value readers.
+    pub fn bolt_response_json(&self) -> Result<String> {
+        // SAFETY: the result is live, and C returns an owned string.
+        ffi::owned_text(|out, error| unsafe {
+            sys::neug_result_get_bolt_response(self.raw.as_ptr(), out, error)
+        })
+    }
+
+    /// Returns profiling metrics as JSON, or `{}` when profiling was disabled.
+    pub fn profile_metrics_json(&self) -> Result<String> {
+        // SAFETY: the result is live, and C returns an owned string.
+        ffi::owned_text(|out, error| unsafe {
+            sys::neug_result_get_profile_metrics(self.raw.as_ptr(), out, error)
+        })
+    }
+
     pub fn row_count(&self) -> Result<u64> {
         // SAFETY: the result is live for the duration of the call.
         ffi::output(|out, error| unsafe {

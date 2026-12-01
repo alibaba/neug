@@ -11,6 +11,8 @@ Download the archive and matching SHA256 file from the
 Verify the checksum and extract the archive. Set `NEUG_C_API_DIR` to the
 extracted directory containing `manifest.json`, `include` and `lib`.
 Cargo links to the SDK's prebuilt library. It compiles only Rust code.
+For an unreleased repository checkout, use a current Lite build as described
+under Development.
 
 | Rust target | SDK archive suffix | Runtime library |
 | --- | --- | --- |
@@ -74,6 +76,12 @@ fn main() -> Result<()> {
 
 - `Database::open` opens a persistent database. Use `open_read_only` with
   an existing checkpoint. A read-write database allows one live connection.
+- `Database::open_with_config` and `temporary_with_config` expose the planner,
+  threads, storage buffers and durability settings. Use `init_logging`
+  to configure process-wide NeuG logging before opening a database.
+- `query_with_mode` selects an explicit read, insert, update or schema mode
+  and accepts non-finite floating-point parameters. `schema_json` returns
+  the schema visible to the connection or active transaction.
 - Native handles are thread-confined. A query result owns its native data
   and can outlive the connection and database. Borrowed rows and values
   remain valid while that result lives.
@@ -82,6 +90,9 @@ fn main() -> Result<()> {
 - Use `Option<T>` when reading nullable cells. Signed and unsigned integers
   have separate readers. Use `ValueRef::to_owned` to keep a value after
   dropping the result.
+- `QueryResult::from_bytes` decodes a NeuG `QueryResponse` protobuf.
+  Results expose Bolt JSON and profiling metrics. `ValueRef::graph_json`
+  borrows graph JSON from the result, and `format_date` returns a date string.
 - `Connection::transaction` commits on success and attempts rollback on
   callback or commit failure. Call `Database::close` to observe checkpoint
   errors and check `is_closed` to determine whether close can be retried.
@@ -92,7 +103,7 @@ fn main() -> Result<()> {
 
 The Lite CI builds and tests the engine, then links the Rust tests to the same
 CMake build. To test against an existing Lite build, set `NEUG_BUILD_DIR` to
-its build directory, leave `NEUG_C_API_DIR` unset, and add the directory
+its current build directory, leave `NEUG_C_API_DIR` unset, and add the directory
 containing its shared library to the runtime library search path.
 
 ```sh
@@ -103,7 +114,7 @@ The crate includes private, pregenerated FFI declarations. To regenerate
 them, use bindgen-cli 0.72.1, libclang and rustfmt.
 
 ```sh
-bindgen "$NEUG_C_API_DIR/include/neug/c/neug.h" \
+bindgen include/neug/c/neug.h \
   --allowlist-function 'neug_.*' --allowlist-type 'neug_.*' \
   --allowlist-var 'NEUG_.*' --no-prepend-enum-name --with-derive-default \
   --rust-target 1.85 --rust-edition 2024 \
