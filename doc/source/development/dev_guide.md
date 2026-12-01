@@ -172,6 +172,13 @@ cmake --install build   # optional: install to the system
 
 Check `CMakeLists.txt` for more CMake options.
 
+To consume the installed C++ library, set `CMAKE_PREFIX_PATH` to the install prefix when configuring your application. Use the exported target in the application's `CMakeLists.txt`.
+
+```cmake
+find_package(neug REQUIRED)
+target_link_libraries(my_app PRIVATE neug::neug)
+```
+
 #### Build Options
 
 You can customize the build process by specifying the following environment variables to set different options:

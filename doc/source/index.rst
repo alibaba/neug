@@ -28,6 +28,7 @@ NeuG documentation
    :caption: Getting Started
 
    getting_started/getting_started
+   getting_started/neug_lite
 
 .. toctree::
    :maxdepth: 1

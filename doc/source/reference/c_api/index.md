@@ -10,7 +10,7 @@ The C API embeds NeuG in a C or C++ process. Other languages can use the same sh
 
 ## Quick start
 
-Choose **C / FFI** in the [installation guide](https://neug.io/docs/installation/installation/) for the package and linker setup. Save the following as `app.c`. It runs one parameterized query against a temporary database and prints `42`.
+Follow the [NeuG Lite guide](https://neug.io/docs/getting_started/neug_lite/) to link the library. Save the following as `app.c`. It runs one parameterized query against a temporary database and prints `42`.
 
 ```c
 #include <inttypes.h>
