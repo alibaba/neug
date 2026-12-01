@@ -73,6 +73,41 @@ TEST_F(CApiTest, NonFiniteResultsRemainReadable) {
   EXPECT_GT(number, 0);
 }
 
+TEST_F(CApiTest, BoltResponseRejectsNonFiniteValues) {
+  for (const char* parameters : {R"({"value":NaN})", R"({"value":Infinity})",
+                                 R"({"value":-Infinity})"}) {
+    neug_result_destroy(&result);
+    C_OK(neug_query_with_mode(connection, S("RETURN CAST($value, 'DOUBLE');"),
+                              S("read"), S(parameters), &result, &error));
+    neug_string* json = nullptr;
+    EXPECT_EQ(neug_result_get_bolt_response(result, &json, &error),
+              NEUG_ERROR_BAD_ENCODING);
+    EXPECT_EQ(json, nullptr);
+    EXPECT_GT(neug_error_message(error).size, 0u);
+    neug_string_destroy(&json);
+    neug_error_destroy(&error);
+  }
+}
+
+TEST_F(CApiTest, BoltResponseFormatsTimestampsAroundTheUnixEpoch) {
+  Query(
+      "RETURN timestamp('1969-12-31 23:59:58.999') AS before_second, "
+      "timestamp('1969-12-31 23:59:59') AS whole_second, "
+      "timestamp('1969-12-31 23:59:59.999') AS before_epoch, "
+      "timestamp('1970-01-01 00:00:00') AS epoch, "
+      "timestamp('1970-01-01 00:00:00.001') AS after_epoch;");
+  neug_string* json = nullptr;
+  C_OK(neug_result_get_bolt_response(result, &json, &error));
+  const auto bolt = Str(neug_string_data(json));
+  neug_string_destroy(&json);
+  for (const char* expected :
+       {"\"1969-12-31T23:59:58.999Z\"", "\"1969-12-31T23:59:59Z\"",
+        "\"1969-12-31T23:59:59.999Z\"", "\"1970-01-01T00:00:00Z\"",
+        "\"1970-01-01T00:00:00.001Z\""}) {
+    EXPECT_NE(bolt.find(expected), std::string::npos) << expected;
+  }
+}
+
 TEST_F(CApiTest, RandomAccessMetadataAndBounds) {
   Contacts();
   Query("MATCH (p:Person) RETURN p.id AS id, p.name AS name ORDER BY p.id;");

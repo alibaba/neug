@@ -15,12 +15,13 @@
 
 #include "neug/utils/bolt_utils.h"
 
+#include <date/date.h>
 #include <rapidjson/document.h>
 #include <rapidjson/encodings.h>
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
 
-#include <ctime>
+#include <chrono>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -425,19 +426,20 @@ rapidjson::Value value_to_bolt(const neug::Array& column, int64_t index,
     const auto& timestamp_col = column.timestamp_array();
     const auto& timestamp_map = timestamp_col.validity();
     if (is_valid(timestamp_map, index)) {
-      int64_t milliseconds = timestamp_col.values(index);
-      std::time_t seconds = milliseconds / 1000;
-      int ms = milliseconds % 1000;
-      std::tm tm_info{};
-#ifdef _WIN32
-      if (gmtime_s(&tm_info, &seconds) != 0) {
-#else
-      if (!gmtime_r(&seconds, &tm_info)) {
-#endif
-        return null_val;
+      const date::sys_time<std::chrono::milliseconds> timestamp{
+          std::chrono::milliseconds(timestamp_col.values(index))};
+      const auto seconds = date::floor<std::chrono::seconds>(timestamp);
+      constexpr auto first_day = date::sys_days(date::year::min() / 1 / 1);
+      constexpr auto last_day = date::sys_days(date::year::max() / 12 / 31);
+      if (seconds < first_day || seconds >= last_day + date::days(1)) {
+        throw std::domain_error(
+            "Timestamp is outside the Bolt JSON date range");
       }
-      std::stringstream ss;
-      ss << std::put_time(&tm_info, "%Y-%m-%dT%H:%M:%S");
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          timestamp - seconds)
+                          .count();
+      std::ostringstream ss;
+      date::to_stream(ss, "%FT%T", seconds);
       if (ms > 0) {
         ss << "." << std::setfill('0') << std::setw(3) << ms;
       }
@@ -761,7 +763,9 @@ std::string results_to_bolt_response(
   // Convert to string with pretty formatting
   rapidjson::StringBuffer buffer;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-  response.Accept(writer);
+  if (!response.Accept(writer)) {
+    throw std::domain_error("Failed to encode Bolt response as JSON");
+  }
 
   return buffer.GetString();
 }

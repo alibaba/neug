@@ -259,6 +259,8 @@ NEUG_C_API void neug_result_destroy(neug_result** result);
 NEUG_C_API neug_status neug_result_from_bytes(neug_string_view bytes,
                                               neug_result** out_result,
                                               neug_error** out_error);
+/* Return NEUG_ERROR_BAD_ENCODING if the result cannot be encoded as JSON,
+ * for example if a value is NaN or infinity. */
 NEUG_C_API neug_status neug_result_get_bolt_response(const neug_result* result,
                                                      neug_string** out_json,
                                                      neug_error** out_error);

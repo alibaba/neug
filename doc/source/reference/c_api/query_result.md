@@ -54,6 +54,8 @@ Use application keys for persistent identity. Graph properties follow the engine
 
 Profile metrics contain `total_elapsed_ms`, `total_output_rows`, and an `operators` array. Each operator contains `operator_id`, `parent_id`, `operator_name`, `elapsed_ms`, `output_rows`, and `child_ids`. Use a JSON parser that preserves 64-bit integers if you need exact counts or identifiers.
 
+Bolt JSON renders timestamps in UTC, including values before 1970-01-01. If a value cannot be encoded as JSON, such as `NaN` or either infinity, `neug_result_get_bolt_response` returns `NEUG_ERROR_BAD_ENCODING` and leaves the output pointer `NULL`. The result remains available to the typed readers.
+
 Initialize owned string outputs to `NULL`. Read their views with `neug_string_data` and release them with `neug_string_destroy`. Use the typed readers when you need an exact representation of numeric results.
 
 ## Keep the result alive while reading

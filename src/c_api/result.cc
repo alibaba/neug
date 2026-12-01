@@ -30,8 +30,12 @@ neug_status neug_result_get_bolt_response(const neug_result* result,
     NewOutput(output);
     const auto& response = Response(result);
     const auto& names = response.schema().name();
-    *output = new neug_string{
-        neug::results_to_bolt_response(response, {names.begin(), names.end()})};
+    try {
+      *output = new neug_string{neug::results_to_bolt_response(
+          response, {names.begin(), names.end()})};
+    } catch (const std::domain_error& e) {
+      throw Error(NEUG_ERROR_BAD_ENCODING, e.what());
+    }
   });
 }
 
