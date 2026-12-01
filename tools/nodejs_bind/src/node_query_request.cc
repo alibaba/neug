@@ -85,9 +85,8 @@ class ParameterJson {
           throw Napi::TypeError::New(value.Env(),
                                      "Query parameter must be finite");
         }
-        output += std::isnan(number) ? "NaN"
-                  : number < 0       ? "-Infinity"
-                                     : "Infinity";
+        output +=
+            std::isnan(number) ? "NaN" : number < 0 ? "-Infinity" : "Infinity";
       } else {
         auto text = Encode(value);
         output += text;

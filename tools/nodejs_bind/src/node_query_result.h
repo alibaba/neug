@@ -32,6 +32,7 @@ class NodeQueryResult : public Napi::ObjectWrap<NodeQueryResult> {
                                   std::string message = {});
 
   NodeQueryResult(const Napi::CallbackInfo& info);
+
  private:
   uint64_t RowCount(Napi::Env env) const;
   Napi::Array RowAt(Napi::Env env, uint64_t row) const;
