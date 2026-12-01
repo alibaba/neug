@@ -15,15 +15,14 @@
 
 #include "node_database.h"
 
+#include <cstdio>
 #include <mutex>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_map>
-
-#include "neug/config.h"
-#include "neug/utils/exception/exception.h"
 
 namespace neug {
 
@@ -39,21 +38,51 @@ DatabaseRegistry& GetDatabaseRegistry() {
   return registry;
 }
 
-}  // namespace
-
-DatabaseState::DatabaseState(const NeugDBConfig& config,
-                             const std::string& mode)
-    : database(std::make_unique<NeugDB>()), options(config), mode(mode) {
-  database->Open(config);
+uint8_t ParseBufferStrategy(Napi::Env env, const std::string& level) {
+  if (level == "InMemory" || level == "inmemory" || level == "in_memory" ||
+      level == "M_FULL") {
+    return NEUG_BUFFER_IN_MEMORY;
+  }
+  if (level == "SyncToFile" || level == "synctofile" ||
+      level == "sync_to_file" || level == "M_LAZY") {
+    return NEUG_BUFFER_SYNC_TO_FILE;
+  }
+  if (level == "HugePagePreferred" || level == "hugepagepreferred" ||
+      level == "huge_page_preferred" || level == "M_HUGE") {
+    return NEUG_BUFFER_HUGE_PAGE_PREFERRED;
+  }
+  throw Napi::Error::New(
+      env, "Invalid memory level: " + level +
+               ". Error code: " + std::to_string(NEUG_ERROR_INVALID_ARGUMENT));
 }
 
+}  // namespace
+
+DatabaseState::DatabaseState(std::string path, std::string mode,
+                             int32_t max_threads, bool wal_sync_full)
+    : path(std::move(path)),
+      mode(std::move(mode)),
+      max_threads(max_threads),
+      wal_sync_full(wal_sync_full) {}
+
 DatabaseState::~DatabaseState() {
-  try {
-    Close();
-  } catch (const std::exception& e) {
-    LOG(ERROR) << "Failed to close shared database: " << e.what();
+  // No other Worker can access the state once the last owner releases it.
+  if (database) {
+    CError error;
+    if (neug_db_close(database, error.Out()) != NEUG_OK) {
+      const auto message = neug_error_message(*error.Out());
+      std::fprintf(stderr, "Failed to close shared database: %.*s\n",
+                   static_cast<int>(message.size),
+                   message.data ? message.data : "");
+    }
+    neug_db_destroy(&database, nullptr);
   }
   RevokeHandle();
+}
+
+bool DatabaseState::IsClosed() const {
+  uint8_t closed = 0;
+  return neug_db_is_closed(database, &closed, nullptr) != NEUG_OK || closed;
 }
 
 std::shared_ptr<DatabaseState> DatabaseState::Attach(
@@ -67,17 +96,21 @@ std::shared_ptr<DatabaseState> DatabaseState::Attach(
       state = it->second.lock();
     }
   }
-  if (state && !state->database->IsClosed()) {
-    return state;
+  if (state) {
+    std::shared_lock lock(state->lifecycle);
+    if (!state->IsClosed()) {
+      return state;
+    }
   }
-  THROW_INVALID_ARGUMENT_EXCEPTION("Invalid or closed database handle");
+  throw std::invalid_argument("Invalid or closed database handle");
 }
 
 std::string DatabaseState::Share() {
+  std::shared_lock lifecycle_lock(lifecycle);
   auto& registry = GetDatabaseRegistry();
   std::lock_guard<std::mutex> lock(registry.mutex);
-  if (database->IsClosed()) {
-    THROW_RUNTIME_ERROR("Database is closed.");
+  if (IsClosed()) {
+    throw std::runtime_error("Database is closed.");
   }
   if (handle_.empty()) {
     std::random_device random;
@@ -103,17 +136,14 @@ void DatabaseState::RevokeHandle() {
   }
 }
 
-void DatabaseState::Close() {
-  // Preserve the core's retry behavior if checkpoint preparation fails.
-  try {
-    database->Close();
-  } catch (...) {
-    if (database->IsClosed()) {
-      RevokeHandle();
-    }
-    throw;
+void DatabaseState::Close(Napi::Env env) {
+  std::unique_lock lock(lifecycle);
+  CError error;
+  const auto status = neug_db_close(database, error.Out());
+  if (status == NEUG_OK || IsClosed()) {
+    RevokeHandle();
   }
-  RevokeHandle();
+  error.Check(env, status);
 }
 
 Napi::Object NodeDatabase::Init(Napi::Env env, Napi::Object exports) {
@@ -206,36 +236,45 @@ NodeDatabase::NodeDatabase(const Napi::CallbackInfo& info)
   }
 
   // Parse mode
-  neug::DBMode mode_;
+  bool read_only;
   if (mode == "read" || mode == "r" || mode == "read-only" ||
       mode == "read_only") {
-    mode_ = DBMode::READ_ONLY;
+    read_only = true;
   } else if (mode == "read_write" || mode == "rw" || mode == "w" ||
              mode == "wr" || mode == "write" || mode == "readwrite" ||
              mode == "read-write") {
-    mode_ = DBMode::READ_WRITE;
+    read_only = false;
   } else {
     Napi::Error::New(env, "Invalid mode: " + mode).ThrowAsJavaScriptException();
     return;
   }
 
-  NeugDBConfig config(database_path, max_thread_num);
-  config.auto_load_extension = auto_load_extension;
-  config.mode = mode_;
-  config.planner_kind = planner;
-  config.checkpoint_on_close = checkpoint_on_close;
-  try {
-    config.wal_sync_mode = ParseWalSyncMode(wal_sync_mode);
-    config.memory_level = ParseBufferStrategy(buffer_strategy);
-    state_ = std::make_shared<DatabaseState>(config, mode);
-    owner_ = true;
-  } catch (const neug::exception::Exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
-    return;
-  } catch (const std::exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
-    return;
+  for (char& c : wal_sync_mode) {
+    if (c >= 'a' && c <= 'z') {
+      c -= 'a' - 'A';
+    }
   }
+  if (wal_sync_mode != "STANDARD" && wal_sync_mode != "FULL") {
+    throw Napi::Error::New(env, "wal_sync_mode must be STANDARD or FULL");
+  }
+
+  neug_db_config config;
+  neug_db_config_init(&config);
+  config.path = View(database_path);
+  config.planner = View(planner);
+  config.max_thread_num = max_thread_num;
+  config.read_only = read_only;
+  config.checkpoint_on_close = checkpoint_on_close;
+  config.auto_load_extension = auto_load_extension;
+  config.wal_sync_full = wal_sync_mode == "FULL";
+  config.buffer_strategy = ParseBufferStrategy(env, buffer_strategy);
+  auto state = std::make_shared<DatabaseState>(
+      database_path, mode, max_thread_num, config.wal_sync_full);
+  CError error;
+  error.Check(env,
+              neug_db_open_with_config(&config, &state->database, error.Out()));
+  state_ = std::move(state);
+  owner_ = true;
 }
 
 NodeDatabase::~NodeDatabase() = default;
@@ -247,34 +286,21 @@ Napi::Value NodeDatabase::Connect(const Napi::CallbackInfo& info) {
         .ThrowAsJavaScriptException();
     return env.Null();
   }
-  try {
-    auto conn = state_->database->Connect();
-    return NodeConnection::NewInstance(env, state_, std::move(conn));
-  } catch (const neug::exception::Exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
-    return env.Null();
-  } catch (const std::exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
-    return env.Null();
-  }
+  return NodeConnection::NewInstance(env, state_);
 }
 
 Napi::Value NodeDatabase::Close(const Napi::CallbackInfo& info) {
-  try {
-    if (state_ && owner_) {
-      state_->Close();
-    }
-    state_.reset();
-  } catch (const std::exception& e) {
-    Napi::Error::New(info.Env(), e.what()).ThrowAsJavaScriptException();
+  if (state_ && owner_) {
+    state_->Close(info.Env());
   }
+  state_.reset();
   return info.Env().Undefined();
 }
 
 Napi::Value NodeDatabase::Share(const Napi::CallbackInfo& info) {
   try {
     if (!state_) {
-      THROW_RUNTIME_ERROR("Database is closed.");
+      throw std::runtime_error("Database is closed.");
     }
     return Napi::String::New(info.Env(), state_->Share());
   } catch (const std::exception& e) {
@@ -290,12 +316,10 @@ Napi::Value NodeDatabase::GetOptions(const Napi::CallbackInfo& info) {
     return info.Env().Undefined();
   }
   auto options = Napi::Object::New(info.Env());
-  options.Set("databasePath", state_->options.data_dir);
+  options.Set("databasePath", state_->path);
   options.Set("mode", state_->mode);
-  options.Set("maxThreadNum", state_->options.max_thread_num);
-  options.Set("walSyncMode", state_->options.wal_sync_mode == WalSyncMode::FULL
-                                 ? "FULL"
-                                 : "STANDARD");
+  options.Set("maxThreadNum", state_->max_threads);
+  options.Set("walSyncMode", state_->wal_sync_full ? "FULL" : "STANDARD");
   return options;
 }
 
@@ -305,21 +329,6 @@ Napi::Value NodeDatabase::GetCpuCount(const Napi::CallbackInfo& info) {
     n = 1;
   }
   return Napi::Number::New(info.Env(), static_cast<int32_t>(n));
-}
-
-MemoryLevel NodeDatabase::ParseBufferStrategy(const std::string& level) {
-  if (level == "InMemory" || level == "inmemory" || level == "in_memory" ||
-      level == "M_FULL") {
-    return MemoryLevel::kInMemory;
-  } else if (level == "SyncToFile" || level == "synctofile" ||
-             level == "sync_to_file" || level == "M_LAZY") {
-    return MemoryLevel::kSyncToFile;
-  } else if (level == "HugePagePreferred" || level == "hugepagepreferred" ||
-             level == "huge_page_preferred" || level == "M_HUGE") {
-    return MemoryLevel::kHugePagePreferred;
-  } else {
-    THROW_INVALID_ARGUMENT_EXCEPTION("Invalid memory level: " + level);
-  }
 }
 
 }  // namespace neug

@@ -19,18 +19,9 @@
 
 #include <string>
 
-#include <rapidjson/document.h>
-
 namespace neug {
 
-/**
- * A helper struct for serializing parameters from NAPI objects to JSON strings.
- */
-struct NodeParameterSerializer {
-  static void SerializeParameter(rapidjson::Document& doc,
-                                 const std::string& key,
-                                 const Napi::Value& parameter);
-};
+std::string SerializeParameters(Napi::Value parameters);
 
 class NodeQueryRequest : public Napi::ObjectWrap<NodeQueryRequest> {
  public:
