@@ -1,6 +1,6 @@
 # C Query Result
 
-`neug_result` owns the result of a successful `neug_query`. It provides zero-based row and column access. Release each result with `neug_result_destroy(&result)`, including write results you do not read.
+`neug_result` owns a successful query result. It provides zero-based row and column access. Release each result with `neug_result_destroy(&result)`, including write results you do not read.
 
 ## Inspect rows and columns
 
@@ -41,6 +41,20 @@ Call `neug_value_size` for the child count and `neug_value_child` for each zero-
 | `PATH` | `nodes` and `rels` (lists), and `length` (integer). List elements have `OBJECT` type and the corresponding node or relationship fields. |
 
 Use application keys for persistent identity. Graph properties follow the engine's JSON representation, so a graph object's date and time properties appear as strings.
+
+## Format and deserialize results
+
+| Function | Output |
+| --- | --- |
+| `neug_value_get_graph_json(&value, &json, &error)` | Borrowed UTF-8 view of the original JSON bytes of a non-null `NODE`, `RELATIONSHIP`, or `PATH` cell. |
+| `neug_value_format_date(&value, &date, &error)` | Owned `neug_string` with the calendar date formatted as year, month, and day. The cell must have type `DATE`. |
+| `neug_result_get_bolt_response(result, &json, &error)` | Owned `neug_string` with the Bolt-style JSON representation, including `nodes`, `edges`, `raw`, and `table`. |
+| `neug_result_get_profile_metrics(result, &json, &error)` | Owned `neug_string` with query metrics as JSON. Results without profile data return `{}`. |
+| `neug_result_from_bytes(bytes, &result, &error)` | Owned result decoded from a serialized NeuG `QueryResponse` protobuf message. Pass the exact byte count, including any embedded zero bytes. Malformed results return `NEUG_ERROR_BAD_ENCODING`. |
+
+Profile metrics contain `total_elapsed_ms`, `total_output_rows`, and an `operators` array. Each operator contains `operator_id`, `parent_id`, `operator_name`, `elapsed_ms`, `output_rows`, and `child_ids`. Use a JSON parser that preserves 64-bit integers if you need exact counts or identifiers.
+
+Initialize owned string outputs to `NULL`. Read their views with `neug_string_data` and release them with `neug_string_destroy`. Use the typed readers when you need an exact representation of numeric results.
 
 ## Keep the result alive while reading
 

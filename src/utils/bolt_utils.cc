@@ -20,6 +20,7 @@
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
 
+#include <ctime>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -427,9 +428,16 @@ rapidjson::Value value_to_bolt(const neug::Array& column, int64_t index,
       int64_t milliseconds = timestamp_col.values(index);
       std::time_t seconds = milliseconds / 1000;
       int ms = milliseconds % 1000;
-      std::tm* tm_info = std::gmtime(&seconds);
+      std::tm tm_info{};
+#ifdef _WIN32
+      if (gmtime_s(&tm_info, &seconds) != 0) {
+#else
+      if (!gmtime_r(&seconds, &tm_info)) {
+#endif
+        return null_val;
+      }
       std::stringstream ss;
-      ss << std::put_time(tm_info, "%Y-%m-%dT%H:%M:%S");
+      ss << std::put_time(&tm_info, "%Y-%m-%dT%H:%M:%S");
       if (ms > 0) {
         ss << "." << std::setfill('0') << std::setw(3) << ms;
       }

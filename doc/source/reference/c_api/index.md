@@ -4,9 +4,9 @@ The C API embeds NeuG in a C or C++ process. Other languages can use the same sh
 
 | Reference | What it covers |
 | --- | --- |
-| [Database](database.md) | Open temporary or persistent databases, create a connection, and close the database. |
-| [Connection](connection.md) | Run Cypher, bind JSON parameters, and manage explicit transactions. |
-| [Query Result](query_result.md) | Read column metadata, scalar values, and nested graph values. |
+| [Database](database.md) | Open and configure a temporary or persistent database, create a connection, and close the database. |
+| [Connection](connection.md) | Run Cypher with an inferred or explicit access mode, read the schema, and manage transactions. |
+| [Query Result](query_result.md) | Read rows, graph values, Bolt-style output, and execution metrics. |
 
 ## Quick start
 
@@ -109,9 +109,16 @@ The original [bundled C example](https://github.com/alibaba/neug/blob/main/examp
 
 - Every fallible call returns a `neug_status`. Check for `NEUG_OK` before using any output.
 - To get error details, pass a `neug_error **` whose current value is `NULL`. An error status can be returned without an error object. `neug_error_message` borrows bytes from the error, so read or copy them before calling `neug_error_destroy`. Pass `NULL` for the error argument to request status only.
-- Initialize database, connection, and result pointers to `NULL` before passing their addresses as outputs. Release any existing handle before reusing its output variable. Use the corresponding NeuG destroy function for each owned handle.
+- Initialize database, connection, result, and owned string pointers to `NULL` before passing their addresses as outputs. Release any existing handle before reusing its output variable. Use the corresponding NeuG destroy function for each owned handle.
 - A `neug_string_view` is a UTF-8 pointer and a byte count. Use the length when reading a returned string and copy the bytes if you need to keep them beyond the owning object. A `neug_value_view` borrows from its result.
+- An owned `neug_string` can outlive the connection or result that produced it. Read its bytes with `neug_string_data(string)` and release the handle with `neug_string_destroy(&string)`. Read or copy its view before destroying the string.
+
+## Logging
+
+Call `neug_init_logging(verbose, &error)` before opening a database to configure process-wide logging. Pass `1` to enable informational logs on stderr, or `0` to use error-level logging. The first successful initialization applies the settings unless the host has already initialized logging.
 
 ## Version and ABI
 
 `neug_version()` returns the product version of the loaded library as a NUL-terminated string. `NEUG_C_API_VERSION` in the header identifies the C ABI. Within an ABI version, existing signatures, constants, and public struct layouts remain stable. A newly added function still requires a library release that exports it. For FFI bindings, use the types and layouts in the [public header](https://github.com/alibaba/neug/blob/main/include/neug/c/neug.h) from the same release as the library.
+
+The extended functions for configuration, logging, access modes, schema, and result formatting were added after v0.4.0. Use a source build or a later package that exports those functions.

@@ -18,6 +18,9 @@
 struct neug_error {
   std::string message;
 };
+struct neug_string {
+  std::string data;
+};
 struct neug_database {
   std::shared_ptr<neug::NeugDB> impl;
 };
@@ -99,11 +102,13 @@ inline void ValidateJsonDepth(const rapidjson::Value& value,
       ValidateJsonDepth(member.value, depth + 1);
   }
 }
-inline void ParseJson(rapidjson::Document& output, neug_string_view input) {
+template <unsigned ExtraFlags = 0>
+void ParseJson(rapidjson::Document& output, neug_string_view input) {
   auto text = Text(input, false);
   Require(!text.empty(), "JSON input is empty");
   output.Parse<rapidjson::kParseValidateEncodingFlag |
-               rapidjson::kParseIterativeFlag>(text.data(), text.size());
+               rapidjson::kParseIterativeFlag | ExtraFlags>(text.data(),
+                                                            text.size());
   Require(!output.HasParseError(), "Invalid JSON input",
           NEUG_ERROR_BAD_ENCODING);
   ValidateJsonDepth(output);
