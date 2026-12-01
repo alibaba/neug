@@ -4,6 +4,9 @@
 It links to the prebuilt NeuG Lite C SDK of the same version (C ABI 1) and
 requires Rust 1.85 or newer.
 
+The [Rust API guide](https://neug.io/docs/reference/rust_api/) covers SDK setup,
+database configuration, transactions, named graph projections, and result types.
+
 ## Install the C SDK
 
 Download the archive and matching SHA256 file from the

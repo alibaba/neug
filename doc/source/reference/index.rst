@@ -10,6 +10,7 @@ This section contains the complete API reference for NeuG.
    Python API <python_api/index>
    Node.js API <nodejs_api/index>
    Java API <java_api/index>
+   Rust API <rust_api/index>
    C API <c_api/index>
    C++ API <cpp_api/index>
 
@@ -27,6 +28,11 @@ Java API
 --------
 
 The Java API provides a Java-native driver interface for connecting to NeuG servers and executing queries.
+
+Rust API
+--------
+
+The Rust API embeds NeuG through the ``neug`` crate and the prebuilt Lite C SDK.
 
 C API
 -----

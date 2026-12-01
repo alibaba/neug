@@ -1,5 +1,9 @@
 //! Synchronous Rust bindings for the embedded NeuG graph database.
 //!
+//! The crate links to the prebuilt NeuG Lite C SDK matching its version.
+//! See the [Rust API guide](https://neug.io/docs/reference/rust_api/) for
+//! installation, database configuration, transactions, and query examples.
+//!
 //! A query result owns its native data and can outlive the connection and database.
 //! Rows, value references, and borrowed strings are valid while that result lives.
 #![deny(unsafe_op_in_unsafe_fn)]
