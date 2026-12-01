@@ -16,6 +16,7 @@
 #include "node_database.h"
 
 #include <cstdio>
+#include <exception>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -36,6 +37,14 @@ struct DatabaseRegistry {
 DatabaseRegistry& GetDatabaseRegistry() {
   static DatabaseRegistry registry;
   return registry;
+}
+
+void LogDatabaseCleanupFailure(const char* action, neug_status status,
+                               const CError& error) {
+  const auto message = error.MessageView();
+  std::fprintf(stderr, "Failed to %s shared database (%d): %.*s\n", action,
+               static_cast<int>(status), static_cast<int>(message.size),
+               message.data ? message.data : "");
 }
 
 uint8_t ParseBufferStrategy(Napi::Env env, const std::string& level) {
@@ -69,13 +78,27 @@ DatabaseState::~DatabaseState() {
   // No other Worker can access the state once the last owner releases it.
   if (database) {
     CError error;
-    if (neug_db_close(database, error.Out()) != NEUG_OK) {
-      const auto message = neug_error_message(*error.Out());
-      std::fprintf(stderr, "Failed to close shared database: %.*s\n",
-                   static_cast<int>(message.size),
-                   message.data ? message.data : "");
+    const auto close_status = neug_db_close(database, error.Out());
+    if (close_status != NEUG_OK) {
+      LogDatabaseCleanupFailure("close", close_status, error);
+      if (!IsClosed()) {
+        // The last owner cannot retry the checkpoint from JS. Close the
+        // database and let the next open recover committed WAL records.
+        CError fallback_error;
+        const auto fallback_status =
+            neug_db_close_without_checkpoint(database, fallback_error.Out());
+        if (fallback_status != NEUG_OK) {
+          LogDatabaseCleanupFailure("close without a checkpoint",
+                                    fallback_status, fallback_error);
+        }
+      }
     }
-    neug_db_destroy(&database, nullptr);
+    CError destroy_error;
+    const auto destroy_status = neug_db_destroy(&database, destroy_error.Out());
+    if (destroy_status != NEUG_OK) {
+      LogDatabaseCleanupFailure("destroy", destroy_status, destroy_error);
+      std::terminate();
+    }
   }
   RevokeHandle();
 }

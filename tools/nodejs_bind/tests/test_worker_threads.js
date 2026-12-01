@@ -20,6 +20,9 @@ const { once } = require('node:events');
 const {
   Worker, isMainThread, parentPort, workerData,
 } = require('node:worker_threads');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 function queryOne(conn) {
   const result = conn.execute('RETURN 1 AS value;');
@@ -39,11 +42,11 @@ function runWorker() {
   }
 
   let db = workerData.action === 'own'
-    ? new Database({ databasePath: '', mode: 'r' })
+    ? new Database(workerData.options || { databasePath: '', mode: 'r' })
     : Database.attach(workerData.handle);
   let conn = workerData.connect === false ? null : db.connect();
 
-  parentPort.on('message', ({ command, count = 1 }) => {
+  parentPort.on('message', ({ command, count = 1, cypher }) => {
     try {
       switch (command) {
         case 'connect':
@@ -58,6 +61,10 @@ function runWorker() {
           parentPort.postMessage({ value });
           break;
         }
+        case 'execute':
+          conn.execute(cypher).close();
+          parentPort.postMessage({ executed: true });
+          break;
         case 'close':
           db.close();
           db = null;
@@ -272,6 +279,40 @@ if (!isMainThread) {
       if (attached) {
         attached.close();
       }
+    }
+  });
+
+  test('test_worker_exit_releases_database_after_checkpoint_failure', async () => {
+    const { Database } = require('neug');
+    const databasePath = fs.mkdtempSync(path.join(os.tmpdir(), 'neug_worker_close_'));
+    const { worker, ready } = spawnWorker({
+      action: 'own', options: { databasePath, mode: 'w' },
+    });
+    const runtime = path.join(databasePath, 'runtime');
+    const backup = runtime + '.saved';
+    try {
+      await ready;
+      await request(worker, 'execute', {
+        cypher: 'CREATE NODE TABLE item(id INT64, PRIMARY KEY(id))',
+      });
+      await request(worker, 'execute', { cypher: 'CREATE (:item {id:42})' });
+      // Block checkpoint staging while keeping the committed WAL intact.
+      if (fs.existsSync(runtime)) fs.renameSync(runtime, backup);
+      fs.writeFileSync(runtime, 'not a directory');
+      await exitWorker(worker);
+
+      fs.unlinkSync(runtime);
+      if (fs.existsSync(backup)) fs.renameSync(backup, runtime);
+      const reopened = new Database({ databasePath, mode: 'w' });
+      try {
+        const conn = reopened.connect();
+        assert.equal(conn.execute('MATCH (n:item) RETURN n.id').getNext()[0], 42n);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      await worker.terminate();
+      fs.rmSync(databasePath, { recursive: true, force: true });
     }
   });
 }

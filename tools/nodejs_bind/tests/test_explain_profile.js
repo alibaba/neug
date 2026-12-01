@@ -303,7 +303,7 @@ test('test_profile_parent_child_relationship', () => {
 test('test_explain_basic_query', () => {
   const { db, conn } = setupTestDb();
   const query =
-    'EXPLAIN MATCH (p:person)-[e:knows]->(q:person) RETURN p.name, q.name';
+    'EXPLAIN MATCH (p:person)-[e:knows]->(q:person) RETURN p.name AS src, q.name AS dst';
   const result = conn.execute(query);
 
   // EXPLAIN should return 0 rows
@@ -312,6 +312,7 @@ test('test_explain_basic_query', () => {
     rows.push(result.getNext());
   }
   assert.equal(rows.length, 0);
+  assert.deepEqual(result.columnNames(), ['src', 'dst']);
 
   // But should have profile result (the plan)
   const metrics = result.getProfileMetrics();

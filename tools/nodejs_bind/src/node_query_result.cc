@@ -176,14 +176,20 @@ Napi::Value NodeQueryResult::Length(const Napi::CallbackInfo& info) {
 
 Napi::Value NodeQueryResult::ColumnNames(const Napi::CallbackInfo& info) {
   auto env = info.Env();
-  const auto count =
-      result_ ? ReadC<uint64_t>(env, neug_result_column_count, result_.get())
-              : 0;
-  auto names = Napi::Array::New(env, count);
-  for (uint32_t i = 0; i < count; ++i) {
-    names.Set(
-        i, JsString(env, ReadC<neug_string_view>(env, neug_result_column_name,
-                                                 result_.get(), i)));
+  auto names = Napi::Array::New(env);
+  if (result_) {
+    // EXPLAIN has schema names even when the result has no data columns.
+    for (uint32_t i = 0;; ++i) {
+      neug_string_view name{};
+      CError error;
+      const auto status =
+          neug_result_column_name(result_.get(), i, &name, error.Out());
+      if (status == NEUG_ERROR_INDEX) {
+        break;
+      }
+      error.Check(env, status);
+      names.Set(i, JsString(env, name));
+    }
   }
   return names;
 }
