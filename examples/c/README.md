@@ -7,9 +7,9 @@ library. Only operating-system libraries are loaded separately. C++ applications
 can use the same C API.
 
 Download the archive and its `.sha256` file from the matching
-[GitHub Release](https://github.com/alibaba/neug/releases). The release workflow
-packages Linux x86_64, macOS ARM64 and Windows x86_64. These packages are not
-Android or iOS builds.
+[GitHub Release](https://github.com/alibaba/neug/releases). NeuG v0.4.0 provides
+desktop packages for Linux x86_64 and ARM64, macOS ARM64, and Windows x86_64
+and ARM64.
 
 Choose a package matching your operating system and CPU architecture. Keep the
 header and library from the same release. `manifest.json` records build settings,

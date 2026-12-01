@@ -172,6 +172,13 @@ cmake --install build   # optional: install to the system
 
 Check `CMakeLists.txt` for more CMake options.
 
+To consume the installed C++ library, set `CMAKE_PREFIX_PATH` to the install prefix when configuring your application. Use the exported target in the application's `CMakeLists.txt`.
+
+```cmake
+find_package(neug REQUIRED)
+target_link_libraries(my_app PRIVATE neug::neug)
+```
+
 #### Build Options
 
 You can customize the build process by specifying the following environment variables to set different options:
@@ -208,6 +215,22 @@ EXTRA_CMAKE_FLAGS="-DNEUG_LITE=ON" make cpp-build
 The lite build minimizes NeuG's external dependencies, making it easier to use across different environments, including mobile platforms. It removes the core's OpenSSL dependency and disables HTTP server support and dynamic extension loading.
 
 To restore the full build, set `NEUG_LITE=OFF` and re-enable `BUILD_HTTP_SERVER=ON` if needed.
+
+##### Build a standalone Lite C API package
+
+Both standard and Lite source builds include the C API when `BUILD_COMPILER=ON`. Once installed, they include the standalone example under `<prefix>/share/neug/examples/c`. Configure that example with `CMAKE_PREFIX_PATH` pointing to the installation prefix.
+
+Use the following from the repository root to produce the same package layout as a prebuilt Lite C API release. The script builds for the current platform and writes the verified archive and checksum to `build/c-api-dist/`.
+
+```sh
+python3 scripts/package_c_api.py build --build-dir build/c-api-lite --jobs 2
+```
+
+Use Python 3, CMake, and a native toolchain. Use GCC and binutils on Linux, Xcode Command Line Tools on macOS, or an MSVC developer shell with Ninja on Windows. To verify an archive, keep its `.tar.gz.sha256` file next to it and run the following command. Verification builds and runs the bundled C and C++ examples, including transactions and persistence across processes.
+
+```sh
+python3 scripts/package_c_api.py verify /path/to/package.tar.gz
+```
 
 #### Debugging
 
