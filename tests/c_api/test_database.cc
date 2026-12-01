@@ -4,6 +4,31 @@
 
 #include <fstream>
 
+TEST_F(CApiTest, OpensWithExtendedConfiguration) {
+  Contacts();
+  C_OK(neug_connection_destroy(&connection, &error));
+  C_OK(neug_db_close(db, &error));
+  C_OK(neug_db_destroy(&db, &error));
+
+  neug_db_config config{};
+  EXPECT_EQ(neug_db_open_with_config(&config, &db, &error),
+            NEUG_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(db, nullptr);
+  neug_error_destroy(&error);
+  neug_db_config_init(&config);
+  EXPECT_EQ(config.max_thread_num, 1);
+  EXPECT_EQ(config.checkpoint_on_close, 1);
+  config.path = S(path);
+  config.planner = S("gopt");
+  config.max_thread_num = 2;
+  config.read_only = 1;
+  config.buffer_strategy = NEUG_BUFFER_SYNC_TO_FILE;
+  C_OK(neug_db_open_with_config(&config, &db, &error));
+  C_OK(neug_db_connect(db, &connection, &error));
+  Query("MATCH (p:Person) RETURN count(p);");
+  EXPECT_EQ(Integer(Cell()), 2);
+}
+
 TEST_F(CApiTest, ConfigurationAndCloseReopen) {
   Contacts();
   EXPECT_EQ(options.read_only, 0);

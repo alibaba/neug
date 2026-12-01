@@ -1,6 +1,48 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
 #include "test_helpers.h"
 
+#include <cmath>
+
+TEST_F(CApiTest, ExplicitAccessModeAndFloatingPointParameters) {
+  const auto create = S("CREATE NODE TABLE Item(id INT64, PRIMARY KEY(id));");
+  EXPECT_NE(
+      neug_query_with_mode(connection, create, S("read"), {}, &result, &error),
+      NEUG_OK);
+  EXPECT_EQ(result, nullptr);
+  neug_error_destroy(&error);
+  C_OK(neug_query_with_mode(connection, create, S("schema"), {}, &result,
+                            &error));
+  neug_result_destroy(&result);
+  const auto query = S("RETURN CAST($value, 'DOUBLE');");
+  const auto parameters = S(R"({"value":NaN})");
+  EXPECT_EQ(QueryError(query, parameters), NEUG_ERROR_BAD_ENCODING);
+  C_OK(neug_query_with_mode(connection, query, S("r"), parameters, &result,
+                            &error));
+  auto value = Cell();
+  double number = 0;
+  C_OK(neug_value_get_double(&value, &number, &error));
+  EXPECT_TRUE(std::isnan(number));
+}
+
+TEST_F(CApiTest, SchemaStringOutlivesTheConnectionAndTransaction) {
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query("CREATE NODE TABLE Uncommitted(id INT64, PRIMARY KEY(id));");
+  neug_string* schema = nullptr;
+  C_OK(neug_connection_get_schema(connection, &schema, &error));
+  const auto rollback = neug_connection_rollback(connection, &error);
+  const auto schema_json = Str(neug_string_data(schema));
+  neug_string_destroy(&schema);
+  C_OK(rollback);
+  EXPECT_EQ(schema, nullptr);
+  EXPECT_NE(schema_json.find("Uncommitted"), std::string::npos);
+  C_OK(neug_connection_get_schema(connection, &schema, &error));
+  const auto close = neug_connection_destroy(&connection, &error);
+  const auto committed_json = Str(neug_string_data(schema));
+  neug_string_destroy(&schema);
+  C_OK(close);
+  EXPECT_EQ(committed_json.find("Uncommitted"), std::string::npos);
+}
+
 TEST_F(CApiTest, SchemaIsAvailableThroughQueries) {
   Contacts();
   Query("CALL SHOW_NODE_TABLES() RETURN vertex_label_name, primary_key;");
