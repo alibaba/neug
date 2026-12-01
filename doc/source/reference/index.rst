@@ -28,6 +28,12 @@ Java API
 
 The Java API provides a Java-native driver interface for connecting to NeuG servers and executing queries.
 
+C API
+-----
+
+The C API embeds NeuG in native applications and exposes database, connection,
+transaction, and query result functions through a C ABI.
+
 C++ API
 -------
 

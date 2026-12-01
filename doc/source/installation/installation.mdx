@@ -1,100 +1,103 @@
 # Installation
 
-NeuG runs on modern Linux, macOS, and Windows systems with support for both x86 and ARM architectures.
-
-NeuG supports multiple language bindings. Choose your preferred language below to get started.
+Choose a language, then a platform. If two platforms share the same command, they appear together.
 
 import { Tabs } from 'nextra/components'
 
-<Tabs items={['Python', 'Node.js', 'C++']}>
+<Tabs items={['Python', 'Node.js', 'C / FFI', 'C++', 'Java']}>
 
 <Tab>
 
-**Requirements**: Python 3.8 or later
+<Tabs items={['Linux / macOS', 'Windows x86_64', 'Windows ARM64']}>
 
-### Install
+<Tab>
 
-```bash
-pip install neug
-```
+The [PyPI wheels](https://pypi.org/project/neug/#files) cover CPython 3.8–3.14 on Linux x86_64/ARM64 and macOS ARM64.
 
-Using a virtual environment (recommended):
-
-```bash
-python3 -m venv neug-env
-source neug-env/bin/activate
-pip install neug
-```
-
-Alternative sources (e.g. Alibaba mirror):
-
-```bash
-pip install neug -i https://mirrors.aliyun.com/pypi/simple/
-```
-
-### Verify Installation
-
-```python
-import neug
-
-# Test with in-memory database
-db = neug.Database("")
-conn = db.connect()
-print("✅ NeuG is ready!")
-```
-
-### Command Line Interface
-
-The CLI tool is automatically included with the Python installation:
-
-```bash
-neug-cli --version
-
-# Quick start with in-memory database
-neug-cli
-```
-
-See [CLI Documentation](../../user_clients/cli) for more details.
-
-### Troubleshooting
-
-**Permission errors?**
-```bash
-pip install --user neug
-```
-
-**Import errors?**
-```bash
-pip install --upgrade neug
+```sh
+python3 -m pip install neug
 ```
 
 </Tab>
 
 <Tab>
 
-**Requirements**: Node.js 20.0.0 or later
+Use CPython 3.8–3.14 for Windows x86_64.
 
-### Install
+```powershell
+python -m pip install neug
+```
 
-```bash
+</Tab>
+
+<Tab>
+
+Use native ARM64 CPython 3.11–3.14 for Windows ARM64.
+
+```powershell
+python -m pip install neug
+```
+
+</Tab>
+
+</Tabs>
+
+To verify the installation, open a temporary database from Python.
+
+```python
+import neug
+
+db = neug.Database("")
+conn = db.connect()
+print(next(conn.execute("RETURN 42")))
+```
+
+The Python package also installs `neug-cli`. Run `neug-cli --version` or see the [CLI reference](../user_clients/cli.md).
+
+</Tab>
+
+<Tab>
+
+Use Node.js 20 or later. npm selects the native package for your Node.js platform and architecture.
+
+<Tabs items={['Linux x86_64 / ARM64', 'macOS ARM64', 'Windows x86_64 / ARM64']}>
+
+<Tab>
+
+```sh
 npm install @neug-ai/neug
 ```
 
-Or install from a local tarball:
+</Tab>
 
-```bash
-npm install /path/to/neug-<release>.tgz
+<Tab>
+
+```sh
+npm install @neug-ai/neug
 ```
 
-### Verify Installation
+</Tab>
+
+<Tab>
+
+```powershell
+npm install @neug-ai/neug
+```
+
+</Tab>
+
+</Tabs>
+
+To verify the installation, open a temporary database from Node.js.
 
 ```javascript
 const { Database } = require('@neug-ai/neug');
 
-// Test with in-memory database
 const db = new Database({ databasePath: '', mode: 'w' });
 const conn = db.connect();
-console.log("✅ NeuG is ready!");
+const result = conn.execute('RETURN 42');
+console.log(result.getNext());
+result.close();
 conn.close();
 db.close();
 ```
@@ -103,73 +106,190 @@ db.close();
 
 <Tab>
 
-### Build from Source
+NeuG Lite ships the embedded Cypher engine, graph storage, transactions, and a C header and shared library. It omits the HTTP server, language bindings, and optional extensions. Required third-party code such as protobuf is linked into the library.
 
-See the [Developer Guide](../../development/dev_guide) for detailed build instructions. Quick overview:
+Pick the platform that matches your application's CPU architecture. The commands download [v0.4.0](https://github.com/alibaba/neug/releases/tag/v0.4.0), verify its SHA-256 checksum, and extract it in the current directory. See the extracted `manifest.json` for system dependencies, minimum glibc on Linux, or the macOS deployment target.
 
-```bash
-git clone https://github.com/alibaba/neug.git
-cd neug
-mkdir build && cd build
-cmake .. -DCMAKE_INSTALL_PREFIX=/opt/neug # see CMakeLists.txt for more cmake options.
-make -j$(proc)
-make install
+<Tabs items={['Linux x86_64', 'Linux ARM64', 'macOS ARM64', 'Windows x86_64', 'Windows ARM64']}>
+
+<Tab>
+
+```sh
+archive=neug-c-api-0.4.0-lite-linux-x86_64.tar.gz
+url=https://github.com/alibaba/neug/releases/download/v0.4.0
+curl -fLO "$url/$archive" && curl -fLO "$url/$archive.sha256" &&
+  sha256sum -c "$archive.sha256" && tar -xzf "$archive"
 ```
 
-### Verify Installation
+</Tab>
 
-In your cmake project, find and link NeuG libraries with the following command:
+<Tab>
 
-```cmake
-cmake_minimum_required (VERSION 3.16)
-project (
-  NeuGTest
-  VERSION 0.1
-  LANGUAGES C CXX)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
-
-
-find_package(neug REQUIRED)
-add_executable(test test.cc)
-include_directories(${NEUG_INCLUDE_DIRS})
-target_link_libraries(test ${NEUG_LIBRARIES})
+```sh
+archive=neug-c-api-0.4.0-lite-linux-arm64.tar.gz
+url=https://github.com/alibaba/neug/releases/download/v0.4.0
+curl -fLO "$url/$archive" && curl -fLO "$url/$archive.sha256" &&
+  sha256sum -c "$archive.sha256" && tar -xzf "$archive"
 ```
 
-A sample test.cc looks like:
+</Tab>
 
-```cpp
-#include <neug/main/neug_db.h>
-#include <iostream>
+<Tab>
 
-int main() {
-  neug::NeugDB db;
-  db.Open("test_db");
-  auto conn = db.Connect();
-  std::cout << "NeuG C++ client installation successful!" << std::endl;
-  return 0;
+```sh
+archive=neug-c-api-0.4.0-lite-osx-arm64.tar.gz
+url=https://github.com/alibaba/neug/releases/download/v0.4.0
+curl -fLO "$url/$archive" && curl -fLO "$url/$archive.sha256" &&
+  shasum -a 256 -c "$archive.sha256" && tar -xzf "$archive"
+```
+
+</Tab>
+
+<Tab>
+
+```powershell
+$archive = 'neug-c-api-0.4.0-lite-windows-x86_64.tar.gz'
+$url = 'https://github.com/alibaba/neug/releases/download/v0.4.0'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "$url/$archive" -OutFile $archive
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "$url/$archive.sha256" -OutFile "$archive.sha256"
+$expected = ((Get-Content -Raw "$archive.sha256").Trim() -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+    throw "SHA-256 mismatch for $archive"
 }
+tar -xzf $archive
 ```
 
-Build and run the test:
+</Tab>
 
-```bash
-mkdir build && cd build
-cmake .. -DCMAKE_PREFIX_PATH=/opt/neug
-./test
+<Tab>
+
+```powershell
+$archive = 'neug-c-api-0.4.0-lite-windows-arm64.tar.gz'
+$url = 'https://github.com/alibaba/neug/releases/download/v0.4.0'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "$url/$archive" -OutFile $archive
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "$url/$archive.sha256" -OutFile "$archive.sha256"
+$expected = ((Get-Content -Raw "$archive.sha256").Trim() -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+    throw "SHA-256 mismatch for $archive"
+}
+tar -xzf $archive
 ```
 
 </Tab>
 
 </Tabs>
 
-## Troubleshooting
+## Verify NeuG Lite
 
-**Need help?** Visit our [GitHub issues](https://github.com/graphscope/neug/issues) or check the language-specific reference docs: [Python](../../reference/python_api), [Node.js](../../reference/nodejs_api), [Java](../../reference/java_api), [C++](../../reference/cpp_api).
+Use CMake 3.16 or later and a C compiler. From the extracted directory, which contains `include/`, `lib/`, and `examples/`, run the bundled example.
 
-## Next Steps
+<Tabs items={['Linux / macOS', 'Windows']}>
 
-🚀 **[Getting Started Guide](../../getting_started/getting_started)** - Your first graph database
+<Tab>
 
-📚 **[TinySnb Tutorial](../../tutorials/tinysnb_tutorial)** - Hands-on examples
+```sh
+cmake -S examples -B example-build -DCMAKE_PREFIX_PATH="$PWD" -DCMAKE_BUILD_TYPE=Release
+cmake --build example-build --config Release
+./example-build/neug_c_example
+```
+
+</Tab>
+
+<Tab>
+
+Use a Visual Studio developer PowerShell with CMake 3.21 or later and Visual Studio 2022. Use `-A ARM64` for the Windows ARM64 archive.
+
+```powershell
+cmake -S examples -B example-build -G 'Visual Studio 17 2022' -A x64 -DCMAKE_PREFIX_PATH="$PWD"
+cmake --build example-build --config Release
+.\example-build\Release\neug_c_example.exe
+```
+
+</Tab>
+
+</Tabs>
+
+The example opens a temporary database and prints `1 | O'Connor`. On Windows, its build also copies `neug.dll` beside the executable.
+
+## Link the C API
+
+Add the extracted package's `include/` directory to your header search path and use `#include <neug/c/neug.h>`. Keep the header and libraries from the same release.
+
+| Platform | Link against | Runtime setup |
+| --- | --- | --- |
+| Linux | `lib/libneug.so` | Configure the runtime search path to the deployed library directory. Use `$ORIGIN` if the library is beside the executable. |
+| macOS | `lib/libneug.dylib` | The library uses `@rpath/libneug.dylib`. Add its directory to the runtime search path. Use `@loader_path` if it is beside the executable. |
+| Windows | `lib/neug.lib` (MSVC import library) | Place `bin/neug.dll` beside the executable. |
+
+To run the [C API quick start](../reference/c_api/index.md), put its sample in the extracted package's `examples/basic.c` and rebuild with the same commands.
+
+</Tab>
+
+<Tab>
+
+Build from source to use the C++ API. For the standalone C ABI with a C++ compiler, use the **C / FFI** packages above.
+
+<Tabs items={['Linux / macOS', 'Windows']}>
+
+<Tab>
+
+After installing the prerequisites in the [Developer Guide](../development/dev_guide.md), run the following commands.
+
+```sh
+git clone --recurse-submodules https://github.com/alibaba/neug.git
+cd neug
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF
+cmake --build build --config Release
+cmake --install build --config Release --prefix "$PWD/install"
+```
+
+</Tab>
+
+<Tab>
+
+Follow the [Developer Guide](../development/dev_guide.md) to set up MSVC, vcpkg, and the target triplet in a Visual Studio developer PowerShell. From a NeuG checkout with its submodules initialized, run the following commands.
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TARGET_TRIPLET"
+cmake --build build --config Release --parallel 1
+cmake --install build --config Release --prefix "$PWD/install"
+```
+
+</Tab>
+
+</Tabs>
+
+Set `CMAKE_PREFIX_PATH` to the install directory when configuring your application. Link the CMake target as follows.
+
+```cmake
+find_package(neug REQUIRED)
+target_link_libraries(my_app PRIVATE neug::neug)
+```
+
+</Tab>
+
+<Tab>
+
+**Linux, macOS, and Windows** use the same Maven dependency. The Java driver connects to a running NeuG server over HTTP.
+
+Add this dependency to your `pom.xml`.
+
+```xml
+<dependency>
+  <groupId>com.alibaba.neug</groupId>
+  <artifactId>neug-java-driver</artifactId>
+  <version>0.4.0</version>
+</dependency>
+```
+
+See the [Java quick start](../reference/java_api/index.md) to connect and run a query.
+
+</Tab>
+
+</Tabs>
+
+## Next steps
+
+- [Getting Started](../getting_started/getting_started.md)
+- API reference for [Python](../reference/python_api/index.md), [Node.js](../reference/nodejs_api/index.md), [C](../reference/c_api/index.md), [C++](../reference/cpp_api/index.md), and [Java](../reference/java_api/index.md)
+- [GitHub Issues](https://github.com/alibaba/neug/issues)
