@@ -255,7 +255,11 @@ bool NeugDB::Open(const NeugDBConfig& config) {
   return true;
 }
 
-void NeugDB::Close() {
+void NeugDB::Close() { closeImpl(true); }
+
+void NeugDB::CloseWithoutCheckpoint() { closeImpl(false); }
+
+void NeugDB::closeImpl(bool allow_checkpoint) {
   // Serialize the complete lifecycle transition. A mandatory checkpoint can be
   // retried only when it fails before consuming the live graph;
   // Connect()/enterServiceMode() cannot race with either the failed attempt or
@@ -277,7 +281,8 @@ void NeugDB::Close() {
     // live graph. The manager stays reusable only if preparation fails before
     // that destructive phase and the caller retries Close().
     closeAllConnections();
-    if (config_.mode == DBMode::READ_WRITE && config_.checkpoint_on_close) {
+    if (allow_checkpoint && config_.mode == DBMode::READ_WRITE &&
+        config_.checkpoint_on_close) {
       VLOG(1) << "Creating checkpoint on close...";
       createCheckpointOnClose(shutdown_live_graph_consumption_started);
     }
