@@ -9,7 +9,7 @@ const CREATE_PERSON: &str = "CREATE NODE TABLE Person(id INT64, name STRING, PRI
 
 #[test]
 fn database_can_be_reopened_in_the_same_process() -> neug::Result<()> {
-    assert_eq!(neug::version()?, "0.4.0");
+    assert_eq!(neug::version()?, env!("NEUG_EXPECTED_LIBRARY_VERSION"));
     for _ in 0..8 {
         let mut db = Database::temporary()?;
         {

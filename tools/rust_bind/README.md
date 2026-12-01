@@ -90,6 +90,11 @@ fn main() -> Result<()> {
 
 ## Development
 
+The Lite CI builds and tests the engine, then links the Rust tests to the same
+CMake build. To test against an existing Lite build, set `NEUG_BUILD_DIR` to
+its build directory, leave `NEUG_C_API_DIR` unset, and add the directory
+containing its shared library to the runtime library search path.
+
 ```sh
 cargo test --manifest-path tools/rust_bind/Cargo.toml -- --test-threads=1
 ```
