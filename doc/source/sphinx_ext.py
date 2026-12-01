@@ -132,18 +132,16 @@ def _read_installation_page(app, docname, source):
         # MyST passes HTML through without evaluating the MDX CSS string.
         source[0] = source[0].replace("<style>{`", "<style>", 1).replace(
             "`}</style>", "</style>", 1
-        ).replace(" defaultChecked", " checked")
+        ).replace(" defaultChecked", " checked").replace(
+            "../images/install-icons.svg", "../_static/install-icons.svg"
+        )
         source[0] = source[0].replace(
             "../../getting_started/getting_started/", "../getting_started/getting_started.md"
         ).replace(
-            "../../getting_started/neug_lite/", "../getting_started/neug_lite.md"
+            "../../reference/c_api/", "../reference/c_api/index.md"
         ).replace(
             "../../development/dev_guide/", "../development/dev_guide.md"
         )
-    elif docname == "getting_started/neug_lite":
-        source[0] = source[0].replace(
-            "../../installation/installation/", "../installation/installation.mdx"
-        ).replace("../../reference/c_api/", "../reference/c_api/index.md")
 
 
 def setup(app: sphinx.application.Sphinx) -> Dict[str, Any]:

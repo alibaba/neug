@@ -10,7 +10,21 @@ The C API embeds NeuG in a C or C++ process. Other languages can use the same sh
 
 ## Quick start
 
-Follow the [NeuG Lite guide](https://neug.io/docs/getting_started/neug_lite/) to link the library. Save the following as `app.c`. It runs one parameterized query against a temporary database and prints `42`.
+Download the package for your operating system and CPU architecture from [Installation](https://neug.io/docs/installation/installation/). NeuG Lite includes the embedded engine, C header, and shared library. The [package README](https://github.com/alibaba/neug/blob/main/examples/c/README.md) covers archive checksums and system requirements.
+
+### Link NeuG Lite
+
+Add the package's `include/` directory to your compiler's header search path and use `#include <neug/c/neug.h>`. Keep the header and shared library from the same release.
+
+| Platform | Link against | Runtime setup |
+| --- | --- | --- |
+| Linux | `lib/libneug.so` | Add the deployed library directory to the executable's runtime search path. Use `$ORIGIN` if the library is beside the executable. |
+| macOS | `lib/libneug.dylib` | Add the deployed directory to the executable's runtime search path for `@rpath/libneug.dylib`. Use `@loader_path` if the library is beside the executable. |
+| Windows | `lib/neug.lib` (MSVC import library) | Place `bin/neug.dll` beside the executable. |
+
+### Run a query
+
+Save the following as `app.c`. It runs one parameterized query against a temporary database and prints `42`.
 
 ```c
 #include <inttypes.h>
@@ -79,7 +93,17 @@ int main(void) {
 }
 ```
 
-The [bundled C example](https://github.com/alibaba/neug/blob/main/examples/c/basic.c) also creates a node table, commits an explicit transaction, and reads a string result using its byte length.
+To build this sample using the package's CMake project, replace `examples/basic.c` in the extracted archive with your `app.c` and run the following from the extracted directory.
+
+```sh
+cmake -S examples -B example-build -DCMAKE_PREFIX_PATH="$PWD"
+cmake --build example-build --config Release
+./example-build/neug_c_example
+```
+
+On Windows, run CMake from a Visual Studio developer PowerShell. With a Visual Studio generator, pass `-A ARM64` when using the ARM64 package or `-A x64` for the x86_64 package. Run `.\example-build\Release\neug_c_example.exe`.
+
+The original [bundled C example](https://github.com/alibaba/neug/blob/main/examples/c/basic.c) creates a node table, commits an explicit transaction, and reads a string result using its byte length. It prints `1 | O'Connor`.
 
 ## Status codes and ownership
 
