@@ -1,13 +1,13 @@
 # NeuG for Rust
 
 `neug` provides a synchronous, safe Rust API for the embedded NeuG database.
-Version 0.4.0 links to the prebuilt NeuG Lite C SDK v0.4.0 (C ABI 1).
-This crate requires Rust 1.85 or newer.
+It links to the prebuilt NeuG Lite C SDK of the same version (C ABI 1) and
+requires Rust 1.85 or newer.
 
 ## Install the C SDK
 
 Download the archive and matching SHA256 file from the
-[NeuG v0.4.0 release](https://github.com/alibaba/neug/releases/tag/v0.4.0).
+[NeuG release](https://github.com/alibaba/neug/releases) matching the crate version.
 Verify the checksum and extract the archive. Set `NEUG_C_API_DIR` to the
 extracted directory containing `manifest.json`, `include` and `lib`.
 Cargo links to the SDK's prebuilt library. It compiles only Rust code.
@@ -27,28 +27,28 @@ library with it and configure its runtime search path.
 **Linux**
 
 ```sh
-export NEUG_C_API_DIR="/absolute/path/to/neug-c-api-0.4.0-lite-linux-x86_64"
+export NEUG_C_API_DIR="/absolute/path/to/extracted-sdk"
 export LD_LIBRARY_PATH="$NEUG_C_API_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 **macOS**
 
 ```sh
-export NEUG_C_API_DIR="/absolute/path/to/neug-c-api-0.4.0-lite-osx-arm64"
+export NEUG_C_API_DIR="/absolute/path/to/extracted-sdk"
 export DYLD_LIBRARY_PATH="$NEUG_C_API_DIR/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 ```
 
 **Windows PowerShell**
 
 ```powershell
-$env:NEUG_C_API_DIR = "C:\sdk\neug-c-api-0.4.0-lite-windows-x86_64"
+$env:NEUG_C_API_DIR = "C:\sdk\extracted-sdk"
 $env:PATH = "$env:NEUG_C_API_DIR\bin;$env:PATH"
 ```
 
 ## Query a database
 
-In an application using the published crate, add `neug = "0.4.0"` to
-`[dependencies]`. In a repository checkout, run the
+To use the published crate in an application, run `cargo add neug`.
+In a repository checkout, run the
 [transaction example](https://github.com/alibaba/neug/blob/main/tools/rust_bind/neug/examples/basic.rs)
 from the root.
 
@@ -77,7 +77,7 @@ fn main() -> Result<()> {
 - Native handles are thread-confined. A query result owns its native data
   and can outlive the connection and database. Borrowed rows and values
   remain valid while that result lives.
-- With SDK v0.4.0, use one database at a time for named projection operations.
+- Use one database at a time for named projection operations.
   Opening another database can replace the catalog used by those operations.
 - Use `Option<T>` when reading nullable cells. Signed and unsigned integers
   have separate readers. Use `ValueRef::to_owned` to keep a value after
@@ -110,3 +110,11 @@ bindgen "$NEUG_C_API_DIR/include/neug/c/neug.h" \
   --output tools/rust_bind/neug/src/sys.rs \
   -- -x c --target=aarch64-apple-darwin -ffreestanding
 ```
+
+## Release
+
+The repository's version bump script updates the crate version alongside
+NeuG. When a GitHub release is published, the release workflow verifies the
+public Linux x86-64 Lite C SDK, runs the Rust tests and checks the package
+before publishing `neug` to crates.io. Configure the
+`CARGO_REGISTRY_TOKEN` GitHub Actions secret in `alibaba/neug` for the upload.

@@ -367,6 +367,75 @@ jobs:
           --platforms "$C_API_PLATFORMS" --directory c-api-assets \
           --commit "$(git rev-parse HEAD)"
 
+  publish_crate:
+    name: Publish Rust Crate
+    needs: publish_c_api
+    if: >-
+      github.repository == 'alibaba/neug' &&
+      github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RUST_TOOLCHAIN: '1.85.0'
+      RUST_MANIFEST: tools/rust_bind/neug/Cargo.toml
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Download and Verify the Published Lite C SDK
+      run: |
+        python scripts/bump_version.py --check
+        version=$(cat NEUG_VERSION)
+        if [[ "$RELEASE_TAG" != "v$version" ]]; then
+          echo "::error::Release tag $RELEASE_TAG does not match NEUG_VERSION $version"
+          exit 1
+        fi
+
+        sdk_dir=$(mktemp -d)
+        archive="neug-c-api-$version-lite-linux-x86_64.tar.gz"
+        url="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$archive"
+        curl --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 120 \
+          --output "$sdk_dir/$archive" "$url" \
+          --output "$sdk_dir/$archive.sha256" "$url.sha256"
+        python - "$sdk_dir" "$version" "$(git rev-parse HEAD)" <<'PYTHON'
+        import os
+        import sys
+        from pathlib import Path
+        from scripts.package_c_api import extract_package
+        from scripts.release_c_api import validate_packages
+
+        directory, version, commit = sys.argv[1:]
+        directory = Path(directory)
+        archive, _ = validate_packages(directory, version, ["linux-x86_64"], commit)
+        sdk = extract_package(archive, directory / "unpacked")
+        print(f"Verified Lite C SDK at {sdk}")
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            env.write(f"NEUG_C_API_DIR={sdk}\nLD_LIBRARY_PATH={sdk / 'lib'}\n")
+        PYTHON
+
+    - name: Test and Verify the Crate Package
+      run: |
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+        cargo "+$RUST_TOOLCHAIN" test --manifest-path "$RUST_MANIFEST" -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
+          --registry crates-io --locked --dry-run
+
+    - name: Publish to crates.io
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      run: |
+        if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+          echo "::error::Set the CARGO_REGISTRY_TOKEN GitHub Actions secret to publish neug"
+          exit 1
+        fi
+        # Package verification already ran against the public SDK without credentials.
+        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
+          --registry crates-io --locked --no-verify
+
   verify_published:
     needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api]
     if: >-
@@ -393,6 +462,7 @@ jobs:
       - publish_extension
       - publish_java
       - publish_c_api
+      - publish_crate
       - verify_published
     runs-on: ubuntu-22.04
     steps:
@@ -423,13 +493,14 @@ jobs:
         STATUS_EXTENSION="${{ needs.publish_extension.result }}"
         STATUS_JAVA="${{ needs.publish_java.result }}"
         STATUS_C_API="${{ needs.publish_c_api.result }}"
+        STATUS_CRATE="${{ needs.publish_crate.result }}"
         STATUS_VERIFY="${{ needs.verify_published.result }}"
         # A release passes unless a stage actually failed or was cancelled; a
         # legitimately skipped stage (e.g. package when reusing dry-run
         # artifacts) must not be reported as a failure. ci-plan is included so
         # that a plan failure cascading every downstream stage to skipped is
         # still surfaced as Failed instead of a bogus Passed.
-        STATUSES=" $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_VERIFY "
+        STATUSES=" $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_CRATE $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Release Report] NeuG $TAG Failed"
         else
@@ -441,7 +512,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

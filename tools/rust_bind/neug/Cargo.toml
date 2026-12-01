@@ -8,6 +8,7 @@ description = "Safe Rust bindings for the NeuG embedded graph database"
 repository = "https://github.com/alibaba/neug"
 readme = "../README.md"
 links = "neug"
+publish = ["crates-io"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

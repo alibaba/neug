@@ -20,7 +20,7 @@ fn main() {
         "aarch64-pc-windows-msvc" => ("windows-arm64", "lib/neug.lib", "bin/neug.dll"),
         _ => panic!("NeuG has no prebuilt Lite C SDK for Rust target {target}"),
     };
-    const SDK_VERSION: &str = "0.4.0";
+    const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
     let (library_dir, version) = if let Some(sdk) = env::var_os("NEUG_C_API_DIR") {
         let sdk = resolve_directory("NEUG_C_API_DIR", sdk.into());
         check_sdk(&sdk, SDK_VERSION, platform, link_file, runtime_file);
