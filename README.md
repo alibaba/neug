@@ -58,7 +58,7 @@ npm install @neug-ai/neug
 <details>
 <summary><b>Rust</b> &nbsp;·&nbsp; requires Rust 1.85+</summary>
 
-Use the `neug` crate with the matching prebuilt NeuG Lite C SDK. See the
+The `neug` crate downloads the matching prebuilt NeuG Lite C SDK during the first build. See the
 [Rust SDK guide](doc/source/reference/rust_api/index.md) for installation and a runnable example.
 
 </details>

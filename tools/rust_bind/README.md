@@ -7,13 +7,21 @@ requires Rust 1.85 or newer.
 The [Rust API guide](https://neug.io/docs/reference/rust_api/) covers SDK setup,
 database configuration, transactions, named graph projections, and result types.
 
-## Install the C SDK
+## Install
 
-Download the archive and matching SHA256 file from the
+Run `cargo add neug` and `cargo build`. The default `download-lib` feature
+downloads the matching Lite C SDK for the target, verifies its SHA-256 and
+required files, and caches it in Cargo's build outputs. `cargo run` and
+`cargo test` find the downloaded library automatically. The NeuG engine
+comes from the prebuilt SDK.
+
+### Use a local SDK
+
+Download the archive and matching SHA-256 file from the
 [NeuG release](https://github.com/alibaba/neug/releases) matching the crate version.
 Verify the checksum and extract the archive. Set `NEUG_C_API_DIR` to the
-extracted directory containing `manifest.json`, `include` and `lib`.
-Cargo links to the SDK's prebuilt library. It compiles only Rust code.
+extracted directory containing `manifest.json`, `include` and `lib`. A local
+SDK takes precedence over the automatic download.
 For an unreleased repository checkout, use a current Lite build as described
 under Development.
 
@@ -26,8 +34,11 @@ under Development.
 | `aarch64-pc-windows-msvc` | `windows-arm64` | `bin/neug.dll` |
 
 In a development shell, add the SDK's runtime directory to the platform's
-library search path. When distributing an application, deploy the matching
-library with it and configure its runtime search path.
+library search path when using a local SDK. To disable network downloads
+while keeping cache reuse, set `NEUG_DOWNLOAD_LIB=0` or `CARGO_NET_OFFLINE=true`.
+For local-only builds, `default-features = false` also removes the download
+dependencies. When distributing an application, deploy the matching library
+with it and configure its runtime search path.
 
 **Linux**
 
@@ -128,7 +139,7 @@ bindgen include/neug/c/neug.h \
 ## Release
 
 The repository's version bump script updates the crate version alongside
-NeuG. When a GitHub release is published, the release workflow verifies the
-public Linux x86-64 Lite C SDK, runs the Rust tests and checks the package
-before publishing `neug` to crates.io. Configure the
+NeuG. After publishing the C SDK assets, the release workflow runs the Rust
+tests and checks the package using the same automatic download as crate
+users before publishing `neug` to crates.io. Configure the
 `CARGO_REGISTRY_TOKEN` GitHub Actions secret in `alibaba/neug` for the upload.

@@ -386,7 +386,7 @@ jobs:
       with:
         python-version: '3.11'
 
-    - name: Download and Verify the Published Lite C SDK
+    - name: Check Release Version
       run: |
         python scripts/bump_version.py --check
         version=$(cat NEUG_VERSION)
@@ -395,32 +395,13 @@ jobs:
           exit 1
         fi
 
-        sdk_dir=$(mktemp -d)
-        archive="neug-c-api-$version-lite-linux-x86_64.tar.gz"
-        url="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$archive"
-        curl --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 120 \
-          --output "$sdk_dir/$archive" "$url" \
-          --output "$sdk_dir/$archive.sha256" "$url.sha256"
-        python - "$sdk_dir" "$version" "$(git rev-parse HEAD)" <<'PYTHON'
-        import os
-        import sys
-        from pathlib import Path
-        from scripts.package_c_api import extract_package
-        from scripts.release_c_api import validate_packages
-
-        directory, version, commit = sys.argv[1:]
-        directory = Path(directory)
-        archive, _ = validate_packages(directory, version, ["linux-x86_64"], commit)
-        sdk = extract_package(archive, directory / "unpacked")
-        print(f"Verified Lite C SDK at {sdk}")
-        with open(os.environ["GITHUB_ENV"], "a") as env:
-            env.write(f"NEUG_C_API_DIR={sdk}\nLD_LIBRARY_PATH={sdk / 'lib'}\n")
-        PYTHON
-
-    - name: Test and Verify the Crate Package
+    - name: Test and Verify the Crate with Automatic SDK Download
+      # publish_c_api verifies the release commit before uploading the assets.
+      # Exercise the same SDK discovery and runtime loading as crate users.
       run: |
         rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
         cargo "+$RUST_TOOLCHAIN" test --manifest-path "$RUST_MANIFEST" -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" run --locked --manifest-path "$RUST_MANIFEST" --example basic
         cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
           --registry crates-io --locked --dry-run
 
