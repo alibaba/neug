@@ -250,10 +250,6 @@ class NEUG_API NeugDB {
    */
   void Close();
 
-  /// Close and leave committed changes in the WAL for recovery on reopen.
-  /// Callers must serialize shutdown with all connection operations.
-  void CloseWithoutCheckpoint();
-
   /**
    * @brief Check if the database is closed.
    * @return true if the database is closed.
@@ -379,7 +375,6 @@ class NEUG_API NeugDB {
   };
 
   void preprocessConfig();
-  void closeImpl(bool allow_checkpoint);
   void initAllocators(const std::string& allocator_dir);
   void reopenAllocators(const std::string& allocator_dir);
   timestamp_t openGraphAndIngestWals();

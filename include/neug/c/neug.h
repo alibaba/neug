@@ -185,11 +185,6 @@ NEUG_C_API neug_status neug_db_is_closed(const neug_database* db,
  * Closed connections do not become usable again if database close is retried.
  */
 NEUG_C_API neug_status neug_db_close(neug_database* db, neug_error** out_error);
-/* Close without writing a shutdown checkpoint. Committed changes in a
- * persistent database remain recoverable from the WAL on reopen. This can be
- * used after a checkpoint preparation failure if the database is still open. */
-NEUG_C_API neug_status neug_db_close_without_checkpoint(neug_database* db,
-                                                        neug_error** out_error);
 /* Destroy refuses a still-open database. On success *db becomes NULL. */
 NEUG_C_API neug_status neug_db_destroy(neug_database** db,
                                        neug_error** out_error);

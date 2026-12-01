@@ -82,14 +82,11 @@ DatabaseState::~DatabaseState() {
     if (close_status != NEUG_OK) {
       LogDatabaseCleanupFailure("close", close_status, error);
       if (!IsClosed()) {
-        // The last owner cannot retry the checkpoint from JS. Close the
-        // database and let the next open recover committed WAL records.
-        CError fallback_error;
-        const auto fallback_status =
-            neug_db_close_without_checkpoint(database, fallback_error.Out());
-        if (fallback_status != NEUG_OK) {
-          LogDatabaseCleanupFailure("close without a checkpoint",
-                                    fallback_status, fallback_error);
+        // The C++ database destructor used to retry an interrupted close.
+        CError retry_error;
+        const auto retry_status = neug_db_close(database, retry_error.Out());
+        if (retry_status != NEUG_OK) {
+          LogDatabaseCleanupFailure("retry closing", retry_status, retry_error);
         }
       }
     }
@@ -97,6 +94,7 @@ DatabaseState::~DatabaseState() {
     const auto destroy_status = neug_db_destroy(&database, destroy_error.Out());
     if (destroy_status != NEUG_OK) {
       LogDatabaseCleanupFailure("destroy", destroy_status, destroy_error);
+      // Match the native destructor when shutdown leaves a live database.
       std::terminate();
     }
   }

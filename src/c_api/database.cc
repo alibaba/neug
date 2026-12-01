@@ -116,15 +116,6 @@ neug_status neug_db_close(neug_database* db, neug_error** error) {
     db->impl->Close();
   });
 }
-
-neug_status neug_db_close_without_checkpoint(neug_database* db,
-                                             neug_error** error) {
-  return Guard(error, [&] {
-    Require(db && db->impl, "Database is NULL");
-    db->impl->CloseWithoutCheckpoint();
-  });
-}
-
 neug_status neug_db_destroy(neug_database** db, neug_error** error) {
   return Guard(error, [&] {
     Require(db != nullptr, "Database pointer is NULL");

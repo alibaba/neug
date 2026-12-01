@@ -36,10 +36,7 @@ Use `neug_db_config_init(&config)` and `neug_db_open_with_config(&config, &db, &
 | `neug_db_open_with_config(&config, &db, &error)` | Opens the database with the extended configuration and returns the same kind of owned handle. |
 | `neug_db_connect(db, &conn, &error)` | Returns an owned [connection](connection.md) for running queries. |
 | `neug_db_close(db, &error)` | Closes the database and its connections, rolling back unfinished transactions. It can fail during checkpointing. |
-| `neug_db_close_without_checkpoint(db, &error)` | Closes the database and its connections while skipping the shutdown checkpoint. Committed changes in a persistent database remain recoverable from the WAL. |
 | `neug_db_is_closed(db, &closed, &error)` | Writes `1` for a closed database or `0` for an open database. Use a `uint8_t` output. |
 | `neug_db_destroy(&db, &error)` | Releases the closed database handle and clears the caller's pointer. |
 
 For normal shutdown, destroy each connection, close the database, and destroy the database handle. If `neug_db_close` fails, report the error and call `neug_db_is_closed`. If the database is still open, keep its handle and retry close after resolving the cause. If it is closed, destroy the handle. Release any connection handles you still own even if the database has already closed them. Previously closed connections stay closed when a database close is retried.
-
-When the database is still open after a checkpoint preparation failure, `neug_db_close_without_checkpoint` lets a binding release its resources even if it cannot retry the checkpoint. It rolls back unfinished transactions and releases the database lock. Reopening a persistent database replays committed WAL records. Call `neug_db_destroy` after the database closes.

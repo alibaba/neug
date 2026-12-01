@@ -182,31 +182,3 @@ TEST_F(CApiTest, ClosePublicationFailureReportsClosedState) {
   C_OK(neug_db_destroy(&db, &error));
   EXPECT_EQ(db, nullptr);
 }
-
-TEST_F(CApiTest, CloseWithoutCheckpointReleasesLockAndPreservesCommittedWal) {
-  Contacts();
-  C_OK(neug_connection_begin(connection, 0, &error));
-  Query("CREATE (:Person {id:3, name:'Uncommitted', age:0});");
-  {
-    DirectoryBlock fault(dir / "runtime");
-    EXPECT_NE(neug_db_close(db, &error), NEUG_OK);
-    neug_error_destroy(&error);
-    uint8_t closed = 1;
-    C_OK(neug_db_is_closed(db, &closed, &error));
-    ASSERT_EQ(closed, 0);
-    C_OK(neug_db_close_without_checkpoint(db, &error));
-    C_OK(neug_connection_is_closed(connection, &closed, &error));
-    EXPECT_EQ(closed, 1);
-    C_OK(neug_db_destroy(&db, &error));
-    C_OK(neug_connection_destroy(&connection, &error));
-  }
-
-  C_OK(neug_db_open(&options, &db, &error));
-  C_OK(neug_db_connect(db, &connection, &error));
-  Query("MATCH (p:Person) RETURN p.name ORDER BY p.id;");
-  uint64_t count = 0;
-  C_OK(neug_result_row_count(result, &count, &error));
-  EXPECT_EQ(count, 2);
-  EXPECT_EQ(String(Cell()), "Alice");
-  EXPECT_EQ(String(Cell(1)), "Bob");
-}
