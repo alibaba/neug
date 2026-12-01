@@ -1,0 +1,100 @@
+name: Verify Rust bindings
+
+on:
+  pull_request:
+    paths:
+      - 'tools/rust_bind/**'
+      - '.github/workflows/verify-rust-bindings.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust 1.85 (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - platform: osx-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: windows-x86_64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            msvc: x64
+          - platform: windows-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            msvc: arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      SDK_VERSION: '0.4.0'
+      RUST_TOOLCHAIN: '1.85.0'
+      SDK_PLATFORM: ${{ matrix.platform }}
+      RUST_TARGET: ${{ matrix.target }}
+      GLOG_minloglevel: '3'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Download and verify the published Lite C SDK
+        run: |
+          set -euo pipefail
+          mkdir -p build/rust-sdk
+          archive="neug-c-api-$SDK_VERSION-lite-$SDK_PLATFORM.tar.gz"
+          base_url="https://github.com/alibaba/neug/releases/download/v$SDK_VERSION"
+          for asset in "$archive" "$archive.sha256"; do
+            curl -fsSL --retry 3 --output "build/rust-sdk/$asset" "$base_url/$asset"
+          done
+          python - "$SDK_VERSION" "$SDK_PLATFORM" <<'PY'
+          import sys
+          from pathlib import Path
+          from scripts.release_c_api import validate_packages
+
+          version, platform = sys.argv[1:]
+          validate_packages(Path("build/rust-sdk"), version, [platform])
+          PY
+          tar -xzf "build/rust-sdk/$archive" -C build/rust-sdk
+      - name: Test the Rust bindings against the SDK
+        run: |
+          set -euo pipefail
+          sdk_path="$PWD/build/rust-sdk/neug-c-api-$SDK_VERSION-lite-$SDK_PLATFORM"
+          case "$RUNNER_OS" in
+            Windows)
+              NEUG_C_API_DIR="$(cygpath -w "$sdk_path")"
+              export NEUG_C_API_DIR
+              export PATH="$sdk_path/bin:$PATH"
+              ;;
+            macOS)
+              export NEUG_C_API_DIR="$sdk_path"
+              export DYLD_LIBRARY_PATH="$sdk_path/lib"
+              ;;
+            Linux)
+              export NEUG_C_API_DIR="$sdk_path"
+              export LD_LIBRARY_PATH="$sdk_path/lib"
+              ;;
+          esac
+          toolchain="$RUST_TOOLCHAIN-$RUST_TARGET"
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt
+          manifest=tools/rust_bind/Cargo.toml
+          cargo "+$toolchain" fmt --manifest-path "$manifest" --all -- --check
+          cargo "+$toolchain" test --manifest-path "$manifest" -- --test-threads=1
+          cargo "+$toolchain" run --manifest-path "$manifest" --example basic
+          cargo "+$toolchain" package --manifest-path "$manifest" --allow-dirty

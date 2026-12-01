@@ -2,6 +2,9 @@
 
 The C API embeds NeuG in a C or C++ process. Other languages can use the same shared library through a foreign function interface (FFI). Open a local database, run Cypher, manage transactions, and read query results through `<neug/c/neug.h>`.
 
+For Rust, the [NeuG crate](https://github.com/alibaba/neug/tree/main/tools/rust_bind)
+provides safe embedded bindings to the prebuilt Lite C SDK.
+
 | Reference | What it covers |
 | --- | --- |
 | [Database](database.md) | Open temporary or persistent databases, create a connection, and close the database. |
