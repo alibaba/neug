@@ -69,6 +69,7 @@ void Checkpoint::initialize(bool load_manifest) {
       THROW_CHECKPOINT_EXCEPTION("Checkpoint manifest is missing: " +
                                  manifest_path());
     }
+    manifest_.Load(manifest_path());
     if (!std::filesystem::is_directory(object_dir_)) {
       THROW_CHECKPOINT_EXCEPTION("Checkpoint object directory is missing: " +
                                  object_dir_);
@@ -91,7 +92,6 @@ void Checkpoint::initialize(bool load_manifest) {
     return;
   }
 
-  manifest_.Load(manifest_path());
   resolve_object_paths();
 }
 
