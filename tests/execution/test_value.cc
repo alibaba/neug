@@ -191,7 +191,25 @@ TEST_F(ValueTest, EqualityComparison) {
 
   Value null1(DataType::INT32);
   Value null2(DataType::INT32);
-  EXPECT_FALSE(null1 == null2);
+  // Value equality compares typed literal values, including nulls. Cypher's
+  // three-valued equality is handled by the expression evaluator.
+  EXPECT_TRUE(null1 == null2);
+  EXPECT_FALSE(null1 == Value(DataType::INT64));
+  EXPECT_FALSE(null1 == val1);
+  EXPECT_FALSE(val1 == null1);
+}
+
+TEST_F(ValueTest, NestedNullEqualityComparison) {
+  Value list1 =
+      Value::LIST(DataType::INT32, {Value::INT32(42), Value(DataType::INT32)});
+  Value list2 =
+      Value::LIST(DataType::INT32, {Value::INT32(42), Value(DataType::INT32)});
+  Value list3 =
+      Value::LIST(DataType::INT32, {Value::INT32(42), Value::INT32(0)});
+
+  EXPECT_TRUE(list1 == list2);
+  EXPECT_FALSE(list1 == list3);
+  EXPECT_FALSE(list3 == list1);
 }
 
 TEST_F(ValueTest, LessThanComparison) {
