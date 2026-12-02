@@ -18,37 +18,24 @@
 
 #include <napi.h>
 
-#include <memory>
 #include <string>
-#include <vector>
 
-#include "neug/main/query_result.h"
-#include "neug/storages/graph/schema.h"
-#include "neug/utils/result.h"
+#include "c_api.h"
 
 namespace neug {
 
 class NodeQueryResult : public Napi::ObjectWrap<NodeQueryResult> {
  public:
   static Napi::Object Init(Napi::Env env, Napi::Object exports);
-  static Napi::Object NewInstance(Napi::Env env, QueryResult&& result);
-  static Napi::Object NewInstanceFromStatus(Napi::Env env,
-                                            const Status& status);
-  static Napi::Object NewInstanceFromString(Napi::Env env,
-                                            std::string&& result_str);
+  static Napi::Object NewInstance(Napi::Env env, ResultHandle result,
+                                  neug_status status = NEUG_OK,
+                                  std::string message = {});
 
   NodeQueryResult(const Napi::CallbackInfo& info);
-  ~NodeQueryResult();
-
-  bool hasNext();
-  int32_t length() const;
-  std::vector<std::string> column_names() const;
-  int32_t status_code() const;
-  const std::string& status_message() const;
-
-  QueryResult& query_result() { return query_result_; }
 
  private:
+  uint64_t RowCount(Napi::Env env) const;
+  Napi::Array RowAt(Napi::Env env, uint64_t row) const;
   Napi::Value HasNext(const Napi::CallbackInfo& info);
   Napi::Value GetNext(const Napi::CallbackInfo& info);
   Napi::Value GetAt(const Napi::CallbackInfo& info);
@@ -61,9 +48,10 @@ class NodeQueryResult : public Napi::ObjectWrap<NodeQueryResult> {
   Napi::Value GetProfileMetrics(const Napi::CallbackInfo& info);
   static Napi::Value FromString(const Napi::CallbackInfo& info);
 
-  size_t index_{0};
-  Status status_;
-  QueryResult query_result_;
+  uint64_t index_{0};
+  neug_status status_{NEUG_OK};
+  std::string message_;
+  ResultHandle result_;
 };
 
 }  // namespace neug
