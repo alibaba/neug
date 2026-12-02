@@ -656,6 +656,22 @@ function_set CastToTimestampFunction::getFunctionSet() {
   return result;
 }
 
+function_set DateTimeFunction::getFunctionSet() {
+  function_set result;
+  auto func = std::make_unique<NeugScalarFunction>(
+      name, std::vector<DataTypeId>{DataTypeId::kVarchar},
+      DataTypeId::kTimestampMs, [](const std::vector<Value>& args) {
+        return args[0].IsNull() ? Value(DataType::TIMESTAMP_MS)
+                                : performCast<DateTime>(args[0]);
+      });
+  // Reuse timestamp folding; dynamic strings convert in the execution engine.
+  func->execFunc = CastFunction::bindCastFunction(name, DataType::Varchar(),
+                                                  DataType::TIMESTAMP_MS)
+                       ->execFunc;
+  result.push_back(std::move(func));
+  return result;
+}
+
 function_set CastToIntervalFunction::getFunctionSet() {
   function_set result;
   result.push_back(CastFunction::bindCastFunction(

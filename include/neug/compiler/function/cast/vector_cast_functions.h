@@ -70,6 +70,12 @@ struct CastToTimestampFunction {
   static function_set getFunctionSet();
 };
 
+struct DateTimeFunction {
+  static constexpr const char* name = "DATETIME";
+
+  static function_set getFunctionSet();
+};
+
 struct CastToIntervalFunction {
   static constexpr const char* name = "TO_INTERVAL";
 

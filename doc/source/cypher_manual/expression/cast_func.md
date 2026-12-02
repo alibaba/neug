@@ -81,7 +81,7 @@ NeuG's type system includes four major categories:
 |--------------|----------------------------------|--------------|
 | **Numeric**  | `INT32`, `INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE` | ✅ (with overflow rules) |
 | **String**   | `STRING`                         | ✅ |
-| **Temporal** | `DATE`, `TIMESTAMP`, `INTERVAL` | Supported for compatible temporal types and strings |
+| **Temporal** | `DATE`, `DATETIME` (also `TIMESTAMP`), `INTERVAL` | Supported for compatible temporal types and strings |
 | **Composite** | `LIST`, `ARRAY`, `STRUCT` | Converts compatible list and array elements recursively. Struct casts require matching field names and order |
 
 ## Type Conversion Rules
@@ -139,15 +139,17 @@ RETURN CAST('-100', 'INT64');     # Returns -100
 
 #### String to Temporal Conversion
 
-Use a date or timestamp string for `DATE` and `TIMESTAMP`. Use signed
-components with unit names for `INTERVAL`.
+Use a date or datetime string for `DATE` and `DATETIME`. `TIMESTAMP` and
+`TIMESTAMP_MS` remain compatible type names for `DATETIME`. Values have
+millisecond precision; internal timestamp conversion does not add time-zone
+information. Use signed components with unit names for `INTERVAL`.
 
 ```cypher
 # Valid DATE conversion
 RETURN CAST('2012-01-02', 'DATE');
 
 # Valid DATETIME conversion
-RETURN CAST('2012-01-02 10:30:00', 'TIMESTAMP');
+RETURN CAST('2012-01-02 10:30:00', 'DATETIME');
 
 RETURN CAST('1 second 3 milliseconds', 'INTERVAL');
 ```
@@ -161,7 +163,7 @@ Temporal types are converted to ISO string format:
 RETURN CAST(DATE('2012-01-02'), 'STRING');  # Returns '2012-01-02'
 
 # DATETIME to STRING
-RETURN CAST(TIMESTAMP('2012-01-02 10:30:00.123'), 'STRING');
+RETURN CAST(DATETIME('2012-01-02 10:30:00.123'), 'STRING');
 ```
 
 ### LIST and ARRAY Types

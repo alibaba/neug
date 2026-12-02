@@ -80,6 +80,45 @@ TEST(ExecutionSlotCoreTest, PreservesTemporalDefaultsAndFoldedCasts) {
             std::string::npos);
 }
 
+TEST(ExecutionSlotCoreTest, SupportsDatetimeSchemaConstructorAndCasts) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+
+  auto schema = connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+      "at DATETIME DEFAULT DATETIME('1969-12-31 23:59:59.123'));");
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  auto insert = connection->Query(
+      "CREATE (:Event {id: 1, raw: '1969-12-31 23:59:59.123'});");
+  ASSERT_TRUE(insert) << insert.error().ToString();
+
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN event.at AS stored, "
+      "datetime(event.raw) AS constructed, "
+      "CAST(event.raw, 'DATETIME') AS converted, "
+      "CAST('1969-12-31 23:59:59.123', 'datetime') AS folded, "
+      "DATETIME('1969-12-31 23:59:59.123') AS literal, "
+      "TIMESTAMP('1969-12-31 23:59:59.123') AS compatible;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  for (const auto& name : {"stored", "constructed", "converted", "folded",
+                           "literal", "compatible"}) {
+    SCOPED_TRACE(name);
+    EXPECT_EQ(result->GetInt64(name), -877);
+  }
+  auto nullInsert = connection->Query("CREATE (:Event {id: 2});");
+  ASSERT_TRUE(nullInsert) << nullInsert.error().ToString();
+  auto nullResult = connection->Query(
+      "MATCH (event:Event) WHERE event.id = 2 "
+      "RETURN DATETIME(event.raw) IS NULL AS missing;");
+  ASSERT_TRUE(nullResult) << nullResult.error().ToString();
+  ASSERT_EQ(nullResult->length(), 1u);
+  EXPECT_TRUE(nullResult->GetBool("missing"));
+  EXPECT_FALSE(connection->Query("RETURN DATETIME('invalid');"));
+  EXPECT_FALSE(connection->Query("RETURN CAST('invalid', 'DATETIME');"));
+}
+
 TEST(ExecutionSlotCoreTest, RejectsNegativeIntegerLiteralOverflow) {
   NeugDB db;
   ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));

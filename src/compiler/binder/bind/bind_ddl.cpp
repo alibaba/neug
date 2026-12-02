@@ -92,7 +92,7 @@ static std::optional<::neug::Value> tryConvertTemporalDefault(
     }
     break;
   case DataTypeId::kTimestampMs:
-    if (functionName == "TIMESTAMP") {
+    if (functionName == "TIMESTAMP" || functionName == "DATETIME") {
       return ::neug::Value::TIMESTAMPMS(::neug::DateTime(literalString));
     }
     break;

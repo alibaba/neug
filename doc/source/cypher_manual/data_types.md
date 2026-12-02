@@ -18,7 +18,7 @@ The following table showcases all data types supported by NeuG and their differe
 | Primitive | NULL | — | `RETURN null` | `RETURN null` |
 | String | VARCHAR | `''` (empty string) | `RETURN 'Hello World'` | `RETURN 'Hello World'` |
 | Temporal | DATE | `1970-01-01` | `RETURN date('2022-06-06')` | `RETURN date('2022-06-06')` |
-| Temporal | DATETIME | `1970-01-01 00:00:00` | `RETURN timestamp('2022-06-06 12:00:00')` | `RETURN datetime('2022-06-06T12:00:00')` |
+| Temporal | DATETIME | `1970-01-01 00:00:00` | `RETURN datetime('2022-06-06 12:00:00')` | `RETURN datetime('2022-06-06T12:00:00')` |
 | Temporal | INTERVAL | `0 year 0 month 0 day` (zero interval) | `RETURN interval('1 year 2 month 3 day')` | `RETURN duration('P1Y2M3D')` |
 | Composite | LIST | `[]` (empty list) | `RETURN [1, 2, 3]` | `RETURN [1, 2, 3]` |
 | Composite | ARRAY | fixed-size child defaults, for example `[0, 0, 0]` for `INT32[3]` | `readings INT32[3]` in a schema | unsupported as a separate fixed-size type |
@@ -91,9 +91,19 @@ applies to stored properties.
 
 #### DATETIME
 - **Description**: Combination of date and time type
-- **Format**: `YYYY-MM-DD HH:MM:SS` with optional fractional seconds. NeuG stores timestamps with millisecond precision
-- **Schema type**: `TIMESTAMP`
-- **Query Example**: `RETURN timestamp('2022-06-06 12:00:00') AS datetime_value;`
+- **Format**: `YYYY-MM-DD HH:MM:SS` with optional fractional seconds, stored with millisecond precision
+- **Schema type**: `DATETIME`; `TIMESTAMP` and `TIMESTAMP_MS` are compatible type names
+- **Query Example**: `RETURN datetime('2022-06-06 12:00:00') AS datetime_value;`
+
+Use `DATETIME` in schemas and casts, and `datetime(...)` to construct a value
+from a string. `timestamp(...)` remains available. These names use the same
+millisecond timestamp representation internally; choosing `DATETIME` does not
+add time-zone information or change timestamp precision.
+
+```cypher
+CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);
+RETURN CAST('2022-06-06 12:00:00.123', 'DATETIME');
+```
 
 #### INTERVAL
 - **Description**: The INTERVAL type represents a duration or time interval and consists of the following fields: `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, and `microsecond` . The INTERVAL type supports two primary formats for specifying values: 
@@ -140,7 +150,7 @@ Examples of LIST element types follow.
 |----------|------|---------|
 | Numeric | INT32, INT64, UINT32, UINT64, DOUBLE, FLOAT | `RETURN [1, 2, 3.0];` |
 | String | VARCHAR | `RETURN ['marko', 'josh'];` |
-| Temporal | DATE, TIMESTAMP, INTERVAL | `RETURN [date('2011-01-25'), date('2011-01-26')];` |
+| Temporal | DATE, DATETIME, INTERVAL | `RETURN [datetime('2011-01-25 11:20:33'), datetime('2011-01-26 11:20:33')];` |
 | BOOL | BOOL | `RETURN [true, false];` |
 | Composite | LIST, ARRAY, STRUCT | `RETURN [[1, 2], [4, 5]];` |
 

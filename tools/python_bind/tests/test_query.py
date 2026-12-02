@@ -40,6 +40,22 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
+def test_datetime_public_type_returns_python_datetime(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('1969-12-31 23:59:59.123'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '1969-12-31 23:59:59.123'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, datetime(event.raw), "
+        "CAST(event.raw, 'DATETIME'), "
+        "TIMESTAMP('1969-12-31 23:59:59.123'), DATETIME(NULL);"
+    )
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 123000)
+    assert list(result) == [[expected, expected, expected, expected, None]]
+
+
 def _profile_operator_names(result):
     return [
         operator["operator_name"]

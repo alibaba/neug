@@ -536,7 +536,7 @@ bool tryGetIDFromString(const std::string& str, DataTypeId& id) {
     id = DataTypeId::kVarchar;
   } else if ("DATE" == upperStr) {
     id = DataTypeId::kDate;
-  } else if ("TIMESTAMP" == upperStr) {
+  } else if ("TIMESTAMP" == upperStr || "DATETIME" == upperStr) {
     id = DataTypeId::kTimestampMs;
   } else if ("TIMESTAMP_MS" == upperStr) {
     id = DataTypeId::kTimestampMs;
