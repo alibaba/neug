@@ -525,6 +525,37 @@ test('test_disable_checkpoint_on_close_recovers_wal', () => {
   db2.close();
 });
 
+test('test_explicit_close_can_retry_after_checkpoint_preparation_failure', () => {
+  const databasePath = makeTmpDir('test_checkpoint_retry');
+  const db = new Database({ databasePath, mode: 'w' });
+  const runtime = path.join(databasePath, 'runtime');
+  const backup = runtime + '.saved';
+  try {
+    const conn = db.connect();
+    conn.execute('CREATE NODE TABLE item(id INT64, PRIMARY KEY(id))').close();
+    conn.execute('CREATE (:item {id:42})').close();
+    // Keep the database files and block creation of a checkpoint staging directory.
+    if (fs.existsSync(runtime)) fs.renameSync(runtime, backup);
+    try {
+      fs.writeFileSync(runtime, 'not a directory');
+      assert.throws(() => db.close(), /Checkpoint:/);
+    } finally {
+      if (fs.existsSync(runtime)) fs.unlinkSync(runtime);
+      if (fs.existsSync(backup)) fs.renameSync(backup, runtime);
+    }
+  } finally {
+    db.close();
+  }
+
+  const reopened = new Database({ databasePath, mode: 'w' });
+  try {
+    const conn = reopened.connect();
+    assert.equal(conn.execute('MATCH (n:item) RETURN n.id').getNext()[0], 42n);
+  } finally {
+    reopened.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // DB-004-18
 // ---------------------------------------------------------------------------

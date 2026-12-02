@@ -1,12 +1,52 @@
 # NeuG Node.js Bindings - CMake Build Configuration
 #
-# This file is built as a subdirectory of the main NeuG CMake project.
-# It requires neug_main and neug_proto targets to exist.
-#
-# Build from project root:
-#   mkdir -p build && cd build
-#   cmake .. -DBUILD_NODEJS=ON -DCMAKE_BUILD_TYPE=Release
-#   make -j$(nproc) neug_node_bind
+# Build with the root project (-DBUILD_NODEJS=ON) or independently against
+# an installed C SDK (-DNEUG_C_SDK_DIR=/path/to/sdk).
+cmake_minimum_required(VERSION 3.16)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  project(neug_node_sdk LANGUAGES CXX)
+  set(NEUG_C_SDK_DIR "" CACHE PATH "Path to the NeuG C SDK")
+  if(NOT NEUG_C_SDK_DIR)
+    message(FATAL_ERROR "Set NEUG_C_SDK_DIR to the extracted or installed NeuG C SDK.")
+  endif()
+  # Re-resolve the artifacts if an existing build is pointed at another SDK.
+  unset(NEUG_C_INCLUDE_DIR CACHE)
+  unset(NEUG_C_LIBRARY CACHE)
+  unset(NEUG_C_RUNTIME CACHE)
+  find_path(NEUG_C_INCLUDE_DIR neug/c/neug.h
+    PATHS "${NEUG_C_SDK_DIR}/include" NO_DEFAULT_PATH)
+  find_library(NEUG_C_LIBRARY NAMES neug
+    PATHS "${NEUG_C_SDK_DIR}/lib" NO_DEFAULT_PATH)
+  if(NOT NEUG_C_INCLUDE_DIR OR NOT NEUG_C_LIBRARY)
+    message(FATAL_ERROR "Cannot find the NeuG C header and link library in NEUG_C_SDK_DIR.")
+  endif()
+  if(WIN32)
+    find_file(NEUG_C_RUNTIME NAMES neug.dll
+      PATHS "${NEUG_C_SDK_DIR}/bin" NO_DEFAULT_PATH)
+    if(NOT NEUG_C_RUNTIME)
+      message(FATAL_ERROR "Cannot find neug.dll in NEUG_C_SDK_DIR/bin.")
+    endif()
+  else()
+    set(NEUG_C_RUNTIME "${NEUG_C_LIBRARY}")
+  endif()
+
+  include(CMakePushCheckState)
+  include(CheckCXXSymbolExists)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_INCLUDES "${NEUG_C_INCLUDE_DIR}")
+  set(CMAKE_REQUIRED_LIBRARIES "${NEUG_C_LIBRARY}")
+  unset(NEUG_C_SDK_HAS_CONFIG CACHE)
+  check_cxx_symbol_exists(neug_db_open_with_config "neug/c/neug.h"
+    NEUG_C_SDK_HAS_CONFIG)
+  cmake_pop_check_state()
+  if(NOT NEUG_C_SDK_HAS_CONFIG)
+    message(FATAL_ERROR "The NeuG C SDK predates the C API required by this addon. Use the SDK from the same NeuG source revision.")
+  endif()
+else()
+  set(NEUG_C_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/include")
+  set(NEUG_C_LIBRARY "$<TARGET_LINKER_FILE:neug>")
+  set(NEUG_C_RUNTIME "$<TARGET_FILE:neug>")
+endif()
 
 # Find Node.js headers by querying the node executable for its install prefix
 find_program(NODE_EXECUTABLE NAMES node nodejs)
@@ -38,30 +78,41 @@ execute_process(
   ERROR_QUIET
 )
 string(REPLACE "\"" "" NODE_ADDON_API_DIR ${NODE_ADDON_API_DIR})
+if(NOT EXISTS "${NODE_ADDON_API_DIR}/napi.h")
+  message(FATAL_ERROR "Cannot find node-addon-api. Run npm ci in ${CMAKE_CURRENT_SOURCE_DIR}.")
+endif()
 
-file(GLOB_RECURSE SOURCE_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc")
-
-# Match Python binding: disable LTO to avoid GCC ICE with large static libs
+# The addon only links the SDK shared library and the Node.js runtime.
+find_package(Threads REQUIRED)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION FALSE)
 
-add_library(neug_node_bind MODULE ${SOURCE_CPP})
+add_library(neug_node_bind MODULE
+  src/neug_binding.cc
+  src/node_connection.cc
+  src/node_database.cc
+  src/node_query_request.cc
+  src/node_query_result.cc
+)
 set_target_properties(neug_node_bind PROPERTIES
   PREFIX ""
   SUFFIX ".node"
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED YES
 )
 
 target_include_directories(neug_node_bind PRIVATE
   ${NODE_INCLUDE_DIR}
   ${NODE_ADDON_API_DIR}
-  ${CMAKE_CURRENT_SOURCE_DIR}/src
-  ${CMAKE_CURRENT_BINARY_DIR}/../../src/compiler
+  ${NEUG_C_INCLUDE_DIR}
 )
 
-add_dependencies(neug_node_bind neug_proto)
-
-set(NEUG_LIBRARIES neug)
+if(TARGET neug)
+  add_dependencies(neug_node_bind neug)
+endif()
+target_link_libraries(neug_node_bind PRIVATE "${NEUG_C_LIBRARY}" Threads::Threads)
 
 if (WIN32)
+  target_sources(neug_node_bind PRIVATE src/win_delay_load_hook.cc)
   set(NODE_IMPORT_LIB "" CACHE FILEPATH
     "Path to the host import library (node.lib; use Electron's for Electron builds)")
   if (NOT NODE_IMPORT_LIB OR NOT EXISTS "${NODE_IMPORT_LIB}")
@@ -69,16 +120,7 @@ if (WIN32)
       "Cannot find the Node.js import library. Set NODE_IMPORT_LIB to node.lib.")
   endif()
 
-  # The generated message classes and their namespace-scope default instances
-  # are all exported from neug.dll (dllexport_decl plus the generated-header
-  # patch), so the addon imports protobuf symbols through neug.lib. Never link
-  # the neug_proto object files directly into this target: they would
-  # duplicate the descriptor pools across modules and collide with the import
-  # library (LNK2005).
   target_link_libraries(neug_node_bind PRIVATE
-    ${NEUG_LIBRARIES}
-    ${GLOG_LIBRARIES}
-    ${Protobuf_LIBRARIES}
     "${NODE_IMPORT_LIB}"
     delayimp
   )
@@ -86,12 +128,6 @@ if (WIN32)
   # The hook in src/win_delay_load_hook.cc must be linked into this .node,
   # rather than neug.dll, to intercept its delayed node.exe imports.
   target_link_options(neug_node_bind PRIVATE "/DELAYLOAD:node.exe")
-else()
-  target_link_libraries(neug_node_bind PRIVATE
-    ${NEUG_LIBRARIES}
-    ${GLOG_LIBRARIES}
-    ${Protobuf_LIBRARIES}
-  )
 endif()
 
 target_compile_definitions(neug_node_bind PRIVATE
@@ -99,15 +135,6 @@ target_compile_definitions(neug_node_bind PRIVATE
   NODE_ADDON_API_DISABLE_DEPRECATED
   BUILDING_NODE_EXTENSION
 )
-
-if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(neug_node_bind PRIVATE -Wno-vla-extension)
-endif()
-
-# Hide protobuf/abseil symbols to avoid conflicts
-if (COMMAND neug_apply_symbol_visibility)
-  neug_apply_symbol_visibility(neug_node_bind)
-endif()
 
 # macOS: allow undefined symbols (Node.js resolves them at runtime)
 if (APPLE)
@@ -133,10 +160,17 @@ if(NOT WIN32)
     INSTALL_RPATH "${_neug_node_rpath}"
     BUILD_WITH_INSTALL_RPATH FALSE
   )
-  set_property(TARGET neug APPEND PROPERTY BUILD_RPATH "${_neug_node_rpath}")
+  if(TARGET neug)
+    set_property(TARGET neug APPEND PROPERTY BUILD_RPATH "${_neug_node_rpath}")
+  endif()
 else()
   # Windows has no RPATH. Keep neug.dll beside the addon so the loader can find it.
   add_custom_command(TARGET neug_node_bind POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:neug> $<TARGET_FILE_DIR:neug_node_bind>)
+            "${NEUG_C_RUNTIME}" $<TARGET_FILE_DIR:neug_node_bind>)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  install(TARGETS neug_node_bind LIBRARY DESTINATION . RUNTIME DESTINATION .)
+  install(FILES "${NEUG_C_RUNTIME}" DESTINATION .)
 endif()

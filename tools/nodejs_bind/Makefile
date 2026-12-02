@@ -74,7 +74,7 @@ build: dev  ## Alias for dev
 stage:
 	@rm -rf "$(PLATFORM_DIR)"
 	@mkdir -p $(PLATFORM_DIR)
-	@find $(ROOT_BUILD) -name "neug_node_bind.node" -exec cp {} $(PLATFORM_DIR)/ \;
+	@cp "$(ROOT_BUILD)/tools/nodejs_bind/neug_node_bind.node" "$(PLATFORM_DIR)/"
 	@cp $(ROOT_BUILD)/src/$(NEUG_SHARED_LIB) $(PLATFORM_DIR)/
 	@set -e; \
 	extensions=$$(sed -n 's/^BUILD_EXTENSIONS:STRING=//p' "$(ROOT_BUILD)/CMakeCache.txt"); \
