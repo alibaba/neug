@@ -141,5 +141,7 @@ bindgen include/neug/c/neug.h \
 The repository's version bump script updates the crate version alongside
 NeuG. After publishing the C SDK assets, the release workflow runs the Rust
 tests and checks the package using the same automatic download as crate
-users before publishing `neug` to crates.io. Configure the
+users before publishing `neug` to crates.io. Release verification then checks
+the published version in the public index and verifies the downloaded crate
+against its registry checksum. Configure the
 `CARGO_REGISTRY_TOKEN` GitHub Actions secret in `alibaba/neug` for the upload.

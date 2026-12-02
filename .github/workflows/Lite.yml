@@ -1,6 +1,7 @@
 name: NeuG Test (Lite)
 
 on:
+  # Rust tests use the same Lite build as the native tests, including on Rust-only PRs.
   pull_request:
     paths:
       - 'tools/rust_bind/**'
