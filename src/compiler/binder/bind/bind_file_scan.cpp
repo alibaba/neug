@@ -89,9 +89,9 @@ std::vector<std::string> Binder::bindFilePaths(
   return filePaths;
 }
 
-case_insensitive_map_t<compiler_impl::Value> Binder::bindParsingOptions(
+case_insensitive_map_t<::neug::Value> Binder::bindParsingOptions(
     const options_t& parsingOptions) {
-  case_insensitive_map_t<compiler_impl::Value> options;
+  case_insensitive_map_t<::neug::Value> options;
   for (auto& option : parsingOptions) {
     auto name = option.first;
     StringUtils::toUpper(name);
@@ -133,7 +133,7 @@ std::shared_ptr<reader::EntrySchema> sniff(const FileScanInfo& fileScanInfo,
   fileSchema.format = fileScanInfo.fileTypeInfo.fileTypeStr;
   auto& options = fileSchema.options;
   for (auto& option : fileScanInfo.options) {
-    options.insert({option.first, option.second.toString()});
+    options.insert({option.first, option.second.to_string()});
   }
   auto readFunction = func->ptrCast<function::ReadFunction>();
   return readFunction->sniffFunc(fileSchema);
@@ -155,7 +155,7 @@ std::unique_ptr<BoundBaseScanSource> Binder::bindFileScanSource(
   FileTypeInfo fileTypeInfo;
   if (boundOptions.contains(FileScanInfo::FILE_FORMAT_OPTION_NAME)) {
     auto fileFormat =
-        boundOptions.at(FileScanInfo::FILE_FORMAT_OPTION_NAME).toString();
+        boundOptions.at(FileScanInfo::FILE_FORMAT_OPTION_NAME).to_string();
     fileTypeInfo =
         FileTypeInfo{FileTypeUtils::fromString(fileFormat), fileFormat};
   } else {
@@ -170,7 +170,7 @@ std::unique_ptr<BoundBaseScanSource> Binder::bindFileScanSource(
 
   // Bind table function
   auto bindInput = TableFuncBindInput();
-  bindInput.addLiteralParam(compiler_impl::Value::createValue(filePaths[0]));
+  bindInput.addLiteralParam(::neug::Value::CreateValue(filePaths[0]));
   auto extraInput = std::make_unique<ExtraScanTableFuncBindInput>();
   extraInput->fileScanInfo = fileScanInfo->copy();
   auto& expectedColumnNames = extraInput->expectedColumnNames;

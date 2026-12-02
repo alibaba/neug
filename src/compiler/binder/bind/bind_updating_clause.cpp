@@ -32,7 +32,6 @@
 #include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/common/assert.h"
 #include "neug/compiler/common/string_format.h"
-#include "neug/compiler/common/value_converter.h"
 #include "neug/compiler/parser/query/updating_clause/delete_clause.h"
 #include "neug/compiler/parser/query/updating_clause/insert_clause.h"
 #include "neug/compiler/parser/query/updating_clause/merge_clause.h"
@@ -47,13 +46,12 @@ using namespace neug::catalog;
 namespace neug {
 namespace binder {
 
-static compiler_impl::Value convertDefaultValue(
+static ::neug::Value propertyDefaultValue(
     const PropertyDefinition& definition) {
   if (!definition.hasDefaultValue()) {
-    return compiler_impl::Value::createNullValue(definition.getType());
+    return ::neug::Value(definition.getType());
   }
-  return common::convertToCompilerValue(definition.getDefaultValue(),
-                                        definition.getType());
+  return definition.getDefaultValue();
 }
 
 std::unique_ptr<BoundUpdatingClause> Binder::bindUpdatingClause(
@@ -328,7 +326,7 @@ expression_vector Binder::bindInsertColumnDataExprs(
       rhs = propertyDataExprs.at(definition.getName());
     } else {
       rhs = expressionBinder.createLiteralExpression(
-          convertDefaultValue(definition));
+          propertyDefaultValue(definition));
     }
     rhs = expressionBinder.implicitCastIfNecessary(rhs, definition.getType());
     result.push_back(std::move(rhs));

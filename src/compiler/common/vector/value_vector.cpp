@@ -24,12 +24,13 @@
 
 #include <numeric>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/null_buffer.h"
-#include "neug/compiler/common/serializer/deserializer.h"
-#include "neug/compiler/common/serializer/serializer.h"
 #include "neug/compiler/common/system_config.h"
-#include "neug/compiler/common/types/value/nested.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/date_t.h"
+#include "neug/compiler/common/types/int128_t.h"
+#include "neug/compiler/common/types/neug_list.h"
+#include "neug/compiler/common/types/timestamp_t.h"
 #include "neug/compiler/common/vector/auxiliary_buffer.h"
 #include "neug/utils/api.h"
 #include "neug/utils/exception/exception.h"
@@ -191,169 +192,136 @@ void ValueVector::copyFromVectorData(uint64_t dstPos,
   }
 }
 
-void ValueVector::copyFromValue(uint64_t pos,
-                                const compiler_impl::Value& value) {
-  if (value.isNull()) {
-    setNull(pos, true);
+void ValueVector::copyFromValue(uint64_t pos, const Value& value) {
+  setNull(pos, value.IsNull());
+  if (value.IsNull()) {
     return;
   }
-  setNull(pos, false);
-  auto dstValue = valueBuffer.get() + pos * numBytesPerValue;
-  switch (getPhysicalType(dataType.id())) {
-  case PhysicalTypeID::INT64: {
-    memcpy(dstValue, &value.val.int64Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::INT32: {
-    memcpy(dstValue, &value.val.int32Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::INT16: {
-    memcpy(dstValue, &value.val.int16Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::INT8: {
-    memcpy(dstValue, &value.val.int8Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::UINT64: {
-    memcpy(dstValue, &value.val.uint64Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::UINT32: {
-    memcpy(dstValue, &value.val.uint32Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::UINT16: {
-    memcpy(dstValue, &value.val.uint16Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::UINT8: {
-    memcpy(dstValue, &value.val.uint8Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::INT128: {
-    memcpy(dstValue, &value.val.int128Val, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::DOUBLE: {
-    memcpy(dstValue, &value.val.doubleVal, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::FLOAT: {
-    memcpy(dstValue, &value.val.floatVal, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::BOOL: {
-    memcpy(dstValue, &value.val.booleanVal, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::INTERVAL: {
-    memcpy(dstValue, &value.val.intervalVal, numBytesPerValue);
-  } break;
-  case PhysicalTypeID::STRING: {
-    StringVector::addString(this, *(neug_string_t*) dstValue,
-                            value.strVal.data(), value.strVal.length());
-  } break;
-  case PhysicalTypeID::ARRAY:
-  case PhysicalTypeID::LIST: {
-    auto listEntry = reinterpret_cast<list_entry_t*>(dstValue);
-    auto numValues = NestedVal::getChildrenSize(&value);
-    *listEntry = ListVector::addList(this, numValues);
-    auto dstDataVector = ListVector::getDataVector(this);
-    for (auto i = 0u; i < numValues; ++i) {
-      auto childVal = NestedVal::getChildVal(&value, i);
-      dstDataVector->setNull(listEntry->offset + i, childVal->isNull());
-      if (!childVal->isNull()) {
-        dstDataVector->copyFromValue(listEntry->offset + i,
-                                     *NestedVal::getChildVal(&value, i));
-      }
-    }
-  } break;
-  case PhysicalTypeID::STRUCT: {
-    auto structFields = StructVector::getFieldVectors(this);
-    for (auto i = 0u; i < structFields.size(); ++i) {
-      structFields[i]->copyFromValue(pos, *NestedVal::getChildVal(&value, i));
-    }
-  } break;
-  case PhysicalTypeID::INTERNAL_ID: {
-    memcpy(dstValue, &value.val.internalIDVal, numBytesPerValue);
-  } break;
-  default: {
-    NEUG_UNREACHABLE;
+  switch (dataType.id()) {
+#define COPY_SCALAR(id, type)                     \
+  case DataTypeId::id:                            \
+    getValue<type>(pos) = value.GetValue<type>(); \
+    return;
+    FOR_EACH_DATA_TYPE_PRIMITIVE(COPY_SCALAR)
+    COPY_SCALAR(kInt8, int8_t)
+    COPY_SCALAR(kInt16, int16_t)
+    COPY_SCALAR(kUInt8, uint8_t)
+    COPY_SCALAR(kUInt16, uint16_t)
+    COPY_SCALAR(kInternalId, internalID_t)
+#undef COPY_SCALAR
+  case DataTypeId::kDate:
+    getValue<compiler_impl::date_t>(pos) =
+        compiler_impl::date_t{value.GetValue<Date>().to_num_days()};
+    return;
+  case DataTypeId::kTimestampMs:
+    getValue<compiler_impl::timestamp_ms_t>(pos) =
+        compiler_impl::timestamp_ms_t{value.GetValue<DateTime>().milli_second};
+    return;
+  case DataTypeId::kInterval: {
+    const auto interval = value.GetValue<neug::Interval>();
+    getValue<compiler_impl::interval_t>(pos) = compiler_impl::interval_t{
+        interval.months, interval.days, interval.micros};
+    return;
   }
+  case DataTypeId::kVarchar: {
+    const auto& string = StringValue::Get(value);
+    StringVector::addString(this, getValue<neug_string_t>(pos), string.data(),
+                            string.size());
+    return;
+  }
+  case DataTypeId::kList:
+  case DataTypeId::kArray:
+  case DataTypeId::kMap: {
+    const auto& children = NestedValue::GetChildren(value);
+    const auto entry = ListVector::addList(this, children.size());
+    getValue<list_entry_t>(pos) = entry;
+    auto* child_vector = ListVector::getDataVector(this);
+    for (size_t i = 0; i < children.size(); ++i) {
+      child_vector->copyFromValue(entry.offset + i, children[i]);
+    }
+    return;
+  }
+  case DataTypeId::kStruct: {
+    const auto& children = StructValue::GetChildren(value);
+    const auto& fields = StructVector::getFieldVectors(this);
+    for (size_t i = 0; i < fields.size(); ++i) {
+      fields[i]->copyFromValue(pos, children[i]);
+    }
+    return;
+  }
+  default:
+    THROW_NOT_SUPPORTED_EXCEPTION("Cannot write scalar to vector of type " +
+                                  dataType.ToString());
   }
 }
 
-std::unique_ptr<compiler_impl::Value> ValueVector::getAsValue(
-    uint64_t pos) const {
-  auto value = compiler_impl::Value::createNullValue(dataType).copy();
+Value ValueVector::getAsValue(uint64_t pos) const {
   if (isNull(pos)) {
-    return value;
+    return Value(dataType);
   }
-  value->setNull(false);
-  value->dataType = dataType.copy();
-  switch (getPhysicalType(dataType.id())) {
-  case PhysicalTypeID::INT64: {
-    value->val.int64Val = getValue<int64_t>(pos);
-  } break;
-  case PhysicalTypeID::INT32: {
-    value->val.int32Val = getValue<int32_t>(pos);
-  } break;
-  case PhysicalTypeID::INT16: {
-    value->val.int16Val = getValue<int16_t>(pos);
-  } break;
-  case PhysicalTypeID::INT8: {
-    value->val.int8Val = getValue<int8_t>(pos);
-  } break;
-  case PhysicalTypeID::UINT64: {
-    value->val.uint64Val = getValue<uint64_t>(pos);
-  } break;
-  case PhysicalTypeID::UINT32: {
-    value->val.uint32Val = getValue<uint32_t>(pos);
-  } break;
-  case PhysicalTypeID::UINT16: {
-    value->val.uint16Val = getValue<uint16_t>(pos);
-  } break;
-  case PhysicalTypeID::UINT8: {
-    value->val.uint8Val = getValue<uint8_t>(pos);
-  } break;
-  case PhysicalTypeID::INT128: {
-    value->val.int128Val = getValue<int128_t>(pos);
-  } break;
-  case PhysicalTypeID::DOUBLE: {
-    value->val.doubleVal = getValue<double>(pos);
-  } break;
-  case PhysicalTypeID::FLOAT: {
-    value->val.floatVal = getValue<float>(pos);
-  } break;
-  case PhysicalTypeID::BOOL: {
-    value->val.booleanVal = getValue<bool>(pos);
-  } break;
-  case PhysicalTypeID::INTERVAL: {
-    value->val.intervalVal = getValue<compiler_impl::interval_t>(pos);
-  } break;
-  case PhysicalTypeID::STRING: {
-    value->strVal = getValue<neug_string_t>(pos).getAsString();
-  } break;
-  case PhysicalTypeID::ARRAY:
-  case PhysicalTypeID::LIST: {
-    auto dataVector = ListVector::getDataVector(this);
-    auto listEntry = getValue<list_entry_t>(pos);
-    std::vector<std::unique_ptr<compiler_impl::Value>> children;
-    children.reserve(listEntry.size);
-    for (auto i = 0u; i < listEntry.size; ++i) {
-      children.push_back(dataVector->getAsValue(listEntry.offset + i));
+  switch (dataType.id()) {
+#define READ_SCALAR(id, type) \
+  case DataTypeId::id:        \
+    return Value::CreateValue(getValue<type>(pos));
+    FOR_EACH_DATA_TYPE_PRIMITIVE(READ_SCALAR)
+    READ_SCALAR(kInt8, int8_t)
+    READ_SCALAR(kInt16, int16_t)
+    READ_SCALAR(kUInt8, uint8_t)
+    READ_SCALAR(kUInt16, uint16_t)
+#undef READ_SCALAR
+  case DataTypeId::kInternalId:
+    return Value::INTERNAL_ID(getValue<internalID_t>(pos));
+  case DataTypeId::kDate:
+    return Value::DATE(Date(getValue<compiler_impl::date_t>(pos).days));
+  case DataTypeId::kTimestampMs:
+    return Value::TIMESTAMPMS(
+        DateTime(getValue<compiler_impl::timestamp_ms_t>(pos).value));
+  case DataTypeId::kInterval: {
+    const auto& interval = getValue<compiler_impl::interval_t>(pos);
+    neug::Interval result;
+    result.months = interval.months;
+    result.days = interval.days;
+    result.micros = interval.micros;
+    return Value::INTERVAL(result);
+  }
+  case DataTypeId::kVarchar:
+    return Value::VARCHAR(
+        getValue<neug_string_t>(pos).getAsString(),
+        dataType.getExtraTypeInfo()
+            ? dataType.getExtraTypeInfo()->Cast<StringTypeInfo>().max_length
+            : STRING_DEFAULT_MAX_LENGTH);
+  case DataTypeId::kList:
+  case DataTypeId::kArray:
+  case DataTypeId::kMap: {
+    const auto* child_vector = ListVector::getDataVector(this);
+    const auto& entry = getValue<list_entry_t>(pos);
+    std::vector<Value> children;
+    children.reserve(entry.size);
+    for (size_t i = 0; i < entry.size; ++i) {
+      children.push_back(child_vector->getAsValue(entry.offset + i));
     }
-    value->childrenSize = children.size();
-    value->children = std::move(children);
-  } break;
-  case PhysicalTypeID::STRUCT: {
-    auto& fieldVectors = StructVector::getFieldVectors(this);
-    std::vector<std::unique_ptr<compiler_impl::Value>> children;
-    children.reserve(fieldVectors.size());
-    for (auto& fieldVector : fieldVectors) {
-      children.push_back(fieldVector->getAsValue(pos));
+    if (dataType.id() == DataTypeId::kArray) {
+      return Value::ARRAY(dataType, std::move(children));
     }
-    value->childrenSize = children.size();
-    value->children = std::move(children);
-  } break;
-  case PhysicalTypeID::INTERNAL_ID: {
-    value->val.internalIDVal = getValue<internalID_t>(pos);
-  } break;
-  default: {
-    NEUG_UNREACHABLE;
+    if (dataType.id() == DataTypeId::kMap) {
+      return Value::MAP(dataType, std::move(children));
+    }
+    return Value::LIST(ListType::GetChildType(dataType), std::move(children));
   }
+  case DataTypeId::kStruct: {
+    const auto& entry = getValue<struct_entry_t>(pos);
+    const auto& fields = StructVector::getFieldVectors(this);
+    std::vector<Value> children;
+    children.reserve(fields.size());
+    for (const auto& field : fields) {
+      children.push_back(field->getAsValue(entry.pos));
+    }
+    return Value::STRUCT(dataType, std::move(children));
   }
-  return value;
+  default:
+    THROW_NOT_SUPPORTED_EXCEPTION("Cannot read scalar from vector of type " +
+                                  dataType.ToString());
+  }
 }
 
 void ValueVector::resetAuxiliaryBuffer() {
@@ -413,51 +381,6 @@ void ValueVector::initializeValueBuffer() {
                   getData() + getNumBytesPerValue() * DEFAULT_VECTOR_CAPACITY),
               0);
   }
-}
-
-void ValueVector::serialize(Serializer& ser) const {
-  // dataType, num_values, data, nullMask, aux
-  ser.writeDebuggingInfo("data_type");
-  ser.serializeValue(static_cast<uint8_t>(dataType.id()));
-  ser.writeDebuggingInfo("num_values");
-  const auto selSize = state->getSelVector().getSelSize();
-  ser.write<sel_t>(selSize);
-  for (auto i = 0u; i < selSize; i++) {
-    const auto pos = state->getSelVector()[i];
-    ser.write<bool>(nullMask.isNull(pos));
-  }
-  ser.writeDebuggingInfo("values");
-  for (auto i = 0u; i < selSize; i++) {
-    getAsValue(state->getSelVector()[i])->serialize(ser);
-  }
-}
-
-std::unique_ptr<ValueVector> ValueVector::deSerialize(
-    Deserializer& deSer, storage::MemoryManager* mm,
-    std::shared_ptr<DataChunkState> dataChunkState) {
-  std::string key;
-  deSer.validateDebuggingInfo(key, "data_type");
-  uint8_t typeIdVal;
-  deSer.deserializeValue(typeIdVal);
-  auto dataType = DataType(static_cast<DataTypeId>(typeIdVal));
-  auto result = std::make_unique<ValueVector>(std::move(dataType), mm);
-  result->state = dataChunkState;
-  deSer.validateDebuggingInfo(key, "num_values");
-  sel_t numValues = 0;
-  deSer.deserializeValue<sel_t>(numValues);
-  result->state->getSelVectorUnsafe().setSelSize(numValues);
-  NEUG_ASSERT(result->state->getSelVector().isUnfiltered());
-  bool isNull = false;
-  for (auto i = 0u; i < numValues; i++) {
-    deSer.deserializeValue<bool>(isNull);
-    result->setNull(i, isNull);
-  }
-  deSer.validateDebuggingInfo(key, "values");
-  for (auto i = 0u; i < numValues; i++) {
-    auto val = compiler_impl::Value::deserialize(deSer);
-    result->copyFromValue(result->state->getSelVector()[i], *val);
-  }
-  return result;
 }
 
 template NEUG_API void ValueVector::setValue<nodeID_t>(uint32_t pos,

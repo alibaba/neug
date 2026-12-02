@@ -55,8 +55,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindExpression(
       auto name =
           parsedExpr->constCast<ParsedParameterExpression>().getParameterName();
       if (!parameterMap.contains(name)) {
-        auto value = std::make_shared<compiler_impl::Value>(
-            compiler_impl::Value::createNullValue());
+        auto value = std::make_shared<Value>(DataTypeId::kUnknown);
         parameterMap.insert({name, value});
         allParamExist = false;
       }
@@ -176,7 +175,7 @@ std::shared_ptr<Expression> ExpressionBinder::forceCast(
   }
   auto children = expression_vector{
       expression,
-      createLiteralExpression(compiler_impl::Value(targetType.ToString()))};
+      createLiteralExpression(::neug::Value::STRING(targetType.ToString()))};
   return bindScalarFunctionExpression(children, functionName);
 }
 

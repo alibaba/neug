@@ -23,32 +23,35 @@
 #pragma once
 
 #include "expression.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 
 namespace neug {
 namespace binder {
 
 class NEUG_API LiteralExpression final : public Expression {
  public:
-  LiteralExpression(compiler_impl::Value value, const std::string& uniqueName)
-      : Expression{common::ExpressionType::LITERAL, value.getDataType().copy(),
+  LiteralExpression(::neug::Value value, const std::string& uniqueName)
+      : Expression{common::ExpressionType::LITERAL, value.type().copy(),
                    uniqueName},
         value{std::move(value)} {}
 
-  bool isNull() const { return value.isNull(); }
+  bool isNull() const { return value.IsNull(); }
+
+  static bool CanRetype(const Value& value);
 
   void cast(const common::DataType& type) override;
 
-  compiler_impl::Value getValue() const { return value; }
+  ::neug::Value getValue() const { return value; }
 
-  std::string toStringInternal() const override { return value.toString(); }
+  std::string toStringInternal() const override { return value.to_string(); }
 
   std::unique_ptr<Expression> copy() const override {
     return std::make_unique<LiteralExpression>(value, uniqueName);
   }
 
  public:
-  compiler_impl::Value value;
+  ::neug::Value value;
 };
 
 }  // namespace binder

@@ -32,6 +32,7 @@
 
 #include "neug/common/extra_type_info.h"
 #include "neug/common/types.h"
+#include "neug/common/types/graph_types.h"
 #include "neug/compiler/common/cast.h"
 #include "neug/compiler/common/types/interval_t.h"
 #include "neug/utils/api.h"
@@ -100,7 +101,7 @@ using table_id_map_t = std::unordered_map<table_id_t, T>;
 constexpr table_id_t INVALID_TABLE_ID = INVALID_OID;
 using offset_t = uint64_t;
 constexpr offset_t INVALID_OFFSET = UINT64_MAX;
-struct internalID_t;
+using ::neug::internalID_t;
 using nodeID_t = internalID_t;
 using relID_t = internalID_t;
 
@@ -108,21 +109,6 @@ using cardinality_t = uint64_t;
 constexpr offset_t INVALID_LIMIT = UINT64_MAX;
 constexpr offset_t MAX_RANGE_BOUND = UINT32_MAX;
 using offset_vec_t = std::vector<offset_t>;
-struct NEUG_API internalID_t {
-  offset_t offset;
-  table_id_t tableID;
-
-  internalID_t();
-  internalID_t(offset_t offset, table_id_t tableID);
-
-  bool operator==(const internalID_t& rhs) const;
-  bool operator!=(const internalID_t& rhs) const;
-  bool operator>(const internalID_t& rhs) const;
-  bool operator>=(const internalID_t& rhs) const;
-  bool operator<(const internalID_t& rhs) const;
-  bool operator<=(const internalID_t& rhs) const;
-};
-
 struct overflow_value_t {
   uint64_t numElements = 0;
   uint8_t* value = nullptr;

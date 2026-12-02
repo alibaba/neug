@@ -421,17 +421,16 @@ DateTime::DateTime(const std::string& date_time_str) {
 std::string DateTime::to_string() const {
   // Convert to a string representation, YYYY-MM-DD HH:MM:SS.zzz, using date.h
   std::ostringstream oss;
-  auto time_point = std::chrono::system_clock::from_time_t(
-      milli_second / 1000);  // Convert milliseconds to seconds
-  auto ymd = std::chrono::floor<std::chrono::days>(time_point);
-  auto time_of_day = time_point - std::chrono::system_clock::time_point(
-                                      ymd);  // Get the time of day part
+  const date::sys_time<std::chrono::milliseconds> time_point{
+      std::chrono::milliseconds{milli_second}};
+  const auto ymd = date::floor<date::days>(time_point);
+  const auto time_of_day = time_point - ymd;
   auto hours = std::chrono::duration_cast<std::chrono::hours>(time_of_day);
   auto minutes =
       std::chrono::duration_cast<std::chrono::minutes>(time_of_day - hours);
   auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
       time_of_day - hours - minutes);
-  auto milliseconds = std::chrono::milliseconds(milli_second % 1000);
+  auto milliseconds = time_of_day - hours - minutes - seconds;
   oss << int(date::year_month_day(ymd).year()) << "-" << std::setw(2)
       << std::setfill('0')
       << static_cast<unsigned>(date::year_month_day(ymd).month()) << "-"
@@ -608,13 +607,12 @@ Interval::Interval(std::string str) {
 }
 
 std::string Interval::to_string() const {
-  // Convert to a string representation, YYYY-MM-DD HH:MM:SS.zzz
   std::ostringstream oss;
 
-  auto lambda_func = [&](int64_t value, const std::string& unit,
+  auto append_unit = [&](int64_t value, const std::string& unit,
                          const std::string& plural_unit) {
-    if (value > 0) {
-      if (!oss.str().empty()) {
+    if (value != 0) {
+      if (oss.tellp() > 0) {
         oss << " ";
       }
       oss << value << " " << (value == 1 ? unit : plural_unit);
@@ -624,28 +622,25 @@ std::string Interval::to_string() const {
     // format the years and months
     int32_t format_years = months / 12;
     int32_t format_months = months - format_years * 12;
-    lambda_func(format_years, "year", "years");
-    lambda_func(format_months, "month", "months");
+    append_unit(format_years, "year", "years");
+    append_unit(format_months, "month", "months");
   }
   if (days != 0) {
     // format the days
-    lambda_func(days, "day", "days");
+    append_unit(days, "day", "days");
   }
   if (micros != 0) {
-    int64_t format_micros = -micros;
-    int64_t hour = -(format_micros / Interval::MICROS_PER_HOUR);
-    format_micros += hour * Interval::MICROS_PER_HOUR;
-    lambda_func(hour, "hour", "hours");
-    int64_t min = -(format_micros / Interval::MICROS_PER_MINUTE);
-    format_micros += min * Interval::MICROS_PER_MINUTE;
-    lambda_func(min, "minute", "minutes");
-    int64_t sec = -(format_micros / Interval::MICROS_PER_SEC);
-    format_micros += sec * Interval::MICROS_PER_SEC;
-    lambda_func(sec, "second", "seconds");
-    int64_t mill_sec = -(format_micros / Interval::MICROS_PER_MSEC);
-    format_micros += mill_sec * Interval::MICROS_PER_MSEC;
-    lambda_func(mill_sec, "millisecond", "milliseconds");
-    lambda_func(-format_micros, "microsecond", "microseconds");
+    auto remaining = micros;
+    const auto append_part = [&](int64_t unit_micros, const char* unit,
+                                 const char* plural_unit) {
+      append_unit(remaining / unit_micros, unit, plural_unit);
+      remaining %= unit_micros;
+    };
+    append_part(Interval::MICROS_PER_HOUR, "hour", "hours");
+    append_part(Interval::MICROS_PER_MINUTE, "minute", "minutes");
+    append_part(Interval::MICROS_PER_SEC, "second", "seconds");
+    append_part(Interval::MICROS_PER_MSEC, "millisecond", "milliseconds");
+    append_unit(remaining, "microsecond", "microseconds");
   }
   return oss.str();
 }

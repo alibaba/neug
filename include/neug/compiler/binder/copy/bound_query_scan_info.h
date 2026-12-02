@@ -22,16 +22,16 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/case_insensitive_map.h"
-#include "neug/compiler/common/types/value/value.h"
 namespace neug {
 namespace binder {
 
 struct BoundQueryScanSourceInfo {
-  common::case_insensitive_map_t<compiler_impl::Value> options;
+  common::case_insensitive_map_t<::neug::Value> options;
 
   explicit BoundQueryScanSourceInfo(
-      common::case_insensitive_map_t<compiler_impl::Value> options)
+      common::case_insensitive_map_t<::neug::Value> options)
       : options{std::move(options)} {}
 };
 

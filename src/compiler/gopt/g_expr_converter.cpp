@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/ddl/bound_property_definition.h"
 #include "neug/compiler/binder/expression/expression.h"
 #include "neug/compiler/binder/expression/expression_util.h"
@@ -39,8 +40,6 @@
 #include "neug/compiler/common/types/interval_t.h"
 #include "neug/compiler/common/types/timestamp_t.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/value.h"
-#include "neug/compiler/common/value_converter.h"
 #include "neug/compiler/function/arithmetic/vector_arithmetic_functions.h"
 #include "neug/compiler/function/cast/vector_cast_functions.h"
 #include "neug/compiler/function/neug_scalar_function.h"
@@ -343,29 +342,28 @@ std::unique_ptr<::common::Expression> GExprConverter::castLiteral(
            outputVec, outputVec.getSelVectorPtr(), scalarExpr.getBindData());
   // extract casted value from the ouput vector
   auto castValue = outputVec.getAsValue(0);
-  return convertValue(*castValue);
+  return convertValue(castValue);
 }
 
 // set default value for property definition
 std::unique_ptr<::common::Expression> GExprConverter::convertDefaultValue(
     const binder::BoundPropertyDefinition& propertyDef) {
   if (!propertyDef.defaultExpr) {
-    return convertValue(
-        compiler_impl::Value::createNullValue(propertyDef.getType()));
+    return convertValue(::neug::Value(propertyDef.getType()));
   }
   return convert(*propertyDef.defaultExpr, {});
 }
 
 std::unique_ptr<::common::Expression> GExprConverter::convertValue(
-    const compiler_impl::Value& value) {
-  if (value.isNull()) {
+    const ::neug::Value& value) {
+  if (value.IsNull()) {
     auto valuePB = std::make_unique<::common::Value>();
     valuePB->set_allocated_none(new ::common::None());
     auto exprPB = std::make_unique<::common::Expression>();
     exprPB->add_operators()->set_allocated_const_(valuePB.release());
     return exprPB;
   }
-  const auto typeId = value.getDataType().id();
+  const auto typeId = value.type().id();
   if (typeId == common::DataTypeId::kArray ||
       typeId == common::DataTypeId::kList ||
       typeId == common::DataTypeId::kStruct) {
@@ -374,25 +372,24 @@ std::unique_ptr<::common::Expression> GExprConverter::convertValue(
     switch (typeId) {
     case common::DataTypeId::kArray: {
       auto toArrayPB = std::make_unique<::common::ToArray>();
-      for (auto i = 0u; i < value.childrenSize; ++i) {
+      for (const auto& child : NestedValue::GetChildren(value)) {
         toArrayPB->mutable_fields()->AddAllocated(
-            convertValue(*value.children[i]).release());
+            convertValue(child).release());
       }
       oprPB->set_allocated_to_array(toArrayPB.release());
     } break;
     case common::DataTypeId::kList: {
       auto toListPB = std::make_unique<::common::ToList>();
-      for (auto i = 0u; i < value.childrenSize; ++i) {
-        toListPB->mutable_fields()->AddAllocated(
-            convertValue(*value.children[i]).release());
+      for (const auto& child : NestedValue::GetChildren(value)) {
+        toListPB->mutable_fields()->AddAllocated(convertValue(child).release());
       }
       oprPB->set_allocated_to_list(toListPB.release());
     } break;
     case common::DataTypeId::kStruct: {
       auto toTuplePB = std::make_unique<::common::ToTuple>();
-      for (auto i = 0u; i < value.childrenSize; ++i) {
+      for (const auto& child : NestedValue::GetChildren(value)) {
         toTuplePB->mutable_fields()->AddAllocated(
-            convertValue(*value.children[i]).release());
+            convertValue(child).release());
       }
       oprPB->set_allocated_to_tuple(toTuplePB.release());
     } break;
@@ -400,7 +397,7 @@ std::unique_ptr<::common::Expression> GExprConverter::convertValue(
       NEUG_UNREACHABLE;
     }
     oprPB->set_allocated_node_type(
-        typeConverter.convertLogicalType(value.getDataType()).release());
+        typeConverter.convertLogicalType(value.type()).release());
     return exprPB;
   }
   if (typeId == common::DataTypeId::kDate ||
@@ -411,24 +408,25 @@ std::unique_ptr<::common::Expression> GExprConverter::convertValue(
     switch (typeId) {
     case common::DataTypeId::kDate: {
       auto date = std::make_unique<::common::ToDate>();
-      date->set_date_str(compiler_impl::Date::toString(
-          value.getValue<compiler_impl::date_t>()));
+      date->set_date_str(value.GetValue<::neug::Date>().to_string());
       oprPB->set_allocated_to_date(date.release());
       break;
     }
     case common::DataTypeId::kTimestampMs: {
       auto datetime = std::make_unique<::common::ToDatetime>();
-      datetime->set_datetime_str(compiler_impl::Timestamp::toString(
-          compiler_impl::Timestamp::fromEpochMilliSeconds(
-              common::normalizeTimestampMillis(
-                  value.getValue<compiler_impl::timestamp_ms_t>()))));
+      const auto timestamp = value.GetValue<::neug::DateTime>();
+      auto text = timestamp.to_string();
+      if (timestamp.milli_second % 1000 == 0) {
+        text.resize(text.size() - 4);
+      }
+      datetime->set_datetime_str(std::move(text));
       oprPB->set_allocated_to_datetime(datetime.release());
       break;
     }
     case common::DataTypeId::kInterval: {
       auto interval = std::make_unique<::common::ToInterval>();
-      interval->set_interval_str(compiler_impl::Interval::toString(
-          value.getValue<compiler_impl::interval_t>()));
+      interval->set_interval_str(
+          value.GetValue<::neug::Interval>().to_string());
       oprPB->set_allocated_to_interval(interval.release());
       break;
     }
@@ -436,38 +434,38 @@ std::unique_ptr<::common::Expression> GExprConverter::convertValue(
       NEUG_UNREACHABLE;
     }
     oprPB->set_allocated_node_type(
-        typeConverter.convertLogicalType(value.getDataType()).release());
+        typeConverter.convertLogicalType(value.type()).release());
     return exprPB;
   }
   auto valuePB = std::make_unique<::common::Value>();
-  switch (value.getDataType().id()) {
+  switch (value.type().id()) {
   case common::DataTypeId::kBoolean:
-    valuePB->set_boolean(value.getValue<bool>());
+    valuePB->set_boolean(value.GetValue<bool>());
     break;
   case common::DataTypeId::kInt32:
-    valuePB->set_i32(value.getValue<int32_t>());
+    valuePB->set_i32(value.GetValue<int32_t>());
     break;
   case common::DataTypeId::kInt64:
-    valuePB->set_i64(value.getValue<int64_t>());
+    valuePB->set_i64(value.GetValue<int64_t>());
     break;
   case common::DataTypeId::kFloat:
-    valuePB->set_f32(value.getValue<float>());
+    valuePB->set_f32(value.GetValue<float>());
     break;
   case common::DataTypeId::kDouble:
-    valuePB->set_f64(value.getValue<double>());
+    valuePB->set_f64(value.GetValue<double>());
     break;
   case common::DataTypeId::kVarchar:
-    valuePB->set_str(value.getValue<std::string>());
+    valuePB->set_str(value.GetValue<std::string>());
     break;
   case common::DataTypeId::kUInt32:
-    valuePB->set_u32(value.getValue<uint32_t>());
+    valuePB->set_u32(value.GetValue<uint32_t>());
     break;
   case common::DataTypeId::kUInt64:
-    valuePB->set_u64(value.getValue<uint64_t>());
+    valuePB->set_u64(value.GetValue<uint64_t>());
     break;
   default:
     THROW_EXCEPTION_WITH_FILE_LINE("Unsupported value type " +
-                                   value.getDataType().ToString());
+                                   value.type().ToString());
   }
   auto exprPB = std::make_unique<::common::Expression>();
   exprPB->add_operators()->set_allocated_const_(valuePB.release());
@@ -596,7 +594,7 @@ std::unique_ptr<::common::Expression> GExprConverter::convertPropertiesFunc(
   udfFuncPB->mutable_parameters()->AddAllocated(
       convert(*expr.getChild(1), schemaAlias).release());
   udfFuncPB->mutable_parameters()->AddAllocated(
-      convertValue(compiler_impl::Value(extractVertexProp)).release());
+      convertValue(::neug::Value::CreateValue(extractVertexProp)).release());
   auto exprPB = std::make_unique<::common::Expression>();
   auto oprPB = exprPB->add_operators();
   oprPB->set_allocated_udf_func(udfFuncPB.release());
@@ -628,7 +626,7 @@ std::unique_ptr<::common::Expression> GExprConverter::convertPatternExtractFunc(
     extractKey = expr.getChild(1)
                      ->constCast<binder::LiteralExpression>()
                      .getValue()
-                     .getValue<std::string>();
+                     .GetValue<std::string>();
   } else {
     THROW_EXCEPTION_WITH_FILE_LINE(
         "cannot evaluate <extract key> from pattern extract function: " +

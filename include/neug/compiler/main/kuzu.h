@@ -22,17 +22,13 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/types/date_t.h"
 #include "neug/compiler/common/types/dtime_t.h"
 #include "neug/compiler/common/types/int128_t.h"
 #include "neug/compiler/common/types/interval_t.h"
 #include "neug/compiler/common/types/timestamp_t.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/nested.h"
-#include "neug/compiler/common/types/value/node.h"
-#include "neug/compiler/common/types/value/recursive_rel.h"
-#include "neug/compiler/common/types/value/rel.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/main/connection.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/compiler/main/prepared_statement.h"

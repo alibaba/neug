@@ -1,5 +1,3 @@
-add_subdirectory(value)
-
 add_library(neug_common_types
         OBJECT
         blob.cpp

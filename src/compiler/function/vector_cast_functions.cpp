@@ -289,7 +289,7 @@ static std::unique_ptr<ScalarFunction> bindCastFromStringFunction(
   } break;
   case DataTypeId::kInt64: {
     execFunc =
-        ScalarFunction::UnaryCastStringExecFunction<neug_string_t, int128_t,
+        ScalarFunction::UnaryCastStringExecFunction<neug_string_t, int64_t,
                                                     CastString, EXECUTOR>;
   } break;
   case DataTypeId::kInt32: {
@@ -589,7 +589,7 @@ std::unique_ptr<ScalarFunction> CastFunction::bindCastFunction(
         functionName, sourceType, targetType);
   }
   case DataTypeId::kInt64: {
-    return bindCastToNumericFunction<int128_t, CastToInt128, EXECUTOR>(
+    return bindCastToNumericFunction<int64_t, CastToInt64, EXECUTOR>(
         functionName, sourceType, targetType);
   }
   case DataTypeId::kInt32: {
@@ -672,7 +672,7 @@ static std::unique_ptr<FunctionBindData> castBindFunc(
         stringFormat("Second parameter of CAST function must be a literal."));
   }
   auto literalExpr = input.arguments[1]->constPtrCast<LiteralExpression>();
-  auto targetTypeStr = literalExpr->getValue().getValue<std::string>();
+  auto targetTypeStr = literalExpr->getValue().GetValue<std::string>();
   auto func = input.definition->ptrCast<ScalarFunction>();
   auto targetType = convertFromString(targetTypeStr, input.context);
   // For STRUCT type, we will need to check its field name in later stage

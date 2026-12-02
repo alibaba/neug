@@ -50,6 +50,57 @@ TEST(ExecutionSlotCoreTest, ReportsDbVersionOnNewDatabase) {
             CheckpointManifest::kFormatVersion);
 }
 
+TEST(ExecutionSlotCoreTest, PreservesTemporalDefaultsAndFoldedCasts) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+
+  auto schema = connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, "
+      "at TIMESTAMP DEFAULT TIMESTAMP('1969-12-31 23:59:59.123'));");
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  auto insert = connection->Query("CREATE (:Event {id: 1});");
+  ASSERT_TRUE(insert) << insert.error().ToString();
+
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN event.at AS stored, "
+      "CAST('1969-12-31 23:59:59.123', 'TIMESTAMP') AS folded, "
+      "CAST(CAST('-1 second 3 milliseconds', 'INTERVAL'), 'INT64') AS delta, "
+      "18446744073709551615 AS upper;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  EXPECT_EQ(result->GetInt64("stored"), -877);
+  EXPECT_EQ(result->GetInt64("folded"), -877);
+  EXPECT_EQ(result->GetInt64("delta"), -997);
+  EXPECT_EQ(result->GetUInt64("upper"), UINT64_MAX);
+
+  auto overflow = connection->Query("RETURN 18446744073709551616;");
+  ASSERT_FALSE(overflow);
+  EXPECT_NE(overflow.error().ToString().find("Integer literal out of range"),
+            std::string::npos);
+}
+
+TEST(ExecutionSlotCoreTest, FoldsNestedCastsWithInt64Children) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto result = connection->Query(
+      "RETURN CAST(CAST([1, 2, 3], 'INT32[3]'), 'INT64[]'), "
+      "CAST(['1', '2', '3'], 'INT64[3]');");
+  ASSERT_TRUE(result) << result.error().ToString();
+  const auto& response = result->response();
+  ASSERT_EQ(response.row_count(), 1);
+  ASSERT_EQ(response.arrays_size(), 2);
+  for (const auto& column : response.arrays()) {
+    ASSERT_TRUE(column.has_list_array());
+    const auto& values = column.list_array().elements().int64_array().values();
+    ASSERT_EQ(values.size(), 3);
+    EXPECT_EQ(values[0], 1);
+    EXPECT_EQ(values[1], 2);
+    EXPECT_EQ(values[2], 3);
+  }
+}
+
 TEST(ExecutionSlotCoreTest, ExecutesWithoutServerRuntime) {
   const auto db_dir =
       std::filesystem::temp_directory_path() /
