@@ -29,11 +29,26 @@
 
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
+#include "neug/storages/checkpoint_manifest.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/io/file/file_utils.h"
+#include "neug/version.h"
 
 namespace neug {
 namespace test {
+
+TEST(ExecutionSlotCoreTest, ReportsDbVersionOnNewDatabase) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto result = connection->Query("CALL DB_VERSION() RETURN *;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  ASSERT_EQ(result->result_schema().name_size(), 2);
+  EXPECT_EQ(result->GetString("engine_version"), NEUG_VERSION_STRING);
+  EXPECT_EQ(result->GetInt64("max_data_version"),
+            CheckpointManifest::kFormatVersion);
+}
 
 TEST(ExecutionSlotCoreTest, ExecutesWithoutServerRuntime) {
   const auto db_dir =

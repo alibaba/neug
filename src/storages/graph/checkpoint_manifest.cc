@@ -129,11 +129,18 @@ void CheckpointManifest::Load(const std::string& file_path) {
                             file_path);
   }
 
-  if (!doc.HasMember("v") || !doc["v"].IsInt()) {
+  if (!doc.HasMember("v") || !doc["v"].IsUint64()) {
     THROW_STORAGE_EXCEPTION(
-        "CheckpointManifest::Load: missing or non-integer 'v' in " + file_path);
+        "CheckpointManifest::Load: missing or invalid 'v' in " + file_path);
   }
-  int file_version = doc["v"].GetInt();
+  const uint64_t file_version = doc["v"].GetUint64();
+  if (file_version > kFormatVersion) {
+    THROW_NOT_SUPPORTED_EXCEPTION(
+        "Checkpoint data version " + std::to_string(file_version) +
+        " exceeds max_data_version " + std::to_string(kFormatVersion) + " in " +
+        file_path +
+        ". Upgrade NeuG to a release that supports this checkpoint.");
+  }
   if (file_version != kFormatVersion) {
     THROW_NOT_SUPPORTED_EXCEPTION(
         "CheckpointManifest::Load: incompatible manifest version " +

@@ -38,11 +38,10 @@ class Checkpoint;
  */
 class NEUG_API CheckpointManifest {
  public:
-  /// Current on-disk format version for the manifest JSON.
-  ///
-  /// Bump only on breaking changes to the JSON layout (renamed/removed
-  /// fields, changed value semantics).  Additive changes (new optional
-  /// fields) do not require a bump.  Readers must reject unknown versions.
+  /// Current on-disk checkpoint format version and newest version supported
+  /// by this build. Bump for incompatible changes to checkpoint data, including
+  /// the manifest JSON and the objects it describes. Additive changes, such as
+  /// new optional fields, do not require a bump. Readers reject newer versions.
   ///
   /// Version 1 belongs to the legacy checkpoint-N meta format. This immutable
   /// objects + complete manifest layout starts at version 2.
