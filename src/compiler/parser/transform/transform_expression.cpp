@@ -302,6 +302,12 @@ Transformer::transformUnaryAddSubtractOrFactorialExpression(
         return std::make_unique<ParsedLiteralExpression>(
             ::neug::Value::CreateValue(negResult), negStr);
       }
+      if (result->constCast<ParsedLiteralExpression>().getValue().type().id() ==
+          DataTypeId::kUInt64) {
+        // A negative integer below INT64_MIN has no representable scalar
+        // type. Do not negate its unsigned magnitude and silently wrap it.
+        THROW_CONVERSION_EXCEPTION("Integer literal out of range: " + negStr);
+      }
     }
     for ([[maybe_unused]] auto& _ : ctx.MINUS()) {
       auto raw = "-" + result->toString();

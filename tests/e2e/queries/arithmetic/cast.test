@@ -253,8 +253,8 @@ Overflow exception: Value 9223372036854775808.000000 is not within INT64 range.
 
 -LOG float_int64
 -STATEMENT RETURN CAST(CAST(-9223372036854775809, "FLOAT"), "INT64")
----- 1
--9223372036854775809
+---- error
+Conversion exception: Integer literal out of range: -9223372036854775809
 
 -LOG float_uint64
 -SKIP: Overflow exception: Value 18446744073709551616.000000 is not within UINT64 range, expected 18446744073709551615.
@@ -349,8 +349,8 @@ Overflow exception: Value 9223372036854775808.000000 is not within INT64 range.
 
 -LOG double_int64
 -STATEMENT RETURN CAST(CAST(-9223372036854775809, "DOUBLE"), "INT64")
----- 1
--9223372036854775809
+---- error
+Conversion exception: Integer literal out of range: -9223372036854775809
 
 -LOG double_uint64
 -SKIP: Overflow exception: Value 18446744073709551616.000000 is not within UINT64 range, expected 18446744073709551615.

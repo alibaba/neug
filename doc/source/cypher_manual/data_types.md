@@ -49,7 +49,7 @@ The following table showcases all data types supported by NeuG and their differe
 #### UINT64
 - **Description**: 64-bit unsigned integer type
 - **Range**: [0, 18,446,744,073,709,551,615]
-- Positive integer literals above INT64_MAX use UINT64 up to UINT64_MAX. Larger integer literals are rejected
+- Positive integer literals above INT64_MAX use UINT64 up to UINT64_MAX. Larger positive literals and negative literals below INT64_MIN are rejected
 - **Query Example**: `RETURN CAST(18446744073709551615, 'UINT64') AS uint64_value;`
 
 #### FLOAT

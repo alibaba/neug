@@ -80,6 +80,28 @@ TEST(ExecutionSlotCoreTest, PreservesTemporalDefaultsAndFoldedCasts) {
             std::string::npos);
 }
 
+TEST(ExecutionSlotCoreTest, RejectsNegativeIntegerLiteralOverflow) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto minimum = connection->Query("RETURN -9223372036854775808 AS minimum;");
+  ASSERT_TRUE(minimum) << minimum.error().ToString();
+  EXPECT_EQ(minimum->GetInt64("minimum"), INT64_MIN);
+
+  for (const auto& query : {
+           "RETURN -9223372036854775809;",
+           "RETURN -18446744073709551615;",
+           "RETURN CAST(CAST(-9223372036854775809, 'FLOAT'), 'INT64');",
+           "RETURN CAST(CAST(-9223372036854775809, 'DOUBLE'), 'INT64');",
+       }) {
+    SCOPED_TRACE(query);
+    auto result = connection->Query(query);
+    ASSERT_FALSE(result);
+    EXPECT_NE(result.error().ToString().find("Integer literal out of range: -"),
+              std::string::npos);
+  }
+}
+
 TEST(ExecutionSlotCoreTest, FoldsNestedCastsWithInt64Children) {
   NeugDB db;
   ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
