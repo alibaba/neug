@@ -367,8 +367,58 @@ jobs:
           --platforms "$C_API_PLATFORMS" --directory c-api-assets \
           --commit "$(git rev-parse HEAD)"
 
+  publish_crate:
+    name: Publish Rust Crate
+    needs: publish_c_api
+    if: >-
+      github.repository == 'alibaba/neug' &&
+      github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RUST_TOOLCHAIN: '1.85.0'
+      RUST_MANIFEST: tools/rust_bind/neug/Cargo.toml
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Check Release Version
+      run: |
+        python scripts/bump_version.py --check
+        version=$(cat NEUG_VERSION)
+        if [[ "$RELEASE_TAG" != "v$version" ]]; then
+          echo "::error::Release tag $RELEASE_TAG does not match NEUG_VERSION $version"
+          exit 1
+        fi
+
+    - name: Test and Verify the Crate with Automatic SDK Download
+      # publish_c_api verifies the release commit before uploading the assets.
+      # Exercise the same SDK discovery and runtime loading as crate users.
+      run: |
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+        cargo "+$RUST_TOOLCHAIN" test --manifest-path "$RUST_MANIFEST" -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" run --locked --manifest-path "$RUST_MANIFEST" --example basic
+        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
+          --registry crates-io --locked --dry-run
+
+    - name: Publish to crates.io
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      run: |
+        if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+          echo "::error::Set the CARGO_REGISTRY_TOKEN GitHub Actions secret to publish neug"
+          exit 1
+        fi
+        # Package verification already ran against the public SDK without credentials.
+        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
+          --registry crates-io --locked --no-verify
+
   verify_published:
-    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api]
+    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api, publish_crate]
     if: >-
       !cancelled() &&
       (needs.package.result == 'success' || needs.package.result == 'skipped') &&
@@ -376,11 +426,13 @@ jobs:
       needs.publish_npm.result == 'success' &&
       needs.publish_extension.result == 'success' &&
       needs.publish_java.result == 'success' &&
-      needs.publish_c_api.result == 'success'
+      needs.publish_c_api.result == 'success' &&
+      needs.publish_crate.result == 'success'
     uses: ./.github/workflows/verify-published.yml
     with:
       version: ${{ github.event.release.tag_name }}
       plan: ${{ needs.ci-plan.outputs.plan }}
+      verify_crate: true
 
   report:
     if: always()
@@ -393,6 +445,7 @@ jobs:
       - publish_extension
       - publish_java
       - publish_c_api
+      - publish_crate
       - verify_published
     runs-on: ubuntu-22.04
     steps:
@@ -423,13 +476,14 @@ jobs:
         STATUS_EXTENSION="${{ needs.publish_extension.result }}"
         STATUS_JAVA="${{ needs.publish_java.result }}"
         STATUS_C_API="${{ needs.publish_c_api.result }}"
+        STATUS_CRATE="${{ needs.publish_crate.result }}"
         STATUS_VERIFY="${{ needs.verify_published.result }}"
         # A release passes unless a stage actually failed or was cancelled; a
         # legitimately skipped stage (e.g. package when reusing dry-run
         # artifacts) must not be reported as a failure. ci-plan is included so
         # that a plan failure cascading every downstream stage to skipped is
         # still surfaced as Failed instead of a bogus Passed.
-        STATUSES=" $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_VERIFY "
+        STATUSES=" $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_CRATE $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Release Report] NeuG $TAG Failed"
         else
@@ -441,7 +495,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

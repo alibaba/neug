@@ -55,6 +55,14 @@ npm install @neug-ai/neug
 ```
 </details>
 
+<details>
+<summary><b>Rust</b> &nbsp;·&nbsp; requires Rust 1.85+</summary>
+
+The `neug` crate downloads the matching prebuilt NeuG Lite C SDK during the first build. See the
+[Rust SDK guide](doc/source/reference/rust_api/index.md) for installation and a runnable example.
+
+</details>
+
 ## Quick Example
 
 The same data can be queried by graph structure, vector similarity, or exact keywords. With the extensions installed and `Service` and `Runbook` data already loaded:

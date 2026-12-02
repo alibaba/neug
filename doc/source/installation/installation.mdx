@@ -144,6 +144,7 @@ Choose a language and operating system. If separate packages are listed, use the
   [data-install-matrix]:has([name="language"][value="python"]:checked):has([name="platform"][data-shell="posix"]:checked) [data-command="python-posix"],
   [data-install-matrix]:has([name="language"][value="python"]:checked):has([name="platform"][value="windows"]:checked) [data-command="python-windows"],
   [data-install-matrix]:has([name="language"][value="node"]:checked) [data-command="node"],
+  [data-install-matrix]:has([name="language"][value="rust"]:checked) [data-command="rust"],
   [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="macos"]:checked) [data-command="c-macos"],
   [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="linux"]:checked) [data-command="c-linux"],
   [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="windows"]:checked) [data-command="c-windows"],
@@ -168,6 +169,10 @@ Choose a language and operating system. If separate packages are listed, use the
         <label>
           <input type="radio" name="language" value="node" />
           <span data-install-option=""><span data-option-icon="node" aria-hidden="true"><img src="../images/install-icons.svg#node" alt="" /></span>Node.js</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="rust" />
+          <span data-install-option="">Rust</span>
         </label>
         <label>
           <input type="radio" name="language" value="c" />
@@ -236,6 +241,17 @@ npm install @neug-ai/neug
 ```
 
 <p data-install-note="">Requires Node.js 20 or later. npm selects the package for your operating system and CPU.</p>
+
+</div>
+
+<div data-command="rust">
+<p data-command-label="">Rust · Linux, macOS, and Windows</p>
+
+```sh copy
+cargo add neug
+```
+
+Requires Rust 1.85 or later. The first Cargo build downloads the matching NeuG Lite C SDK for your target. See [Rust SDK installation](../reference/rust_api/index.md) for supported platforms, offline builds, and deployment.
 
 </div>
 
@@ -338,6 +354,6 @@ Add the dependency to `pom.xml` to connect to a running NeuG server.
 </div>
 ## After installing
 
-Follow [Getting Started](../../getting_started/getting_started/) to run your first Cypher query. If you installed NeuG Lite, see the [C API Quick Start](../../reference/c_api/) for linking instructions and a runnable C example.
+Follow [Getting Started](../../getting_started/getting_started/) to run your first Cypher query. For NeuG Lite, use the [C API Quick Start](../../reference/c_api/) or the [Rust quick start](../reference/rust_api/index.md).
 
 </section>
