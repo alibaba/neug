@@ -365,12 +365,9 @@ bool ArtTree::Insert(const neug::Value& key, index_id_t id) {
   if (encoded.Empty())
     return false;
   auto row = ARTKey::CreateARTKey<row_t>(arena, id);
-  auto leaf = ARTOperator::Lookup(*this, tree, encoded, 0);
-  if (leaf && ARTOperator::LookupInLeaf(*this, leaf.Get(), row))
-    return false;
-  ARTOperator::Insert(arena, *this, tree, encoded, 0, row,
-                      GateStatus::GATE_NOT_SET);
-  return true;
+  return ARTOperator::Insert(arena, *this, tree, encoded, 0, row,
+                             GateStatus::GATE_NOT_SET) ==
+         ARTConflictType::NO_CONFLICT;
 }
 size_t ArtTree::Insert(std::span<const neug::Value> values,
                        std::span<const index_id_t> ids) {
@@ -388,12 +385,10 @@ size_t ArtTree::InsertKeys(ARTArenaAllocator& arena, const vector<ARTKey>& keys,
   for (size_t i = 0; i < keys.size(); ++i) {
     if (keys[i].Empty())
       continue;
-    auto leaf = ARTOperator::Lookup(*this, tree, keys[i], 0);
-    if (leaf && ARTOperator::LookupInLeaf(*this, leaf.Get(), row_id_keys[i]))
-      continue;
-    ARTOperator::Insert(arena, *this, tree, keys[i], 0, row_id_keys[i],
-                        GateStatus::GATE_NOT_SET);
-    ++inserted;
+    auto result = ARTOperator::Insert(arena, *this, tree, keys[i], 0,
+                                      row_id_keys[i], GateStatus::GATE_NOT_SET);
+    if (result == ARTConflictType::NO_CONFLICT)
+      ++inserted;
   }
   return inserted;
 }
@@ -525,7 +520,10 @@ ARTConflictType ArtTree::Build(unsafe_vector<ARTKey>& keys,
   ARTKey empty_key = ARTKey();
   RowIdSetOutput output(row_ids_debug, ARTNumericLimits<idx_t>().Maximum());
   it.Scan(empty_key, output, false);
-  D_ASSERT(row_count == row_ids_debug.size());
+  set<row_t> expected_ids;
+  for (idx_t index = 0; index < row_count; ++index)
+    expected_ids.insert(row_ids[index].GetRowId());
+  D_ASSERT(expected_ids == row_ids_debug);
 #endif
 
   return ARTConflictType::NO_CONFLICT;
@@ -570,12 +568,10 @@ bool ArtTree::Insert(const ARTKey& key, index_id_t value) {
   std::unique_lock lock(mutex);
   ARTArenaAllocator arena;
   auto row = ARTKey::CreateARTKey<row_t>(arena, value);
-  auto leaf = FindEncodedKey(key, true);
-  if (leaf && ARTOperator::LookupInLeaf(*this, leaf.Get(), row))
-    return false;
-  ARTOperator::Insert(arena, *this, tree, key, 0, row,
-                      GateStatus::GATE_NOT_SET);
-  return true;
+  FindEncodedKey(key, true);
+  return ARTOperator::Insert(arena, *this, tree, key, 0, row,
+                             GateStatus::GATE_NOT_SET) ==
+         ARTConflictType::NO_CONFLICT;
 }
 vector<index_id_t> ArtTree::LookupEncodedUnlocked(const ARTKey& key) const {
   vector<index_id_t> result;

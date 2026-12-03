@@ -540,6 +540,28 @@ TEST_F(ARTTreeTest, UpstreamSortedBuilderMatchesInsertion) {
   EXPECT_TRUE(loaded->Contains(Value::INT64(256), 40000));
 }
 
+TEST_F(ARTTreeTest, BuildAndInsertSkipDuplicatePairs) {
+  ArtTree built(*checkpoint_), inserted(*checkpoint_);
+  const auto first = Value::INT64(10);
+  const auto second = Value::INT64(20);
+  std::vector<Value> keys{first, first, second, second, second};
+  std::vector<index_id_t> ids{1, 1, 1, 2, 2};
+  ASSERT_EQ(built.Build(keys, ids), ARTConflictType::NO_CONFLICT);
+  ASSERT_EQ(inserted.Insert(keys, ids), 3);
+  for (auto* tree : {&built, &inserted}) {
+    EXPECT_FALSE(tree->Insert(first, 1));
+    EXPECT_TRUE(tree->Insert(first, 3));
+    auto read = tree->OpenRead();
+    auto cursor = read.ScanPrefix(ARTKey());
+    for (index_id_t expected : {1, 3, 1, 2}) {
+      auto row = cursor.Next();
+      ASSERT_TRUE(row);
+      EXPECT_EQ(row->value, expected);
+    }
+    EXPECT_FALSE(cursor.Next());
+  }
+}
+
 TEST_F(ARTTreeTest, TreeBreakdownAndRoundTrip) {
   ArtTree tree(*checkpoint_);
   auto empty = tree.GetMemoryUsage();

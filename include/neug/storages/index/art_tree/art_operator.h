@@ -129,9 +129,9 @@ class ARTOperator {
   //! Insert a key and its row ID into the node.
   //! Starts at depth (in the key).
   //! status indicates if the insert happens inside a gate or not.
-  static void Insert(ARTArenaAllocator& arena, ArtTree& art, NodePtr& node,
-                     const ARTKey& key, idx_t depth, const ARTKey& row_id,
-                     GateStatus status) {
+  static ARTConflictType Insert(ARTArenaAllocator& arena, ArtTree& art,
+                                NodePtr& node, const ARTKey& key, idx_t depth,
+                                const ARTKey& row_id, GateStatus status) {
     reference<NodePtr> active_node_ref(node);
     reference<const ARTKey> active_key_ref(key);
 
@@ -140,13 +140,13 @@ class ARTOperator {
       D_ASSERT(depth == 0);
       if (status == GateStatus::GATE_SET) {
         Leaf::New(node, row_id.GetRowId());
-        return;
+        return ARTConflictType::NO_CONFLICT;
       }
 
       Prefix::New(art, active_node_ref, active_key_ref.get(), depth,
                   active_key_ref.get().len);
       Leaf::New(active_node_ref, row_id.GetRowId());
-      return;
+      return ARTConflictType::NO_CONFLICT;
     }
 
     while (active_node_ref.get().HasMetadata()) {
@@ -167,16 +167,19 @@ class ARTOperator {
       const auto type = active_node.GetType();
       switch (type) {
       case NType::LEAF_INLINED: {
-        return InsertIntoInlined(arena, art, active_node, row_id, depth,
-                                 status);
+        if (active_node.GetRowId() == row_id.GetRowId())
+          return ARTConflictType::CONSTRAINT;
+        InsertIntoInlined(arena, art, active_node, row_id, depth, status);
+        return ARTConflictType::NO_CONFLICT;
       }
       case NType::NODE_7_LEAF:
       case NType::NODE_15_LEAF:
       case NType::NODE_256_LEAF: {
-        // Row IDs are unique; there are never any duplicate byte conflicts.
         auto byte = active_key[Prefix::ROW_ID_COUNT];
+        if (active_node.HasByte(art, byte))
+          return ARTConflictType::CONSTRAINT;
         NodePtr::InsertChild(art, active_node, byte);
-        return;
+        return ARTConflictType::NO_CONFLICT;
       }
       case NType::NODE_4:
       case NType::NODE_16:
@@ -192,7 +195,7 @@ class ARTOperator {
           continue;
         }
         InsertIntoNode(art, active_node, key, row_id, depth, status);
-        return;
+        return ARTConflictType::NO_CONFLICT;
       }
       case NType::PREFIX: {
         Prefix prefix(art, active_node);
@@ -201,7 +204,7 @@ class ARTOperator {
             // The active key and the prefix don't match.
             InsertIntoPrefix(art, active_node_ref, active_key, row_id, i, depth,
                              status);
-            return;
+            return ARTConflictType::NO_CONFLICT;
           }
           depth++;
         }

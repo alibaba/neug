@@ -37,8 +37,7 @@ struct ModuleDescriptor;
 
 namespace neug::art {
 
-// The unique-constraint alternative is removed for append-only candidate IDs.
-enum class ARTConflictType : uint8_t { NO_CONFLICT = 0 };
+enum class ARTConflictType : uint8_t { NO_CONFLICT = 0, CONSTRAINT = 1 };
 
 struct ARTKeyValue {
   vector<uint8_t> key;

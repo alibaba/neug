@@ -69,7 +69,8 @@ ARTConflictType ARTBuilder::Build() {
         ARTOperator::Insert(arena, art, node_ref, row_ids[i], 0, row_ids[i],
                             GateStatus::GATE_SET);
       }
-      node_ref.get().SetGateStatus(GateStatus::GATE_SET);
+      if (node_ref.get().GetType() != NType::LEAF_INLINED)
+        node_ref.get().SetGateStatus(GateStatus::GATE_SET);
       continue;
     }
 
