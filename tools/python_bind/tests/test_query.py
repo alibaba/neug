@@ -129,6 +129,57 @@ def test_temporal_parsing_matches_constants_defaults_and_properties(empty_db):
             conn.execute(query)
 
 
+@pytest.mark.parametrize("fraction", ["123", "123456", "1234567", "123456789"])
+@pytest.mark.parametrize("before_epoch", [False, True])
+@pytest.mark.parametrize("with_offset", [False, True])
+def test_timestamp_precision_matches_scalar_and_nested_paths(
+    empty_db, fraction, before_epoch, with_offset
+):
+    _, conn = empty_db
+    base = (
+        datetime.datetime(1969, 12, 31, 23, 59, 59)
+        if before_epoch
+        else datetime.datetime(1970, 1, 1)
+    )
+    wall_time = base + datetime.timedelta(hours=8 if with_offset else 0)
+    text = wall_time.strftime("%Y-%m-%d %H:%M:%S") + "." + fraction
+    if with_offset:
+        text += "+08:00"
+    expected = base + datetime.timedelta(milliseconds=123)
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        f"at DATETIME DEFAULT DATETIME('{text}'));"
+    )
+    conn.execute(f"CREATE (:Event {{id: 1, raw: '{text}'}});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        f"CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [
+        [expected, expected, expected, [expected], [expected], {"at": expected}]
+    ]
+
+
+def test_nested_pre_epoch_timestamp_rounding_and_trailing_junk(empty_db):
+    _, conn = empty_db
+    text = "1969-12-31 23:59:59.999999"
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 999000)
+    result = conn.execute(
+        f"RETURN CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [[expected, [expected], [expected], {"at": expected}]]
+    for target, value in (
+        ("DATETIME", "1970-01-01 00:00:00.123456789junk"),
+        ("DATETIME[]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("DATETIME[1]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("STRUCT(at DATETIME)", "{at:1970-01-01 00:00:00.123456789junk}"),
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(f"RETURN CAST('{value}', '{target}');")
+
+
 def _profile_operator_names(result):
     return [
         operator["operator_name"]

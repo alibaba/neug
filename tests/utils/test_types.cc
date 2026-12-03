@@ -83,6 +83,37 @@ TEST(TestType, DatetimeOffsetAndFullInputValidation) {
       DateTime("1970-01-31 12:00:00"));
 }
 
+TEST(TestType, DatetimeAcceptsCompleteHighPrecisionFractions) {
+  for (const auto* fraction : {"123", "123456", "1234567", "123456789"}) {
+    SCOPED_TRACE(fraction);
+    for (const auto* suffix : {"", "+00:00"}) {
+      EXPECT_EQ(
+          DateTime(std::string("1970-01-01 00:00:00.") + fraction + suffix)
+              .milli_second,
+          123);
+      EXPECT_EQ(
+          DateTime(std::string("1969-12-31 23:59:59.") + fraction + suffix)
+              .milli_second,
+          -877);
+    }
+    EXPECT_EQ(
+        DateTime(std::string("1970-01-01 08:00:00.") + fraction + "+08:00")
+            .milli_second,
+        123);
+    EXPECT_EQ(
+        DateTime(std::string("1970-01-01 07:59:59.") + fraction + "+08:00")
+            .milli_second,
+        -877);
+  }
+  EXPECT_EQ(DateTime("2024-01-01 00:00:00.123456789").milli_second,
+            DateTime("2024-01-01 00:00:00.123").milli_second);
+  EXPECT_EQ(DateTime("1969-12-31 23:59:59.999999").milli_second, -1);
+  EXPECT_THROW(DateTime("1970-01-01 00:00:00.123456789junk"),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(DateTime("1970-01-01 00:00:00.123456789+08:00junk"),
+               exception::InvalidArgumentException);
+}
+
 TEST(TestType, TestDate) {
   Date date = Date(std::string("2025-11-25"));
   EXPECT_EQ(date.to_num_days(), 20417);

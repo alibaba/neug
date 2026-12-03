@@ -102,6 +102,10 @@ as `+08:00` is normalized to UTC; the original zone is not stored. Trailing
 non-whitespace text is rejected. Choosing `DATETIME` does not change timestamp
 precision.
 
+Higher-precision fractional input is accepted and floored to milliseconds,
+including values before the Unix epoch. Scalar values and DATETIME fields
+inside lists, arrays and structs follow the same parsing and precision rules.
+
 ```cypher
 CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);
 RETURN CAST('2022-06-06 12:00:00.123', 'DATETIME');

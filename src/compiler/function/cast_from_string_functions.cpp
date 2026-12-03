@@ -145,8 +145,7 @@ inline void CastStringHelper::cast(const char* input, uint64_t len,
                                    ValueVector* /*vector*/,
                                    uint64_t /*rowToAdd*/,
                                    const CSVOption* /*option*/) {
-  TryCastStringToTimestamp::cast<compiler_impl::timestamp_ms_t>(
-      input, len, result, DataTypeId::kTimestampMs);
+  CastString::operation(neug_string_t{input, len}, result);
 }
 
 template <>

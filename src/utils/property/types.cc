@@ -367,13 +367,29 @@ DateTime::DateTime(const std::string& date_time_str) {
     milli_second = std::stoll(date_time_str);
     return;
   }
+  // date::from_stream limits %S to the destination's fractional precision.
+  // Consume the complete numeric fraction first, retaining microseconds for
+  // parsing and the subsequent floor to millisecond storage. Keep every
+  // non-digit suffix so offsets are parsed and trailing junk is rejected.
+  auto normalized = date_time_str;
+  const auto point = normalized.find('.');
+  if (point != std::string::npos) {
+    auto end = point + 1;
+    while (end < normalized.size() &&
+           std::isdigit(static_cast<unsigned char>(normalized[end]))) {
+      ++end;
+    }
+    if (end - point - 1 > 6) {
+      normalized.erase(point + 7, end - point - 7);
+    }
+  }
   // Offsets are normalized to UTC; the value itself has no zone metadata.
   // A successful prefix is not a successful parse: reject trailing input.
   for (const auto* format :
        {"%Y-%m-%d %H:%M:%S%Ez", "%Y-%m-%dT%H:%M:%S%Ez", "%Y-%m-%d %H:%M:%S%z",
         "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%SZ", "%Y-%m-%dT%H:%M:%SZ",
         "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"}) {
-    std::istringstream stream(date_time_str);
+    std::istringstream stream(normalized);
     date::sys_time<std::chrono::microseconds> time;
     date::from_stream(stream, format, time);
     if (stream.fail()) {
