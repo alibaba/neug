@@ -57,6 +57,12 @@ def resolve(platforms="all", python_versions="all"):
     for platform, (arch, oss_platform, runner) in PLATFORMS.items():
         if platform not in selected:
             continue
+        platform_versions = versions
+        if platform == "windows-arm64":
+            # Native Windows ARM64 CPython starts at 3.11.
+            platform_versions = [v for v in versions if int(v.split(".")[1]) >= 11]
+            if not platform_versions:
+                raise ValueError("Windows ARM64 requires Python 3.11 or newer")
         row = dict(
             platform=platform,
             arch=arch,
@@ -64,6 +70,12 @@ def resolve(platforms="all", python_versions="all"):
             runner=runner,
             build_runner=runner,
             extensions=EXTENSIONS,
+            python_versions=platform_versions,
+            python_spec=(
+                platform_versions[0]
+                if len(platform_versions) == 1
+                else f"{platform_versions[0]}-{platform_versions[-1]}"
+            ),
         )
         if platform.startswith("linux-"):
             row.update(

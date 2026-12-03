@@ -303,7 +303,7 @@ jobs:
       with:
         artifact_platform: windows-${{ matrix.arch }}
         oss_platform: win_${{ matrix.arch }}
-        python_versions: ${{ inputs.python_versions || '3.13' }}
+        python_versions: ${{ matrix.python_spec }}
         extensions: ${{ inputs.extensions }}
         upload_artifacts: ${{ inputs.upload_artifacts }}
 

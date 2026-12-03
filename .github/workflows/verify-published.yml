@@ -129,15 +129,11 @@ jobs:
     - name: Select Python Versions
       id: python_versions
       env:
-        PYTHON_VERSIONS: ${{ join(fromJSON(needs.ci-plan.outputs.plan).python_versions, ' ') }}
+        PYTHON_VERSIONS: ${{ join(matrix.python_versions, ' ') }}
       run: |
         set -euo pipefail
         versions=()
         for version in $PYTHON_VERSIONS; do
-          # Native Windows ARM64 CPython starts at 3.11.
-          if [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ARCH" = ARM64 ] && (( 10#${version#3.} < 11 )); then
-            continue
-          fi
           versions+=("$version")
         done
         test "${#versions[@]}" -gt 0
