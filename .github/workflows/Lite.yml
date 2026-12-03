@@ -1,6 +1,11 @@
 name: NeuG Test (Lite)
 
 on:
+  # Rust tests use the same Lite build as the native tests, including on Rust-only PRs.
+  pull_request:
+    paths:
+      - 'tools/rust_bind/**'
+      - '.github/workflows/Lite.yml'
   workflow_dispatch:
   workflow_call:
 
@@ -18,7 +23,7 @@ jobs:
   build_and_test_lite:
     needs: ci-plan
     name: Build and test lite
-    runs-on: ${{ github.repository == 'alibaba/neug' && fromJSON('["self-hosted", "daily", "linux", "x64"]') || 'ubuntu-22.04' }}
+    runs-on: ${{ github.repository == 'alibaba/neug' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "daily", "linux", "x64"]') || 'ubuntu-22.04' }}
     container:
       image: ${{ fromJSON(needs.ci-plan.outputs.plan).dev_image }}
     defaults:
@@ -65,6 +70,7 @@ jobs:
         run: |
           for env_file in /home/neug/.neug_env ~/.neug_env /github/home/.neug_env; do
             if [ -f "$env_file" ]; then
+              # shellcheck disable=SC1090
               source "$env_file"
               break
             fi
@@ -125,7 +131,7 @@ jobs:
             schema_test logical_delete_test test_indexer test_mmap_container
             test_connection test_query_result test_query_result_list test_column
             test_explain_profile test_request test_execution_slot test_file_lock
-            test_plan_parser_init
+            test_plan_parser_init c_api_smoke
           )
           test_pattern=$(printf '%s|' "${cpp_tests[@]}")
           ctest --test-dir build-lite -R "^(${test_pattern%|})$" \
@@ -230,3 +236,20 @@ jobs:
           cmake --build build-lite-sdk --parallel 1
           cd build-lite-sdk
           ./test
+
+      - name: Test Rust with the Lite library
+        env:
+          RUST_TOOLCHAIN: '1.85.0'
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$NEUG_BUILD_DIR/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          manifest=tools/rust_bind/Cargo.toml
+          cargo "+$RUST_TOOLCHAIN" fmt --manifest-path "$manifest" --all -- --check
+          cargo "+$RUST_TOOLCHAIN" test --manifest-path "$manifest" -- --test-threads=1
+          cargo "+$RUST_TOOLCHAIN" run --manifest-path "$manifest" --example basic
+          cargo "+$RUST_TOOLCHAIN" package --manifest-path "$manifest" --allow-dirty

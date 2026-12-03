@@ -15,54 +15,37 @@
 
 #include <napi.h>
 
-#include <iostream>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
-#include <string>
+#include <string_view>
 
-#include <glog/logging.h>
-
-#include "neug/utils/exception/exception.h"
+#include "c_api.h"
 #include "node_connection.h"
 #include "node_database.h"
 #include "node_query_request.h"
 #include "node_query_result.h"
 
-namespace neug {
-
-void SetupLogging() {
-  static std::once_flag logging_once;
-  std::call_once(logging_once, [] {
-    google::InitGoogleLogging("neug");
-    const char* debug = std::getenv("DEBUG");
-
-    if (debug) {
-      std::string mode = debug;
-      if (mode == "1" || mode == "true" || mode == "ON") {
-        FLAGS_minloglevel = 0;     // 0 for verbose
-        FLAGS_logtostderr = true;  // Log to stderr
-      } else {
-        std::cerr << "Invalid DEBUG value: " << mode
-                  << ". Expected '1', 'true', or 'ON'." << std::endl;
-        FLAGS_minloglevel = 2;      // 2 for error
-        FLAGS_logtostderr = false;  // Log to file instead of stderr
-      }
-    } else {
-      FLAGS_minloglevel = 2;      // 2 for error
-      FLAGS_logtostderr = false;  // Log to file instead of stderr
-    }
-  });
-}
-
-}  // namespace neug
-
 static Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
+  static std::once_flag logging_once;
+  std::call_once(logging_once, [env] {
+    const char* debug = std::getenv("DEBUG");
+    const std::string_view mode = debug ? debug : "";
+    const bool verbose = mode == "1" || mode == "true" || mode == "ON";
+    if (debug && !verbose) {
+      std::fprintf(stderr,
+                   "Invalid DEBUG value: %s. Expected '1', 'true', or 'ON'.\n",
+                   debug);
+    }
+    neug::CError error;
+    error.Check(env, neug_init_logging(verbose, error.Out()));
+  });
+
   env.SetInstanceData(new neug::AddonData());
   neug::NodeDatabase::Init(env, exports);
   neug::NodeConnection::Init(env, exports);
   neug::NodeQueryResult::Init(env, exports);
   neug::NodeQueryRequest::Init(env, exports);
-
-  neug::SetupLogging();
 
   return exports;
 }

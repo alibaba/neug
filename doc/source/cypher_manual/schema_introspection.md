@@ -1,11 +1,12 @@
 # Schema Introspection
 
-Schema Introspection procedures expose the schema of the current NeuG graph.
-They can be used to discover node tables and relationship triplets, or to
-inspect the properties declared on a particular table.
+These procedures expose engine and checkpoint compatibility information and
+describe the current NeuG graph schema.
 
 NeuG provides the following procedures:
 
+- `DB_VERSION()` reports the engine version and the highest checkpoint format
+  it supports.
 - `SHOW_NODE_TABLES()` lists node tables, optionally filtered by label.
 - `SHOW_REL_TABLES()` lists relationship tables by source, relationship, and
   destination triplet, optionally filtered by triplet.
@@ -14,6 +15,32 @@ NeuG provides the following procedures:
 
 All procedures are invoked with `CALL`. You can use `RETURN *` to return every
 column, or name individual output columns in a `RETURN` clause.
+
+## Check the Database Version
+
+Use `DB_VERSION()` in embedded or service mode to check the running engine and
+the checkpoint formats it supports.
+
+```cypher
+CALL DB_VERSION() RETURN *;
+```
+
+The procedure takes no arguments and returns one row.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `engine_version` | `STRING` | Release or build version of the engine executing the query. |
+| `max_data_version` | `INT64` | Highest checkpoint format version supported by that engine. |
+
+NeuG can open checkpoints in supported formats up to and including
+`max_data_version`. The current format is v2. A legacy v1 `checkpoint-N`
+database must be opened once in read-write mode to migrate it before a
+read-only open.
+
+When the selected checkpoint manifest has a data version greater than
+`max_data_version`, NeuG rejects the open before loading the graph or replaying
+the write-ahead log. The error includes both versions and directs you to upgrade
+NeuG to a release that supports the checkpoint.
 
 ## List Node Tables
 

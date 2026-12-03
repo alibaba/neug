@@ -85,6 +85,9 @@ MANAGED_FILES = {
         "tools/java_driver/pom.xml",
         "tools/java_driver/README.md",
     ],
+    "rust": [
+        "tools/rust_bind/neug/Cargo.toml",
+    ],
     "scripts": [
         "scripts/build_and_upload_extensions.sh",
     ],
@@ -244,6 +247,7 @@ VERSION_CAPTURE_RE = {
     "tools/java_driver/README.md": re.compile(
         rf"<version>{_V}(?:-SNAPSHOT)?</version>"
     ),
+    "tools/rust_bind/neug/Cargo.toml": re.compile(rf"^version = \"{_V}\"", re.M),
     # The help examples pass a bare version (`--version X.Y.Z`): the script
     # reads VERSION verbatim and hard-adds the `v` when building the OSS path
     # (neug/extensions/v{version}/), so `--version vX.Y.Z` would double the v.

@@ -42,6 +42,9 @@ on:
       node_version:
         type: string
         default: all
+      verify_crate:
+        type: boolean
+        default: false
 
 
 env:
@@ -66,6 +69,35 @@ jobs:
     with:
       plan: ${{ needs.ci-plan.outputs.plan }}
       release_version: ${{ inputs.version }}
+
+  rust:
+    name: Published Rust Crate
+    if: inputs.verify_crate
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+    - name: Verify the crates.io index and download
+      shell: bash
+      run: |
+        crate_version="${VERSION#v}"
+        index="$RUNNER_TEMP/neug-crate-index"
+        archive="$RUNNER_TEMP/neug.crate"
+        # The public index and archive CDN may take time to reflect a publish.
+        for attempt in {1..6}; do
+          if curl -fsS --max-time 20 https://index.crates.io/ne/ug/neug -o "$index" &&
+             checksum=$(jq -er --arg version "$crate_version" \
+               'select(.name == "neug" and .vers == $version and .yanked == false) | .cksum' "$index") &&
+             [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] &&
+             curl -fsSL --max-time 20 \
+               "https://static.crates.io/crates/neug/neug-$crate_version.crate" -o "$archive"; then
+            printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -
+            echo "Verified neug $crate_version from crates.io"
+            exit 0
+          fi
+          if [[ "$attempt" -lt 6 ]]; then sleep 10; fi
+        done
+        echo "::error::neug $crate_version is not available in the crates.io index and CDN"
+        exit 1
 
   # ========================================
   # Verify published wheel, npm, and extension packages in independent environments.

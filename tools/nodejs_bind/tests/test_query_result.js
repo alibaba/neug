@@ -213,6 +213,58 @@ test('test_parameterized_query_string_param', () => {
   db.close();
 });
 
+test('test_parameter_round_trip_across_c_api', () => {
+  const db = new Database();
+  const conn = db.connect();
+  try {
+    const result = conn.execute(
+      "RETURN CAST($number, 'INT64') AS number, CAST($text, 'STRING') AS text, " +
+      "CAST($list, 'INT64[]') AS list, CAST($nan, 'DOUBLE') AS nan, " +
+      "CAST($infinity, 'DOUBLE') AS infinity",
+      'read',
+      {
+        number: 9223372036854775000,
+        text: 'quote"\u0000\uD800',
+        list: [1, undefined, 3],
+        nan: NaN,
+        infinity: -Infinity,
+      }
+    );
+    assert.deepEqual(result.getNext(), [
+      9223372036854774784n, 'quote"\u0000\uFFFD', [1n, null, 3n], NaN, -Infinity,
+    ]);
+    assert.throws(() => result.getBoltResponse(), /Failed to encode Bolt response as JSON/);
+    assert.throws(() => conn.execute(''), /Error code: 3000/);
+  } finally {
+    db.close();
+  }
+});
+
+test('test_graph_and_temporal_result_after_database_close', () => {
+  const { db, conn } = setupTestDb();
+  const result = conn.execute(
+    "MATCH (p:person {id: 1}) RETURN p AS person, DATE('2024-02-03') AS day, " +
+    "TIMESTAMP('2024-02-03 04:05:06') AS instant, {x: 1, y: 'A'} AS props, " +
+    "TIMESTAMP('1969-12-31 23:59:59.999') AS before_epoch"
+  );
+  db.close();
+  try {
+    const [person, day, instant, props, beforeEpoch] = result.getAt(-1);
+    assert.equal(person.name, 'Alice');
+    assert.equal(day, '2024-02-03');
+    assert.deepEqual(instant, new Date('2024-02-03T04:05:06.000Z'));
+    assert.deepEqual(props, [1n, 'A']);
+    assert.deepEqual(beforeEpoch, new Date(-1));
+    const bolt = JSON.parse(result.getBoltResponse());
+    assert.deepEqual(bolt.raw.records[0].keys, ['person', 'day', 'instant', 'props', 'before_epoch']);
+    assert.equal(bolt.raw.records[0]._fields[0].properties.name, 'Alice');
+    assert.equal(bolt.table[0].before_epoch, '1969-12-31T23:59:59.999Z');
+    assert.deepEqual(result.getNext(), [person, day, instant, props, beforeEpoch]);
+  } finally {
+    result.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Multiple data types through query results
 // ---------------------------------------------------------------------------

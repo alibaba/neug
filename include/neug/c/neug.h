@@ -89,6 +89,7 @@ typedef struct neug_database neug_database;
 typedef struct neug_connection neug_connection;
 typedef struct neug_result neug_result;
 typedef struct neug_error neug_error;
+typedef struct neug_string neug_string;
 
 /* UTF-8 byte ranges need not be zero-terminated. Never free a borrowed view. */
 typedef struct {
@@ -121,6 +122,28 @@ typedef struct {
   uint8_t read_only;
 } neug_db_options;
 
+enum {
+  NEUG_BUFFER_IN_MEMORY = 0,
+  NEUG_BUFFER_SYNC_TO_FILE = 1,
+  NEUG_BUFFER_HUGE_PAGE_PREFERRED = 2
+};
+
+/* Fixed-layout configuration for neug_db_open_with_config. Initialize with
+ * neug_db_config_init. Boolean options must be 0 or 1. A max_thread_num of 0
+ * selects hardware concurrency. An empty planner selects the default (gopt).
+ * String inputs are copied by open. */
+typedef struct {
+  size_t struct_size;
+  neug_string_view path;
+  neug_string_view planner;
+  int32_t max_thread_num;
+  uint8_t read_only;
+  uint8_t checkpoint_on_close;
+  uint8_t auto_load_extension;
+  uint8_t wal_sync_full;
+  uint8_t buffer_strategy;
+} neug_db_config;
+
 /* Calls are synchronous. Serialize operations on a database/connection with
  * lifecycle changes; read-write databases allow one connection. Independent
  * result reads may be concurrent while their result remains alive.
@@ -138,10 +161,22 @@ typedef struct {
 NEUG_C_API const char* neug_version(void);
 NEUG_C_API neug_string_view neug_error_message(const neug_error* error);
 NEUG_C_API void neug_error_destroy(neug_error** error);
+/* Returned strings own their data. The view lasts until string_destroy. */
+NEUG_C_API neug_string_view neug_string_data(const neug_string* string);
+NEUG_C_API void neug_string_destroy(neug_string** string);
+
+/* Configure process-wide logging once, unless already initialized by the host.
+ * verbose enables informational logs on stderr. */
+NEUG_C_API neug_status neug_init_logging(uint8_t verbose,
+                                         neug_error** out_error);
 NEUG_C_API void neug_db_options_init(neug_db_options* options);
 NEUG_C_API neug_status neug_db_open(const neug_db_options* options,
                                     neug_database** out_db,
                                     neug_error** out_error);
+NEUG_C_API void neug_db_config_init(neug_db_config* config);
+NEUG_C_API neug_status neug_db_open_with_config(const neug_db_config* config,
+                                                neug_database** out_db,
+                                                neug_error** out_error);
 NEUG_C_API neug_status neug_db_is_closed(const neug_database* db,
                                          uint8_t* out_closed,
                                          neug_error** out_error);
@@ -181,6 +216,10 @@ NEUG_C_API neug_status neug_connection_rollback(neug_connection* connection,
 NEUG_C_API neug_status
 neug_connection_has_transaction(const neug_connection* connection,
                                 uint8_t* out_active, neug_error** out_error);
+/* Return the schema in JSON, including uncommitted changes visible here. */
+NEUG_C_API neug_status
+neug_connection_get_schema(const neug_connection* connection,
+                           neug_string** out_schema, neug_error** out_error);
 /* query may contain $name placeholders. parameters_json is a UTF-8 JSON
  * object mapping names (without '$') to values. A zero-length view or "{}"
  * means no parameters. Both inputs are copied during this synchronous call.
@@ -203,8 +242,31 @@ NEUG_C_API neug_status neug_query(neug_connection* connection,
                                   neug_string_view parameters_json,
                                   neug_result** out_result,
                                   neug_error** out_error);
+/* Like neug_query, with an explicit Cypher access mode: read/r, insert/i,
+ * update/u, schema/s. An empty view lets the engine infer the mode.
+ * Empty queries are passed to the engine. JSON additionally accepts the
+ * literals NaN, Infinity and -Infinity for floating-point parameters. */
+NEUG_C_API neug_status neug_query_with_mode(neug_connection* connection,
+                                            neug_string_view query,
+                                            neug_string_view access_mode,
+                                            neug_string_view parameters_json,
+                                            neug_result** out_result,
+                                            neug_error** out_error);
 
 NEUG_C_API void neug_result_destroy(neug_result** result);
+/* Decode a serialized NeuG QueryResponse. Input is a byte range and may
+ * contain zero bytes. */
+NEUG_C_API neug_status neug_result_from_bytes(neug_string_view bytes,
+                                              neug_result** out_result,
+                                              neug_error** out_error);
+/* Return NEUG_ERROR_BAD_ENCODING if the result cannot be encoded as JSON,
+ * for example if a value is NaN or infinity. */
+NEUG_C_API neug_status neug_result_get_bolt_response(const neug_result* result,
+                                                     neug_string** out_json,
+                                                     neug_error** out_error);
+/* Return profile metrics as JSON, or {} when there is no profile. */
+NEUG_C_API neug_status neug_result_get_profile_metrics(
+    const neug_result* result, neug_string** out_json, neug_error** out_error);
 NEUG_C_API neug_status neug_result_row_count(const neug_result* result,
                                              uint64_t* out_count,
                                              neug_error** out_error);
@@ -269,6 +331,14 @@ NEUG_C_API neug_status neug_value_get_double(const neug_value_view* value,
 NEUG_C_API neug_status neug_value_get_string(const neug_value_view* value,
                                              neug_string_view* out_value,
                                              neug_error** out_error);
+/* Return the original JSON bytes of a NODE, RELATIONSHIP or PATH cell. */
+NEUG_C_API neug_status neug_value_get_graph_json(const neug_value_view* value,
+                                                 neug_string_view* out_json,
+                                                 neug_error** out_error);
+/* Format a DATE using NeuG's date formatter. */
+NEUG_C_API neug_status neug_value_format_date(const neug_value_view* value,
+                                              neug_string** out_date,
+                                              neug_error** out_error);
 NEUG_C_API neug_status neug_value_size(const neug_value_view* value,
                                        uint64_t* out_size,
                                        neug_error** out_error);
