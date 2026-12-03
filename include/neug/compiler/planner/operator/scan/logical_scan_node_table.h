@@ -16,10 +16,12 @@ namespace planner {
 enum class LogicalScanNodeTableType : uint8_t {
   SCAN = 0,
   PRIMARY_KEY_SCAN = 1,
+  RANGE_INDEX_SCAN = 2,
 };
 
 enum class ExtraScanNodeTableInfoType : uint8_t {
   PRIMARY_KEY_SCAN = 0,
+  RANGE_INDEX_SCAN = 1,
 };
 
 struct ExtraScanNodeTableInfo {
@@ -56,6 +58,19 @@ struct PrimaryKey {
 
   PrimaryKey(const std::string& key, PrimaryKeyScanInfo* value)
       : key(key), value(value) {}
+};
+
+struct RangeIndexScanInfo final : ExtraScanNodeTableInfo {
+  std::string indexName;
+  binder::expression_vector predicates;
+
+  ExtraScanNodeTableInfoType getType() const override {
+    return ExtraScanNodeTableInfoType::RANGE_INDEX_SCAN;
+  }
+
+  std::unique_ptr<ExtraScanNodeTableInfo> copy() const override {
+    return std::make_unique<RangeIndexScanInfo>(*this);
+  }
 };
 
 struct LogicalScanNodeTablePrintInfo final : OPPrintInfo {
@@ -115,6 +130,9 @@ class NEUG_API LogicalScanNodeTable final : public LogicalOperator {
     if (pkExtraInfo != nullptr) {
       message += " PK_SCAN(" + pkExtraInfo->key->toString() + ")";
     }
+    if (auto rangeInfo = getRangeIndexScanInfo()) {
+      message += " RANGE_INDEX_SCAN(" + rangeInfo->indexName + ")";
+    }
     message += ("Type: " + nodeID->getDataType().ToString());
     if (predicates != nullptr) {
       message += " Predicates: " + predicates->toString();
@@ -162,6 +180,10 @@ class NEUG_API LogicalScanNodeTable final : public LogicalOperator {
       return nullptr;
     }
     return static_cast<PrimaryKeyScanInfo*>(info);
+  }
+
+  const RangeIndexScanInfo* getRangeIndexScanInfo() const {
+    return dynamic_cast<const RangeIndexScanInfo*>(getExtraInfo());
   }
 
   std::unique_ptr<OPPrintInfo> getPrintInfo() const override {
