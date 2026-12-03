@@ -45,14 +45,15 @@ BFS::BFS(const StorageReadInterface& graph, label_t vertex_label,
       return_path_(return_path) {
   const auto& vertex_set = graph_.GetVertexSet(vertex_label_);
   size_t vertex_count = vertex_set.size();
-  distances_.reset(new uint32_t[vertex_count]);
+  distances_.reset(new std::atomic<uint32_t>[vertex_count]);
   ParallelUtils::parallel_for(
       vertex_set,
       [&](vid_t v, int tid) {
-        distances_[v] = std::numeric_limits<uint32_t>::max();
+        distances_[v].store(std::numeric_limits<uint32_t>::max(),
+                            std::memory_order_relaxed);
       },
       concurrency_);
-  distances_[source_] = 0;
+  distances_[source_].store(0, std::memory_order_relaxed);
 
   vertices_.reserve(vertex_count);
   for (vid_t v : vertex_set) {
@@ -81,7 +82,7 @@ void BFS::compute() {
           [&](vid_t src, int tid) {
             auto relax = [&](vid_t dst) {
               uint32_t expected = std::numeric_limits<uint32_t>::max();
-              if (std::atomic_ref{distances_[dst]}.compare_exchange_strong(
+              if (distances_[dst].compare_exchange_strong(
                       expected, level, std::memory_order_relaxed,
                       std::memory_order_relaxed)) {
                 local_next[tid].push_back(dst);
@@ -106,14 +107,16 @@ void BFS::compute() {
       ParallelUtils::parallel_for(
           vertices_.data(), vertices_.size(),
           [&](vid_t dst, int tid) {
-            if (distances_[dst] != std::numeric_limits<uint32_t>::max()) {
+            if (distances_[dst].load(std::memory_order_relaxed) !=
+                std::numeric_limits<uint32_t>::max()) {
               return;
             }
 
             bool reachable = false;
             auto ie_edges = ie_view.get_edges(dst);
             for (auto it = ie_edges.begin(); it != ie_edges.end(); ++it) {
-              if (distances_[*it] == level - 1) {
+              if (distances_[*it].load(std::memory_order_relaxed) ==
+                  level - 1) {
                 reachable = true;
                 break;
               }
@@ -122,7 +125,8 @@ void BFS::compute() {
             if (!reachable && !directed_) {
               auto oe_edges = oe_view.get_edges(dst);
               for (auto it = oe_edges.begin(); it != oe_edges.end(); ++it) {
-                if (distances_[*it] == level - 1) {
+                if (distances_[*it].load(std::memory_order_relaxed) ==
+                    level - 1) {
                   reachable = true;
                   break;
                 }
@@ -132,7 +136,7 @@ void BFS::compute() {
             if (!reachable) {
               return;
             }
-            distances_[dst] = level;
+            distances_[dst].store(level, std::memory_order_relaxed);
             local_next[tid].push_back(dst);
           },
           concurrency_);
@@ -173,16 +177,19 @@ void BFS::sink(execution::Context& ctx, int node_alias, int distance_alias,
         vertex_label_, vertex_label_, edge_label_);
 
     auto find_pred = [&](vid_t v) -> vid_t {
+      const auto pred_distance =
+          distances_[v].load(std::memory_order_relaxed) - 1;
       auto ie_edges = ie_view.get_edges(v);
       for (auto it = ie_edges.begin(); it != ie_edges.end(); ++it) {
-        if (distances_[*it] == distances_[v] - 1) {
+        if (distances_[*it].load(std::memory_order_relaxed) == pred_distance) {
           return *it;
         }
       }
       if (!directed_) {
         auto oe_edges = oe_view.get_edges(v);
         for (auto it = oe_edges.begin(); it != oe_edges.end(); ++it) {
-          if (distances_[*it] == distances_[v] - 1) {
+          if (distances_[*it].load(std::memory_order_relaxed) ==
+              pred_distance) {
             return *it;
           }
         }
@@ -192,7 +199,8 @@ void BFS::sink(execution::Context& ctx, int node_alias, int distance_alias,
 
     PathColumnBuilder path_builder;
     for (vid_t v : vertices_) {
-      if (distances_[v] == std::numeric_limits<uint32_t>::max()) {
+      if (distances_[v].load(std::memory_order_relaxed) ==
+          std::numeric_limits<uint32_t>::max()) {
         path_builder.push_back_null();
       } else {
         auto path = reconstruct_path(v, source_, find_pred, vertex_label_,
@@ -204,10 +212,11 @@ void BFS::sink(execution::Context& ctx, int node_alias, int distance_alias,
   }
 
   for (vid_t v : vertices_) {
-    distance_builder.push_back_opt(distances_[v] ==
+    const auto distance = distances_[v].load(std::memory_order_relaxed);
+    distance_builder.push_back_opt(distance ==
                                            std::numeric_limits<uint32_t>::max()
                                        ? -1
-                                       : static_cast<int64_t>(distances_[v]));
+                                       : static_cast<int64_t>(distance));
   }
   node_builder.append(vertex_label_, std::move(vertices_));
 

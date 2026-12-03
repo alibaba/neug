@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include "neug/common/types/container_types.h"
@@ -42,7 +43,7 @@ class BFS {
   bool directed_;
   int concurrency_;
   bool return_path_;
-  std::unique_ptr<uint32_t[]> distances_;
+  std::unique_ptr<std::atomic<uint32_t>[]> distances_;
   vector_t<vid_t> vertices_;
 };
 

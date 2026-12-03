@@ -21,4 +21,6 @@ namespace neug::fts_ext {
 inline constexpr char kExtensionName[] = "FTS";
 inline constexpr char kExtensionCatalogName[] = "fts";
 
+void RegisterExtension();
+
 }  // namespace neug::fts_ext

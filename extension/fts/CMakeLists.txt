@@ -33,22 +33,15 @@ if(NOT TARGET neug_cppjieba)
         "${CMAKE_SOURCE_DIR}/third_party/cppjieba/deps/limonp/include")
 endif()
 
-build_extension_lib("fts")
+build_embeddable_extension(fts neug_sqlite3 neug_cppjieba ZLIB::ZLIB ${Protobuf_LIBRARIES})
 
 target_include_directories(neug_fts_extension PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(neug_fts_extension PRIVATE
-    neug
-    neug_sqlite3
-    neug_cppjieba
-    ZLIB::ZLIB
-    ${Protobuf_LIBRARIES})
 add_dependencies(neug_fts_extension neug_sqlite3_amalgamation)
 
-# The C++ test suite is not built on Windows (consistent with the Windows CI
-# test policy; the test also relies on POSIX-only headers).
-if(BUILD_TEST AND NOT WIN32)
+# The standalone suite uses POSIX APIs and loads the desktop plugin from disk.
+if(BUILD_TEST AND NOT WIN32 AND NOT "fts" IN_LIST NEUG_LINKED_EXTENSIONS)
     add_extension_test(
         NAME fts
         TEST_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/tests/fts_extension_test.cc"

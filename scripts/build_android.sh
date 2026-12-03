@@ -55,7 +55,7 @@ mkdir -p "$build_dir"
 common=(-DCMAKE_BUILD_TYPE=Release -DNEUG_LITE=ON -DBUILD_COMPILER=ON
   -DBUILD_PYTHON=OFF -DBUILD_NODEJS=OFF -DBUILD_HTTP_SERVER=OFF
   -DBUILD_TEST=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXECUTABLES=OFF
-  -DBUILD_EXTENSIONS= -DNEUG_EXTENSION_CONFIGS= -DWITH_MIMALLOC=OFF
+  -DNEUG_EXTENSION_CONFIGS= -DWITH_MIMALLOC=OFF
   -DNEUG_NATIVE_ARCH=OFF -DENABLE_BACKTRACES=OFF)
 host_protoc="${NEUG_HOST_PROTOC:-}"
 if [[ -z "$host_protoc" ]]; then
@@ -63,14 +63,14 @@ if [[ -z "$host_protoc" ]]; then
   # Do not let the host build inherit compiler settings or flags intended for Android.
   env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS \
     cmake -S "$repo_root" -B "$host_dir" "${common[@]}" \
-      -DCMAKE_TOOLCHAIN_FILE= -DNEUG_HOST_PROTOC= 2>&1 | tee "$host_dir/configure.log"
+      -DBUILD_EXTENSIONS= -DCMAKE_TOOLCHAIN_FILE= -DNEUG_HOST_PROTOC= 2>&1 | tee "$host_dir/configure.log"
   cmake --build "$host_dir" --target protoc --parallel "$jobs" 2>&1 | tee "$host_dir/build.log"
   host_protoc="$host_dir/third_party/protobuf/protoc"
 fi
 [[ "$host_protoc" == /* && -x "$host_protoc" ]] || fail 'NEUG_HOST_PROTOC must be an absolute path to an executable'
 
 cmake -S "$repo_root" -B "$build_dir" "${common[@]}" \
-  -DCMAKE_TOOLCHAIN_FILE="$ndk_root/build/cmake/android.toolchain.cmake" \
+  "-DBUILD_EXTENSIONS=gds;fts" -DCMAKE_TOOLCHAIN_FILE="$ndk_root/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" \
   -DANDROID_STL=c++_static -DCMAKE_SKIP_RPATH=ON \
   -DNEUG_HOST_PROTOC="$host_protoc" 2>&1 | tee "$build_dir/configure.log"

@@ -2,7 +2,7 @@ This directory contains the NeuG Dart SDK, the database interface for Dart and F
 
 The call path is **application → Dart SDK → C API → NeuG database engine**. Flutter handles the UI, NeuG handles queries and storage, and this package connects them.
 
-**The Dart interface is implemented and has been tested on macOS.** The Android ARM64 native library has been cross-compiled; see the [Android build guide](../../scripts/README.android.md). APK, emulator, and physical-device execution have not yet been validated. iOS can share the Dart code, but its native library build remains to be implemented. End-to-end mobile SDK validation is not complete.
+The Dart SDK has been tested on macOS and through a Flutter application on an Android ARM64 emulator. The [Android build guide](../../scripts/README.android.md) covers cross-compilation and the GDS and FTS emulator tests. Android physical-device validation and the iOS native library build are still pending.
 
 Integration requires two parts:
 
