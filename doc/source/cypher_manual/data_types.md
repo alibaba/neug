@@ -97,8 +97,10 @@ applies to stored properties.
 
 Use `DATETIME` in schemas and casts, and `datetime(...)` to construct a value
 from a string. `timestamp(...)` remains available. These names use the same
-millisecond timestamp representation internally; choosing `DATETIME` does not
-add time-zone information or change timestamp precision.
+millisecond timestamp representation internally. An explicit UTC offset such
+as `+08:00` is normalized to UTC; the original zone is not stored. Trailing
+non-whitespace text is rejected. Choosing `DATETIME` does not change timestamp
+precision.
 
 ```cypher
 CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);

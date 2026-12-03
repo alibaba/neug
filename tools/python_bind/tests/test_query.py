@@ -56,6 +56,79 @@ def test_datetime_public_type_returns_python_datetime(empty_db):
     assert list(result) == [[expected, expected, expected, expected, None]]
 
 
+@pytest.mark.parametrize(
+    "text, interval, expected",
+    [
+        (
+            "2024-01-31 23:59:59.123",
+            "1 second",
+            datetime.datetime(2024, 2, 1, 0, 0, 0, 123000),
+        ),
+        (
+            "2024-01-31 23:59:59.123",
+            "1 month",
+            datetime.datetime(2024, 2, 29, 23, 59, 59, 123000),
+        ),
+        ("1969-12-31 12:00:00", "1 month", datetime.datetime(1970, 1, 31, 12)),
+    ],
+)
+def test_datetime_arithmetic_matches_property_evaluation(
+    empty_db, text, interval, expected
+):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);")
+    conn.execute(f"CREATE (:Event {{id: 1, at: DATETIME('{text}')}});")
+    result = conn.execute(
+        f"MATCH (event:Event) RETURN DATETIME('{text}') + CAST('{interval}', 'INTERVAL'), "
+        f"event.at + CAST('{interval}', 'INTERVAL'), "
+        f"CAST('{interval}', 'INTERVAL') + DATETIME('{text}');"
+    )
+    assert list(result) == [[expected, expected, expected]]
+    difference = conn.execute(
+        "RETURN CAST(DATETIME('2024-01-01 00:00:01') - "
+        "DATETIME('2024-01-01 00:00:00'), 'INT64'), "
+        "DATETIME('2024-01-01 00:00:01') - CAST('1 second', 'INTERVAL');"
+    )
+    assert list(difference) == [[1000, datetime.datetime(2024, 1, 1)]]
+
+
+def test_temporal_parsing_matches_constants_defaults_and_properties(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('2024-01-01 08:00:00+08:00'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '2024-01-01 08:00:00+08:00'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        "DATETIME('2024-01-01 08:00:00+08:00'), CAST(event.raw, 'DATETIME'), "
+        "CAST('2024-01-01 08:00:00+08:00', 'DATETIME');"
+    )
+    assert list(result) == [[datetime.datetime(2024, 1, 1)] * 5]
+    conn.execute("MATCH (event:Event) SET event.raw = '2024-01-01 08:00:00junk';")
+    for query in (
+        "RETURN DATETIME('2024-01-01 08:00:00junk');",
+        "MATCH (event:Event) RETURN DATETIME(event.raw);",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'DATETIME');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+    conn.execute("MATCH (event:Event) SET event.raw = '12:34:56';")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN CAST(CAST('12:34:56', 'INTERVAL'), 'INT64'), "
+        "CAST(CAST(event.raw, 'INTERVAL'), 'INT64');"
+    )
+    assert list(result) == [[45296000, 45296000]]
+    conn.execute("MATCH (event:Event) SET event.raw = '';")
+    for query in (
+        "RETURN CAST('', 'INTERVAL');",
+        "RETURN INTERVAL('');",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'INTERVAL');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+
+
 def _profile_operator_names(result):
     return [
         operator["operator_name"]

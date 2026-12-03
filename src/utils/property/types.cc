@@ -362,60 +362,32 @@ Interval Date::operator-(const Date& rhs) const {
 }
 
 DateTime::DateTime(const std::string& date_time_str) {
-  if (std::all_of(date_time_str.begin(), date_time_str.end(), ::isdigit)) {
+  if (!date_time_str.empty() &&
+      std::all_of(date_time_str.begin(), date_time_str.end(), ::isdigit)) {
     milli_second = std::stoll(date_time_str);
-  } else {
-    std::istringstream ss(date_time_str);
-    do {
-      if (date_time_str.size() == 10) {
-        date::sys_time<std::chrono::milliseconds> sys_time;
-        // Try multiple formats
-        date::from_stream(ss, "%Y-%m-%d", sys_time);
-        if (!ss.fail()) {
-          milli_second = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             sys_time.time_since_epoch())
-                             .count();
-          break;
-        } else {
-          ss.clear();
-          ss.str(date_time_str);
-        }
-      }
-      std::istringstream ss(date_time_str);
-      date::sys_time<std::chrono::milliseconds> sys_time;
-
-      date::from_stream(ss, "%Y-%m-%dT%H:%M:%S%z", sys_time);
-      if (!ss.fail()) {
-        milli_second = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           sys_time.time_since_epoch())
-                           .count();
-        break;
-      } else {
-        ss.clear();
-        ss.str(date_time_str);
-      }
-      date::from_stream(ss, "%Y-%m-%d %H:%M:%S.%f", sys_time);
-      if (!ss.fail()) {
-        milli_second = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           sys_time.time_since_epoch())
-                           .count();
-        break;
-      } else {
-        ss.clear();
-        ss.str(date_time_str);
-      }
-      date::from_stream(ss, "%Y-%m-%d %H:%M:%S", sys_time);
-      if (!ss.fail()) {
-        milli_second = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           sys_time.time_since_epoch())
-                           .count();
-        break;
-      } else {
-        THROW_INVALID_ARGUMENT_EXCEPTION("Invalid date time string format");
-      }
-
-    } while (0);
+    return;
   }
+  // Offsets are normalized to UTC; the value itself has no zone metadata.
+  // A successful prefix is not a successful parse: reject trailing input.
+  for (const auto* format :
+       {"%Y-%m-%d %H:%M:%S%Ez", "%Y-%m-%dT%H:%M:%S%Ez", "%Y-%m-%d %H:%M:%S%z",
+        "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%SZ", "%Y-%m-%dT%H:%M:%SZ",
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"}) {
+    std::istringstream stream(date_time_str);
+    date::sys_time<std::chrono::microseconds> time;
+    date::from_stream(stream, format, time);
+    if (stream.fail()) {
+      continue;
+    }
+    stream >> std::ws;
+    if (stream.peek() != std::char_traits<char>::eof()) {
+      continue;
+    }
+    milli_second =
+        date::floor<std::chrono::milliseconds>(time).time_since_epoch().count();
+    return;
+  }
+  THROW_INVALID_ARGUMENT_EXCEPTION("Invalid date time string format");
 }
 
 std::string DateTime::to_string() const {
@@ -452,7 +424,11 @@ DateTime& DateTime::operator+=(const Interval& interval) {
 DateTime DateTime::operator+(const Interval& interval) const {
   int64_t delta_milli = 0;
   if (interval.months != 0) {
-    int32_t days = this->milli_second / Interval::MSEC_PER_DAY;
+    const int32_t days =
+        date::floor<date::days>(date::sys_time<std::chrono::milliseconds>{
+                                    std::chrono::milliseconds{milli_second}})
+            .time_since_epoch()
+            .count();
     Interval month_interval;
     month_interval.months = interval.months;
     month_interval.days = 0;
@@ -569,6 +545,24 @@ Interval::Interval(std::string str) {
     }
     field = static_cast<T>(result);
   };
+  bool found_component = false;
+  // Preserve the established hh:mm:ss[.ffffff] interval syntax, including a
+  // time suffix after unit components such as "1 day 12:34:56".
+  static const std::regex time_regex(
+      R"(([+-]?)(\d{1,9}):([0-5]\d):([0-5]\d)(?:\.(\d+))?\s*$)");
+  if (std::regex_search(str, match, time_regex)) {
+    const int64_t sign = match[1].str() == "-" ? -1 : 1;
+    add(micros, multiply(sign * std::stoll(match[2].str()), MICROS_PER_HOUR));
+    add(micros, multiply(sign * std::stoll(match[3].str()), MICROS_PER_MINUTE));
+    add(micros, multiply(sign * std::stoll(match[4].str()), MICROS_PER_SEC));
+    if (match[5].matched) {
+      auto fraction = match[5].str();
+      fraction.resize(6, '0');
+      add(micros, sign * std::stoll(fraction));
+    }
+    str = match.prefix().str();
+    found_component = true;
+  }
   while (std::regex_search(str, match, interval_regex)) {
     if (match.prefix().str().find_first_not_of(" \t\r\n") !=
         std::string::npos) {
@@ -576,6 +570,7 @@ Interval::Interval(std::string str) {
     }
     int64_t num = std::stoll(match[1].str());
     std::string unit = match[2].str();
+    found_component = true;
     if (unit == "year" || unit == "years") {
       add(months, multiply(num, Interval::MONTHS_PER_YEAR));
     } else if (unit == "month" || unit == "months") {
@@ -600,7 +595,8 @@ Interval::Interval(std::string str) {
     str.erase(0, str.find_first_not_of(' '));
     str.erase(str.find_last_not_of(' ') + 1);
   }
-  if (!str.empty()) {
+  if (str.find_first_not_of(" \t\r\n") != std::string::npos ||
+      !found_component) {
     THROW_INVALID_ARGUMENT_EXCEPTION("Invalid interval format: " + str +
                                      ",size: " + std::to_string(str.size()));
   }

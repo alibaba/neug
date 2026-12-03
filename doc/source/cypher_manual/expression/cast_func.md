@@ -141,8 +141,10 @@ RETURN CAST('-100', 'INT64');     # Returns -100
 
 Use a date or datetime string for `DATE` and `DATETIME`. `TIMESTAMP` and
 `TIMESTAMP_MS` remain compatible type names for `DATETIME`. Values have
-millisecond precision; internal timestamp conversion does not add time-zone
-information. Use signed components with unit names for `INTERVAL`.
+millisecond precision. Explicit UTC offsets are normalized to UTC without
+preserving zone metadata, and trailing non-whitespace input is rejected.
+For `INTERVAL`, use signed components with unit names or `HH:MM:SS[.ffffff]`;
+a colon time may also follow unit components. Empty input is rejected.
 
 ```cypher
 # Valid DATE conversion
@@ -152,6 +154,7 @@ RETURN CAST('2012-01-02', 'DATE');
 RETURN CAST('2012-01-02 10:30:00', 'DATETIME');
 
 RETURN CAST('1 second 3 milliseconds', 'INTERVAL');
+RETURN CAST('12:34:56', 'INTERVAL');
 ```
 
 #### Temporal to String Conversion

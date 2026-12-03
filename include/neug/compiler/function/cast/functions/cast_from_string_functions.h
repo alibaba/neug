@@ -175,9 +175,10 @@ inline void CastString::operation(const neug_string_t& input,
                                   ValueVector* /*resultVector*/,
                                   uint64_t /*rowToAdd*/,
                                   const CSVOption* /*option*/) {
-  TryCastStringToTimestamp::cast<compiler_impl::timestamp_ms_t>(
-      (const char*) input.getData(), input.len, result,
-      DataTypeId::kTimestampMs);
+  result.value =
+      DateTime(std::string(reinterpret_cast<const char*>(input.getData()),
+                           input.len))
+          .milli_second;
 }
 
 template <>
