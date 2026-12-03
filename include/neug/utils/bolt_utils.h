@@ -21,6 +21,7 @@
 
 namespace neug {
 
+// Throws std::domain_error if a value cannot be represented in Bolt JSON.
 NEUG_API std::string results_to_bolt_response(
     const neug::QueryResponse& table,
     const std::vector<std::string>& column_names);

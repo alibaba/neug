@@ -18,29 +18,30 @@
 #include <memory>
 #include <string>
 
-#include "neug/execution/common/params_map.h"
-#include "neug/main/neug_db.h"
-#include "neug/utils/exception/exception.h"
-#include "neug/utils/pb_utils.h"
-#include "neug/utils/yaml_utils.h"
 #include "node_database.h"
 #include "node_query_request.h"
-
-#include <rapidjson/document.h>
+#include "node_query_result.h"
 
 namespace neug {
 
 namespace {
 
-Napi::Object StatusToJs(Napi::Env env, const Status& status) {
+template <typename Function, typename... Args>
+Napi::Object TransactionStatus(Napi::Env env, DatabaseState* state,
+                               neug_connection* conn, Function operation,
+                               Args... args) {
+  neug_status status = NEUG_ERROR_CONNECTION_CLOSED;
+  CError error;
+  if (conn) {
+    std::shared_lock lock(state->lifecycle);
+    status = operation(conn, args..., error.Out());
+  }
   auto result = Napi::Object::New(env);
-  result.Set("code", Napi::Number::New(env, status.error_code()));
-  result.Set("message", Napi::String::New(env, status.error_message()));
+  result.Set("code", status);
+  result.Set("message", status == NEUG_ERROR_CONNECTION_CLOSED
+                            ? "Connection is closed."
+                            : error.Message(status));
   return result;
-}
-
-Status ClosedConnectionStatus() {
-  return Status(StatusCode::ERR_CONNECTION_CLOSED, "Connection is closed.");
 }
 
 }  // namespace
@@ -68,29 +69,22 @@ NodeConnection::NodeConnection(const Napi::CallbackInfo& info)
     : Napi::ObjectWrap<NodeConnection>(info) {}
 
 NodeConnection::~NodeConnection() {
-  try {
-    CloseConnection();
-  } catch (const std::exception& e) {
-    LOG(ERROR) << "Failed to close worker connection: " << e.what();
-  }
-}
-
-void NodeConnection::SetConnection(std::shared_ptr<DatabaseState> state,
-                                   std::shared_ptr<Connection> conn) {
-  state_ = std::move(state);
-  conn_ = std::move(conn);
-  if (!conn_) {
-    THROW_RUNTIME_ERROR("Connection is null");
+  if (conn_) {
+    std::shared_lock lock(state_->lifecycle);
+    neug_connection_destroy(&conn_, nullptr);
   }
 }
 
 Napi::Object NodeConnection::NewInstance(Napi::Env env,
-                                         std::shared_ptr<DatabaseState> state,
-                                         std::shared_ptr<Connection> conn) {
+                                         std::shared_ptr<DatabaseState> state) {
   Napi::Object obj =
       env.GetInstanceData<AddonData>()->connection_constructor.New({});
   NodeConnection* wrapped = Napi::ObjectWrap<NodeConnection>::Unwrap(obj);
-  wrapped->SetConnection(std::move(state), std::move(conn));
+  wrapped->state_ = std::move(state);
+  std::shared_lock lock(wrapped->state_->lifecycle);
+  CError error;
+  error.Check(env, neug_db_connect(wrapped->state_->database, &wrapped->conn_,
+                                   error.Out()));
   return obj;
 }
 
@@ -109,27 +103,22 @@ Napi::Value NodeConnection::Execute(const Napi::CallbackInfo& info) {
     access_mode = info[1].As<Napi::String>().Utf8Value();
   }
 
-  // Parse parameters from JavaScript object
-  rapidjson::Document params_json(rapidjson::kObjectType);
-  if (info.Length() >= 3 && info[2].IsObject()) {
-    Napi::Object params_obj = info[2].As<Napi::Object>();
-    Napi::Array keys = params_obj.GetPropertyNames();
-    for (uint32_t i = 0; i < keys.Length(); ++i) {
-      std::string key = keys.Get(i).As<Napi::String>().Utf8Value();
-      Napi::Value value = params_obj.Get(key);
-      NodeParameterSerializer::SerializeParameter(params_json, key, value);
-    }
-  }
+  const auto params_json = SerializeParameters(info[2]);
 
   if (!conn_) {
-    return NodeQueryResult::NewInstanceFromStatus(env,
-                                                  ClosedConnectionStatus());
+    return NodeQueryResult::NewInstance(env, {}, NEUG_ERROR_CONNECTION_CLOSED,
+                                        "Connection is closed.");
   }
-  auto query_result = conn_->Query(query_string, access_mode, params_json);
-  if (!query_result) {
-    return NodeQueryResult::NewInstanceFromStatus(env, query_result.error());
+  neug_result* result = nullptr;
+  CError error;
+  neug_status status;
+  {
+    std::shared_lock lock(state_->lifecycle);
+    status = neug_query_with_mode(conn_, View(query_string), View(access_mode),
+                                  View(params_json), &result, error.Out());
   }
-  return NodeQueryResult::NewInstance(env, std::move(query_result.value()));
+  return NodeQueryResult::NewInstance(env, ResultHandle(result), status,
+                                      error.Message(status));
 }
 
 Napi::Value NodeConnection::BeginTransaction(const Napi::CallbackInfo& info) {
@@ -142,57 +131,53 @@ Napi::Value NodeConnection::BeginTransaction(const Napi::CallbackInfo& info) {
 
   const bool read_only =
       info.Length() == 1 && info[0].As<Napi::Boolean>().Value();
-  const auto status =
-      conn_ ? conn_->BeginTransaction(read_only ? TransactionMode::kReadOnly
-                                                : TransactionMode::kReadWrite)
-            : ClosedConnectionStatus();
-  return StatusToJs(env, status);
+  return TransactionStatus(env, state_.get(), conn_, neug_connection_begin,
+                           read_only);
 }
 
 Napi::Value NodeConnection::Commit(const Napi::CallbackInfo& info) {
-  const auto status = conn_ ? conn_->Commit() : ClosedConnectionStatus();
-  return StatusToJs(info.Env(), status);
+  return TransactionStatus(info.Env(), state_.get(), conn_,
+                           neug_connection_commit);
 }
 
 Napi::Value NodeConnection::Rollback(const Napi::CallbackInfo& info) {
-  const auto status = conn_ ? conn_->Rollback() : ClosedConnectionStatus();
-  return StatusToJs(info.Env(), status);
+  return TransactionStatus(info.Env(), state_.get(), conn_,
+                           neug_connection_rollback);
 }
 
 Napi::Value NodeConnection::HasActiveTransaction(
     const Napi::CallbackInfo& info) {
-  return Napi::Boolean::New(info.Env(), conn_ && conn_->HasActiveTransaction());
+  auto env = info.Env();
+  if (!conn_) {
+    return Napi::Boolean::New(env, false);
+  }
+  std::shared_lock lock(state_->lifecycle);
+  uint8_t active = 0;
+  CError error;
+  const auto status =
+      neug_connection_has_transaction(conn_, &active, error.Out());
+  if (status != NEUG_ERROR_CONNECTION_CLOSED) {
+    error.Check(env, status);
+  }
+  return Napi::Boolean::New(env, active);
 }
 
 Napi::Value NodeConnection::GetSchema(const Napi::CallbackInfo& info) {
   Napi::Env env = info.Env();
-  try {
-    if (!conn_) {
-      THROW_RUNTIME_ERROR("Connection is closed.");
-    }
-    return Napi::String::New(env, conn_->GetSchema());
-  } catch (const neug::exception::Exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
-  } catch (const std::exception& e) {
-    Napi::Error::New(env, e.what()).ThrowAsJavaScriptException();
+  if (!conn_) {
+    throw Napi::Error::New(env, "Connection is closed.");
   }
-  return env.Null();
-}
-
-void NodeConnection::CloseConnection() {
-  if (conn_) {
-    conn_->Close();
-    conn_.reset();
-  }
-  state_.reset();
+  std::shared_lock lock(state_->lifecycle);
+  return ReadString(env, neug_connection_get_schema, conn_);
 }
 
 Napi::Value NodeConnection::Close(const Napi::CallbackInfo& info) {
-  try {
-    CloseConnection();
-  } catch (const std::exception& e) {
-    Napi::Error::New(info.Env(), e.what()).ThrowAsJavaScriptException();
+  if (conn_) {
+    std::shared_lock lock(state_->lifecycle);
+    CError error;
+    error.Check(info.Env(), neug_connection_destroy(&conn_, error.Out()));
   }
+  state_.reset();
   return info.Env().Undefined();
 }
 

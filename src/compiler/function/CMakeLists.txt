@@ -16,6 +16,7 @@ add_library(neug_function
         cast_string_non_nested_functions.cpp
         cast_from_string_functions.cpp
         comparison_functions.cpp
+        db_version_function.cpp
         function.cpp
         function_collection.cpp
         scalar_macro_function.cpp

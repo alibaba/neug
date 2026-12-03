@@ -61,26 +61,64 @@ neug_status neug_connection_has_transaction(const neug_connection* connection,
     out = ConnectionImpl(connection).HasActiveTransaction();
   });
 }
-neug_status neug_query(neug_connection* connection, neug_string_view query,
-                       neug_string_view parameters_json, neug_result** output,
-                       neug_error** error) {
+
+neug_status neug_connection_get_schema(const neug_connection* connection,
+                                       neug_string** output,
+                                       neug_error** error) {
+  return Guard(error, [&] {
+    NewOutput(output);
+    *output = new neug_string{ConnectionImpl(connection).GetSchema()};
+  });
+}
+
+namespace {
+
+template <bool Extended>
+neug_status Query(neug_connection* connection, neug_string_view query,
+                  neug_string_view access_mode,
+                  neug_string_view parameters_json, neug_result** output,
+                  neug_error** error) {
   return Guard(error, [&] {
     NewOutput(output);
     auto& impl = ConnectionImpl(connection);
     auto query_text = Text(query, false);
-    Require(!query_text.empty(), "Query is empty");
+    if constexpr (!Extended) {
+      Require(!query_text.empty(), "Query is empty");
+    }
     rapidjson::Document parameters(rapidjson::kObjectType);
     if (parameters_json.size) {
-      ParseJson(parameters, parameters_json);
+      constexpr unsigned flags = Extended
+                                     ? rapidjson::kParseNanAndInfFlag |
+                                           rapidjson::kParseFullPrecisionFlag
+                                     : 0;
+      ParseJson<flags>(parameters, parameters_json);
       Require(parameters.IsObject(), "Query parameters must be a JSON object");
     }
     // Allocate the public holder before executing a potentially mutating query.
     auto result = std::make_unique<neug_result>();
-    auto response = impl.Query(query_text, "", parameters);
+    auto response =
+        impl.Query(query_text, Text(access_mode, false), parameters);
     if (!response) {
       CheckStatus(response.error());
     }
     result->response = response.value().shared_response();
     *output = result.release();
   });
+}
+
+}  // namespace
+
+neug_status neug_query(neug_connection* connection, neug_string_view query,
+                       neug_string_view parameters_json, neug_result** output,
+                       neug_error** error) {
+  return Query<false>(connection, query, {}, parameters_json, output, error);
+}
+
+neug_status neug_query_with_mode(neug_connection* connection,
+                                 neug_string_view query,
+                                 neug_string_view access_mode,
+                                 neug_string_view parameters_json,
+                                 neug_result** output, neug_error** error) {
+  return Query<true>(connection, query, access_mode, parameters_json, output,
+                     error);
 }
