@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <memory>
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/bound_statement_rewriter.h"
 #include "neug/compiler/binder/expression/expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
@@ -32,7 +33,6 @@
 #include "neug/compiler/common/constants.h"
 #include "neug/compiler/common/copier_config/csv_reader_config.h"
 #include "neug/compiler/common/string_utils.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/common/vector/value_vector.h"
 #include "neug/compiler/function/built_in_function_utils.h"
 #include "neug/compiler/function/neug_call_function.h"

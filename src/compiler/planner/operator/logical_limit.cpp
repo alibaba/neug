@@ -18,12 +18,12 @@ static uint64_t getLiteralNumber(
   auto errorMsg =
       "The number of rows to skip/limit must be a non-negative integer.";
   common::TypeUtils::visit(
-      value.getDataType(),
+      value.type(),
       [&]<common::IntegerTypes T>(T) {
-        if (value.getValue<T>() < 0) {
+        if (value.GetValue<T>() < 0) {
           THROW_RUNTIME_ERROR(errorMsg);
         }
-        number = (uint64_t) value.getValue<T>();
+        number = (uint64_t) value.GetValue<T>();
       },
       [&](auto) { THROW_RUNTIME_ERROR(errorMsg); });
   return number;

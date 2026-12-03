@@ -50,6 +50,70 @@ TEST(TestType, TestInterval) {
   EXPECT_LT(small_interval, large_interval);
 }
 
+TEST(TestType, IntervalTimeSyntaxAndEmptyInput) {
+  EXPECT_EQ(Interval(std::string_view("12:34:56")).to_mill_seconds(), 45296000);
+  EXPECT_EQ(Interval(std::string_view("1 day 12:34:56.123456")).micros,
+            45296123456);
+  EXPECT_EQ(Interval(std::string_view("1 day 12:34:56.123456")).days, 1);
+  EXPECT_EQ(Interval(std::string_view("-12:34:56")).to_mill_seconds(),
+            -45296000);
+  EXPECT_EQ(Interval(std::string_view("1 second")).micros, 1000000);
+  EXPECT_THROW(Interval(std::string_view("")),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(Interval(std::string_view("   ")),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(Interval(std::string_view("12:34:56junk")),
+               exception::InvalidArgumentException);
+}
+
+TEST(TestType, DatetimeOffsetAndFullInputValidation) {
+  const auto expected = DateTime("2024-01-01 00:00:00");
+  EXPECT_EQ(DateTime("2024-01-01 08:00:00+08:00"), expected);
+  EXPECT_EQ(DateTime("2024-01-01T08:00:00+08:00"), expected);
+  EXPECT_EQ(DateTime("2024-01-01T08:00:00+0800"), expected);
+  EXPECT_EQ(DateTime("2024-01-01T00:00:00Z"), expected);
+  EXPECT_EQ(DateTime("1969-12-31 23:59:59.123").milli_second, -877);
+  EXPECT_THROW(DateTime("2024-01-01 08:00:00junk"),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(DateTime("2024-01-01 08:00:00+08:00junk"),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(DateTime(""), exception::InvalidArgumentException);
+  EXPECT_EQ(
+      DateTime("1969-12-31 12:00:00") + Interval(std::string_view("1 month")),
+      DateTime("1970-01-31 12:00:00"));
+}
+
+TEST(TestType, DatetimeAcceptsCompleteHighPrecisionFractions) {
+  for (const auto* fraction : {"123", "123456", "1234567", "123456789"}) {
+    SCOPED_TRACE(fraction);
+    for (const auto* suffix : {"", "+00:00"}) {
+      EXPECT_EQ(
+          DateTime(std::string("1970-01-01 00:00:00.") + fraction + suffix)
+              .milli_second,
+          123);
+      EXPECT_EQ(
+          DateTime(std::string("1969-12-31 23:59:59.") + fraction + suffix)
+              .milli_second,
+          -877);
+    }
+    EXPECT_EQ(
+        DateTime(std::string("1970-01-01 08:00:00.") + fraction + "+08:00")
+            .milli_second,
+        123);
+    EXPECT_EQ(
+        DateTime(std::string("1970-01-01 07:59:59.") + fraction + "+08:00")
+            .milli_second,
+        -877);
+  }
+  EXPECT_EQ(DateTime("2024-01-01 00:00:00.123456789").milli_second,
+            DateTime("2024-01-01 00:00:00.123").milli_second);
+  EXPECT_EQ(DateTime("1969-12-31 23:59:59.999999").milli_second, -1);
+  EXPECT_THROW(DateTime("1970-01-01 00:00:00.123456789junk"),
+               exception::InvalidArgumentException);
+  EXPECT_THROW(DateTime("1970-01-01 00:00:00.123456789+08:00junk"),
+               exception::InvalidArgumentException);
+}
+
 TEST(TestType, TestDate) {
   Date date = Date(std::string("2025-11-25"));
   EXPECT_EQ(date.to_num_days(), 20417);

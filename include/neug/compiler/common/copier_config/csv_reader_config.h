@@ -22,10 +22,10 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/constants.h"
 #include "neug/compiler/common/copy_constructors.h"
-#include "neug/compiler/common/types/value/value.h"
 
 namespace neug {
 namespace common {
@@ -130,7 +130,7 @@ struct CSVReaderConfig {
   EXPLICIT_COPY_DEFAULT_MOVE(CSVReaderConfig);
 
   static CSVReaderConfig construct(
-      const case_insensitive_map_t<compiler_impl::Value>& options);
+      const case_insensitive_map_t<::neug::Value>& options);
 
  private:
   CSVReaderConfig(const CSVReaderConfig& other)

@@ -289,7 +289,7 @@ static std::unique_ptr<ScalarFunction> bindCastFromStringFunction(
   } break;
   case DataTypeId::kInt64: {
     execFunc =
-        ScalarFunction::UnaryCastStringExecFunction<neug_string_t, int128_t,
+        ScalarFunction::UnaryCastStringExecFunction<neug_string_t, int64_t,
                                                     CastString, EXECUTOR>;
   } break;
   case DataTypeId::kInt32: {
@@ -589,7 +589,7 @@ std::unique_ptr<ScalarFunction> CastFunction::bindCastFunction(
         functionName, sourceType, targetType);
   }
   case DataTypeId::kInt64: {
-    return bindCastToNumericFunction<int128_t, CastToInt128, EXECUTOR>(
+    return bindCastToNumericFunction<int64_t, CastToInt64, EXECUTOR>(
         functionName, sourceType, targetType);
   }
   case DataTypeId::kInt32: {
@@ -656,6 +656,22 @@ function_set CastToTimestampFunction::getFunctionSet() {
   return result;
 }
 
+function_set DateTimeFunction::getFunctionSet() {
+  function_set result;
+  auto func = std::make_unique<NeugScalarFunction>(
+      name, std::vector<DataTypeId>{DataTypeId::kVarchar},
+      DataTypeId::kTimestampMs, [](const std::vector<Value>& args) {
+        return args[0].IsNull() ? Value(DataType::TIMESTAMP_MS)
+                                : performCast<DateTime>(args[0]);
+      });
+  // Reuse timestamp folding; dynamic strings convert in the execution engine.
+  func->execFunc = CastFunction::bindCastFunction(name, DataType::Varchar(),
+                                                  DataType::TIMESTAMP_MS)
+                       ->execFunc;
+  result.push_back(std::move(func));
+  return result;
+}
+
 function_set CastToIntervalFunction::getFunctionSet() {
   function_set result;
   result.push_back(CastFunction::bindCastFunction(
@@ -672,7 +688,7 @@ static std::unique_ptr<FunctionBindData> castBindFunc(
         stringFormat("Second parameter of CAST function must be a literal."));
   }
   auto literalExpr = input.arguments[1]->constPtrCast<LiteralExpression>();
-  auto targetTypeStr = literalExpr->getValue().getValue<std::string>();
+  auto targetTypeStr = literalExpr->getValue().GetValue<std::string>();
   auto func = input.definition->ptrCast<ScalarFunction>();
   auto targetType = convertFromString(targetTypeStr, input.context);
   // For STRUCT type, we will need to check its field name in later stage

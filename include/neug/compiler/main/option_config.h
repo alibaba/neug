@@ -24,7 +24,8 @@
 
 #include <string>
 
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 
 namespace neug {
 
@@ -34,8 +35,8 @@ class ClientContext;
 struct SystemConfig;
 
 typedef void (*set_context)(ClientContext* context,
-                            const compiler_impl::Value& parameter);
-typedef compiler_impl::Value (*get_setting)(const ClientContext* context);
+                            const ::neug::Value& parameter);
+typedef ::neug::Value (*get_setting)(const ClientContext* context);
 
 enum class OptionType : uint8_t { CONFIGURATION = 0, EXTENSION = 1 };
 
@@ -68,10 +69,10 @@ struct ConfigurationOption final : Option {
 };
 
 struct ExtensionOption final : Option {
-  compiler_impl::Value defaultValue;
+  ::neug::Value defaultValue;
 
   ExtensionOption(std::string name, common::DataTypeId parameterType,
-                  compiler_impl::Value defaultValue, bool isConfidential)
+                  ::neug::Value defaultValue, bool isConfidential)
       : Option{std::move(name), parameterType, OptionType::EXTENSION,
                isConfidential},
         defaultValue{std::move(defaultValue)} {}

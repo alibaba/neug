@@ -20,11 +20,11 @@
  * Zhou Xiaoli in 2025 to support Neug-specific features.
  */
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/binder.h"
 #include "neug/compiler/binder/bound_scan_source.h"
 #include "neug/compiler/binder/expression/expression_util.h"
 #include "neug/compiler/binder/query/reading_clause/bound_load_from.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/function/table/scan_file_function.h"
 #include "neug/compiler/parser/query/reading_clause/load_from.h"
 #include "neug/compiler/parser/scan_source.h"

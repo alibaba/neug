@@ -25,8 +25,8 @@
 #include <thread>
 
 #include "neug/common/columns/edge_columns.h"
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/type_utils.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/common/vector/value_vector.h"
 #include "neug/compiler/function/cast/vector_cast_functions.h"
 #include "neug/compiler/gopt/g_type_converter.h"
@@ -1137,20 +1137,32 @@ TEST(StructPropertyColumnTest, PositionalCompilerOperationsKeepChildTypes) {
       common::LogicalTypeUtils::purgeAny(with_unknown, DataType::INT32);
   EXPECT_EQ(purged, narrow);
 
-  std::vector<std::unique_ptr<compiler_impl::Value>> children;
-  children.push_back(std::make_unique<compiler_impl::Value>(int32_t{7}));
-  children.push_back(std::make_unique<compiler_impl::Value>(int64_t{9}));
-  compiler_impl::Value value(narrow, std::move(children));
-  EXPECT_EQ(value.toString(), "[7, 9]");
-  compiler_impl::Value blank_value(value);
-  blank_value.setDataType(blank_narrow);
-  EXPECT_EQ(blank_value.toString(), "[7, 9]");
-
   common::ValueVector vector(narrow);
   common::StructVector::getFieldVector(&vector, 0)->setValue<int32_t>(0, 7);
   common::StructVector::getFieldVector(&vector, 1)->setValue<int64_t>(0, 9);
   EXPECT_EQ(common::TypeUtils::toString(common::struct_entry_t{0}, &vector),
             "[7, 9]");
+  EXPECT_EQ(vector.getAsValue(0),
+            Value::STRUCT(narrow, {Value::INT32(7), Value::INT64(9)}));
+}
+
+TEST(CompilerValueVectorTest, RoundTripsSharedValues) {
+  const auto array_type = DataType::Array(DataType::INT32, 2);
+  const auto type = DataType::Struct(
+      {"label", "values", "at", "reference"},
+      {DataType::Varchar(30), array_type, DataType::TIMESTAMP_MS,
+       DataType(DataTypeId::kInternalId)});
+  const auto value = Value::STRUCT(
+      type,
+      {Value::VARCHAR("event", 30),
+       Value::ARRAY(array_type, {Value(DataType::INT32), Value::INT32(7)}),
+       Value::TIMESTAMPMS(DateTime(-877)), Value::INTERNAL_ID({12, 3})});
+  common::ValueVector vector(type);
+  vector.copyFromValue(1, value);
+  EXPECT_EQ(vector.getAsValue(1), value);
+  vector.copyFromValue(1, Value(type));
+  EXPECT_TRUE(vector.getAsValue(1).IsNull());
+  EXPECT_EQ(vector.getAsValue(1).type(), type);
 }
 
 TEST(StructPropertyColumnTest, ConstructionAndDecodeRejectMixedNames) {

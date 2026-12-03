@@ -22,8 +22,9 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/expression.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 #include "neug/compiler/parser/expression/parsed_expression.h"
 
 namespace neug {
@@ -133,12 +134,12 @@ class ExpressionBinder {
   std::shared_ptr<Expression> bindLiteralExpression(
       const parser::ParsedExpression& parsedExpression) const;
   std::shared_ptr<Expression> createLiteralExpression(
-      const compiler_impl::Value& value) const;
+      const ::neug::Value& value) const;
   std::shared_ptr<Expression> createLiteralExpression(
       const std::string& strVal) const;
   std::shared_ptr<Expression> createNullLiteralExpression() const;
   std::shared_ptr<Expression> createNullLiteralExpression(
-      const compiler_impl::Value& value) const;
+      const ::neug::Value& value) const;
   // Variable expressions.
   std::shared_ptr<Expression> bindVariableExpression(
       const parser::ParsedExpression& parsedExpression) const;
@@ -176,8 +177,7 @@ class ExpressionBinder {
  private:
   Binder* binder;
   main::ClientContext* context;
-  std::unordered_map<std::string, std::shared_ptr<compiler_impl::Value>>
-      parameterMap;
+  std::unordered_map<std::string, std::shared_ptr<::neug::Value>> parameterMap;
   ExpressionBinderConfig config;
 };
 

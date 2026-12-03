@@ -88,7 +88,7 @@ std::shared_ptr<LogicalOperator> FilterPushDownOptimizer::visitFilterReplace(
   auto predicate = filter.getPredicate();
   if (predicate->expressionType == ExpressionType::LITERAL) {
     auto& literalExpr = predicate->constCast<LiteralExpression>();
-    if (literalExpr.isNull() || !literalExpr.getValue().getValue<bool>()) {
+    if (literalExpr.isNull() || !literalExpr.getValue().GetValue<bool>()) {
       // Keep the filter so parent operators still execute on its empty result.
       return visitChildren(op);
     }

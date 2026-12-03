@@ -36,32 +36,31 @@ std::shared_ptr<Expression> ExpressionBinder::bindLiteralExpression(
   auto& literalExpression =
       parsedExpression.constCast<ParsedLiteralExpression>();
   auto value = literalExpression.getValue();
-  if (value.isNull()) {
+  if (value.IsNull()) {
     return createNullLiteralExpression(value);
   }
   return createLiteralExpression(value);
 }
 
 std::shared_ptr<Expression> ExpressionBinder::createLiteralExpression(
-    const compiler_impl::Value& value) const {
-  auto uniqueName = binder->getUniqueExpressionName(value.toString());
+    const ::neug::Value& value) const {
+  auto uniqueName = binder->getUniqueExpressionName(value.to_string());
   return std::make_unique<LiteralExpression>(value, uniqueName);
 }
 
 std::shared_ptr<Expression> ExpressionBinder::createLiteralExpression(
     const std::string& strVal) const {
-  return createLiteralExpression(compiler_impl::Value(strVal));
+  return createLiteralExpression(::neug::Value::STRING(strVal));
 }
 
 std::shared_ptr<Expression> ExpressionBinder::createNullLiteralExpression()
     const {
   return make_shared<LiteralExpression>(
-      compiler_impl::Value::createNullValue(),
-      binder->getUniqueExpressionName("NULL"));
+      Value(DataTypeId::kUnknown), binder->getUniqueExpressionName("NULL"));
 }
 
 std::shared_ptr<Expression> ExpressionBinder::createNullLiteralExpression(
-    const compiler_impl::Value& value) const {
+    const ::neug::Value& value) const {
   return make_shared<LiteralExpression>(
       value, binder->getUniqueExpressionName("NULL"));
 }

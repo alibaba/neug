@@ -24,6 +24,7 @@
 
 #include <unordered_map>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/binder_scope.h"
 #include "neug/compiler/binder/expression/expression.h"
 #include "neug/compiler/binder/expression_binder.h"
@@ -32,7 +33,7 @@
 #include "neug/compiler/catalog/catalog_entry/table_catalog_entry.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/copier_config/file_scan_info.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 #include "neug/compiler/function/export/export_function.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/parser/ddl/parsed_property_definition.h"
@@ -111,12 +112,12 @@ class NEUG_API Binder {
   std::unique_ptr<BoundStatement> bind(const parser::Statement& statement);
 
   void setInputParameters(
-      std::unordered_map<std::string, std::shared_ptr<compiler_impl::Value>>
+      std::unordered_map<std::string, std::shared_ptr<::neug::Value>>
           parameters) {
     expressionBinder.parameterMap = std::move(parameters);
   }
 
-  std::unordered_map<std::string, std::shared_ptr<compiler_impl::Value>>
+  std::unordered_map<std::string, std::shared_ptr<::neug::Value>>
   getParameterMap() {
     return expressionBinder.parameterMap;
   }
@@ -192,13 +193,11 @@ class NEUG_API Binder {
       const parser::Statement& statement, EdgeSchema* relTableEntry);
   std::unique_ptr<BoundStatement> bindCopyNodeFromNoSchema(
       const parser::Statement& statement,
-      const common::case_insensitive_map_t<compiler_impl::Value>&
-          boundCopyOptions,
+      const common::case_insensitive_map_t<::neug::Value>& boundCopyOptions,
       bool temporary = false);
   std::unique_ptr<BoundStatement> bindCopyRelFromNoSchema(
       const parser::Statement& statement,
-      const common::case_insensitive_map_t<compiler_impl::Value>&
-          boundCopyOptions,
+      const common::case_insensitive_map_t<::neug::Value>& boundCopyOptions,
       bool temporary = false);
 
   std::unique_ptr<BoundStatement> bindCopyToClause(
@@ -237,7 +236,7 @@ class NEUG_API Binder {
       const std::vector<std::string>& columnNames,
       const std::vector<common::DataType>& columnTypes);
 
-  common::case_insensitive_map_t<compiler_impl::Value> bindParsingOptions(
+  common::case_insensitive_map_t<::neug::Value> bindParsingOptions(
       const parser::options_t& parsingOptions);
   common::FileTypeInfo bindFileTypeInfo(
       const std::vector<std::string>& filePaths) const;

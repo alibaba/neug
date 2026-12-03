@@ -28,7 +28,6 @@
 #include "neug/compiler/binder/expression/node_rel_expression.h"
 #include "neug/compiler/binder/expression/parameter_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
-#include "neug/compiler/common/types/value/nested.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
 #include "neug/utils/exception/exception.h"
 
@@ -192,7 +191,7 @@ bool ExpressionUtil::isNullLiteral(const Expression& expression) {
   if (expression.expressionType != ExpressionType::LITERAL) {
     return false;
   }
-  return expression.constCast<LiteralExpression>().getValue().isNull();
+  return expression.constCast<LiteralExpression>().getValue().IsNull();
 }
 
 bool ExpressionUtil::isBoolLiteral(const Expression& expression) {
@@ -208,7 +207,7 @@ bool ExpressionUtil::isFalseLiteral(const Expression& expression) {
   }
   return expression.constCast<LiteralExpression>()
              .getValue()
-             .getValue<bool>() == false;
+             .GetValue<bool>() == false;
 }
 
 bool ExpressionUtil::isEmptyList(const Expression& expression) {
@@ -219,7 +218,7 @@ bool ExpressionUtil::isEmptyList(const Expression& expression) {
                function::ListCreationFunction::name &&
            functionExpression.getNumChildren() == 0;
   }
-  auto val = compiler_impl::Value::createNullValue();
+  auto val = ::neug::Value();
   switch (expression.expressionType) {
   case ExpressionType::LITERAL: {
     val = expression.constCast<LiteralExpression>().getValue();
@@ -230,10 +229,10 @@ bool ExpressionUtil::isEmptyList(const Expression& expression) {
   default:
     return false;
   }
-  if (val.getDataType().id() != DataTypeId::kList) {
+  if (val.type().id() != DataTypeId::kList) {
     return false;
   }
-  return val.getChildrenSize() == 0;
+  return !val.IsNull() && ListValue::GetChildren(val).empty();
 }
 
 bool ExpressionUtil::isLiteralLike(const Expression& expression) {
@@ -308,31 +307,31 @@ template <>
 uint64_t ExpressionUtil::getLiteralValue(const Expression& expr) {
   validateExpressionType(expr, ExpressionType::LITERAL);
   validateDataType(expr, DataType(DataTypeId::kUInt64));
-  return expr.constCast<LiteralExpression>().getValue().getValue<uint64_t>();
+  return expr.constCast<LiteralExpression>().getValue().GetValue<uint64_t>();
 }
 template <>
 int64_t ExpressionUtil::getLiteralValue(const Expression& expr) {
   validateExpressionType(expr, ExpressionType::LITERAL);
   validateDataType(expr, DataType(DataTypeId::kInt64));
-  return expr.constCast<LiteralExpression>().getValue().getValue<int64_t>();
+  return expr.constCast<LiteralExpression>().getValue().GetValue<int64_t>();
 }
 template <>
 bool ExpressionUtil::getLiteralValue(const Expression& expr) {
   validateExpressionType(expr, ExpressionType::LITERAL);
   validateDataType(expr, DataType(DataTypeId::kBoolean));
-  return expr.constCast<LiteralExpression>().getValue().getValue<bool>();
+  return expr.constCast<LiteralExpression>().getValue().GetValue<bool>();
 }
 template <>
 std::string ExpressionUtil::getLiteralValue(const Expression& expr) {
   validateExpressionType(expr, ExpressionType::LITERAL);
   validateDataType(expr, DataType::Varchar());
-  return expr.constCast<LiteralExpression>().getValue().getValue<std::string>();
+  return expr.constCast<LiteralExpression>().getValue().GetValue<std::string>();
 }
 template <>
 double ExpressionUtil::getLiteralValue(const Expression& expr) {
   validateExpressionType(expr, ExpressionType::LITERAL);
   validateDataType(expr, DataType(DataTypeId::kDouble));
-  return expr.constCast<LiteralExpression>().getValue().getValue<double>();
+  return expr.constCast<LiteralExpression>().getValue().GetValue<double>();
 }
 
 // For primitive types, two types are compatible if they have the same id.
@@ -393,21 +392,17 @@ static bool compatible(const DataType& type, const DataType& target) {
 // Handle special cases where value can be compatible to a type. This happens
 // when a value is a nested value but does not have any child. E.g. [] is
 // compatible with [1,2]
-static bool compatible(const compiler_impl::Value& value,
-                       const DataType& targetType) {
-  if (value.isNull()) {  // Value is null. We can safely change its type.
+static bool compatible(const ::neug::Value& value, const DataType& targetType) {
+  if (value.IsNull()) {  // Value is null. We can safely change its type.
     return true;
   }
-  if (value.getDataType().id() != targetType.id()) {
+  if (value.type().id() != targetType.id()) {
     return false;
   }
-  switch (value.getDataType().id()) {
+  switch (value.type().id()) {
   case DataTypeId::kList: {
-    if (!value.hasNoneNullChildren()) {  // Empty list free to change.
-      return true;
-    }
-    for (auto i = 0u; i < NestedVal::getChildrenSize(&value); ++i) {
-      if (!compatible(*NestedVal::getChildVal(&value, i),
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      if (!compatible(NestedValue::GetChildren(value)[i],
                       ListType::GetChildType(targetType))) {
         return false;
       }
@@ -415,15 +410,12 @@ static bool compatible(const compiler_impl::Value& value,
     return true;
   }
   case DataTypeId::kArray: {
-    if (NestedVal::getChildrenSize(&value) !=
+    if (NestedValue::GetChildren(value).size() !=
         ArrayType::GetNumElements(targetType)) {
       return false;
     }
-    if (!value.hasNoneNullChildren()) {  // Empty array free to change.
-      return true;
-    }
-    for (auto i = 0u; i < NestedVal::getChildrenSize(&value); ++i) {
-      if (!compatible(*NestedVal::getChildVal(&value, i),
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      if (!compatible(NestedValue::GetChildren(value)[i],
                       ArrayType::GetChildType(targetType))) {
         return false;
       }
@@ -431,17 +423,13 @@ static bool compatible(const compiler_impl::Value& value,
     return true;
   }
   case DataTypeId::kMap: {
-    if (!value.hasNoneNullChildren()) {  // Empty map free to change.
-      return true;
-    }
     const auto& keyType = MapType::GetKeyType(targetType);
     const auto& valType = MapType::GetValueType(targetType);
-    for (auto i = 0u; i < NestedVal::getChildrenSize(&value); ++i) {
-      auto childVal = NestedVal::getChildVal(&value, i);
-      NEUG_ASSERT(NestedVal::getChildrenSize(childVal) == 2);
-      auto key = NestedVal::getChildVal(childVal, 0);
-      auto val = NestedVal::getChildVal(childVal, 1);
-      if (!compatible(*key, keyType) || !compatible(*val, valType)) {
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      const auto& fields =
+          StructValue::GetChildren(NestedValue::GetChildren(value)[i]);
+      NEUG_ASSERT(fields.size() == 2);
+      if (!compatible(fields[0], keyType) || !compatible(fields[1], valType)) {
         return false;
       }
     }
@@ -450,12 +438,12 @@ static bool compatible(const compiler_impl::Value& value,
   default:
     break;
   }
-  return compatible(value.getDataType(), targetType);
+  return compatible(value.type(), targetType);
 }
 
 bool ExpressionUtil::tryCombineDataType(const expression_vector& expressions,
                                         DataType& result) {
-  std::vector<compiler_impl::Value> secondaryValues;
+  std::vector<::neug::Value> secondaryValues;
   std::vector<DataType> primaryTypes;
   bool propKeyValues = false;
   if (expressions.size() == 2 &&
@@ -478,7 +466,7 @@ bool ExpressionUtil::tryCombineDataType(const expression_vector& expressions,
     // which has a wider range.
     if (!propKeyValues) {
       auto literalExpr = expr->constPtrCast<LiteralExpression>();
-      if (literalExpr->getValue().allowTypeChange()) {
+      if (LiteralExpression::CanRetype(literalExpr->getValue())) {
         secondaryValues.push_back(literalExpr->getValue());
         continue;
       }
@@ -493,7 +481,7 @@ bool ExpressionUtil::tryCombineDataType(const expression_vector& expressions,
       if (compatible(value, result)) {
         continue;
       }
-      if (!LogicalTypeUtils::tryGetMaxLogicalType(result, value.getDataType(),
+      if (!LogicalTypeUtils::tryGetMaxLogicalType(result, value.type(),
                                                   result)) {
         return false;
       }
@@ -534,21 +522,12 @@ bool ExpressionUtil::canEvaluateAsLiteral(const Expression& expr) {
            expr.getDataType().id() != DataTypeId::kUnknown));
 }
 
-compiler_impl::Value ExpressionUtil::evaluateAsLiteralValue(
-    const Expression& expr) {
+::neug::Value ExpressionUtil::evaluateAsLiteralValue(const Expression& expr) {
   NEUG_ASSERT(canEvaluateAsLiteral(expr));
-  auto value = compiler_impl::Value::createDefaultValue(expr.dataType);
-  switch (expr.expressionType) {
-  case ExpressionType::LITERAL: {
-    value = expr.constCast<LiteralExpression>().getValue();
-  } break;
-  case ExpressionType::PARAMETER: {
-    value = expr.constCast<ParameterExpression>().getValue();
-  } break;
-  default:
-    NEUG_UNREACHABLE;
+  if (expr.expressionType == ExpressionType::LITERAL) {
+    return expr.constCast<LiteralExpression>().getValue();
   }
-  return value;
+  return expr.constCast<ParameterExpression>().getValue();
 }
 
 template <typename T>
@@ -568,12 +547,12 @@ T ExpressionUtil::evaluateLiteral(const Expression& expression,
     THROW_RUNTIME_ERROR(errMsg);
   }
   auto value = evaluateAsLiteralValue(expression);
-  if (value.getDataType() != type) {
+  if (value.type() != type) {
     THROW_RUNTIME_ERROR(
         common::stringFormat("Parameter: {} must be a {} literal.",
                              expression.getAlias(), type.ToString()));
   }
-  T val = value.getValue<T>();
+  T val = value.GetValue<T>();
   if (validateParamFunc != nullptr) {
     validateParamFunc(val);
   }
