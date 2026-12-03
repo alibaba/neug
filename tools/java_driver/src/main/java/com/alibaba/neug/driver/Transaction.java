@@ -13,7 +13,9 @@
  */
 package com.alibaba.neug.driver;
 
+import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 public interface Transaction extends AutoCloseable {
     /** Access permission fixed for the lifetime of an explicit transaction. */
@@ -23,10 +25,24 @@ public interface Transaction extends AutoCloseable {
     }
 
     /**
+     * Returns the server-advertised deadline, or empty if none was provided.
+     *
+     * <p>This is advisory metadata only: client/server clock skew and wall-clock adjustments can
+     * make local remaining-time estimates inaccurate. The server is authoritative; this value
+     * neither closes the transaction locally nor guarantees it remains usable until that instant.
+     *
+     * @return the optional expiration instant
+     */
+    default Optional<Instant> getExpiresAt() {
+        return Optional.empty();
+    }
+
+    /**
      * Executes a Cypher statement within the transaction and returns the results.
      *
      * @param statement the Cypher query to execute
      * @return a {@link ResultSet} containing the query results
+     * @throws TransactionExpiredException if the server reports HTTP 410
      * @throws RuntimeException if the query fails
      */
     ResultSet run(String statement);
@@ -37,6 +53,7 @@ public interface Transaction extends AutoCloseable {
      * @param statement the Cypher query to execute
      * @param parameters query parameters as key-value pairs
      * @return a {@link ResultSet} containing the query results
+     * @throws TransactionExpiredException if the server reports HTTP 410
      * @throws RuntimeException if the query fails
      */
     ResultSet run(String statement, Map<String, Object> parameters);
@@ -44,6 +61,7 @@ public interface Transaction extends AutoCloseable {
     /**
      * Commits the transaction, making all changes permanent.
      *
+     * @throws TransactionExpiredException if the server reports HTTP 410
      * @throws RuntimeException if the commit fails
      */
     void commit();
@@ -51,6 +69,7 @@ public interface Transaction extends AutoCloseable {
     /**
      * Rolls back the transaction, discarding all changes made during the transaction.
      *
+     * @throws TransactionExpiredException if the server reports HTTP 410
      * @throws RuntimeException if the rollback fails
      */
     void rollback();

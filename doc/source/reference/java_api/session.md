@@ -151,10 +151,37 @@ reusing the session. If commit or rollback returns HTTP 409, an operation may
 still be running and rollback can be retried. HTTP 410 confirms that the
 transaction has expired or no longer exists.
 
+Query, commit, and rollback failures with HTTP 410 throw
+`com.alibaba.neug.driver.TransactionExpiredException`, a `RuntimeException`
+subtype. It covers both `ERR_TX_TIMEOUT` and `ERR_TX_NOT_FOUND`, which the
+server maps to the same HTTP status; its message retains the status and server
+body. The transaction becomes closed and the session can begin a new one.
+Subsequent `close()` calls do not send rollback requests.
+
 The driver does not transparently retry after connection failures because
 replaying an operation whose response was lost may execute it twice. If the
 commit outcome is unknown, close the owning session and create a new one. The
 server-side transaction deadline provides final resource reclamation.
+
+### Advisory expiration metadata
+
+`txn.getExpiresAt()` returns an `Optional<java.time.Instant>` with the
+server-advertised `expires_at` timestamp. An omitted or `null` field produces
+an empty optional. For example:
+
+```java
+txn.getExpiresAt().ifPresent(deadline -> {
+    System.out.println("Server deadline: " + deadline);
+    System.out.println("Estimated time left: "
+            + java.time.Duration.between(java.time.Instant.now(), deadline));
+});
+```
+
+The deadline is advisory. Client/server clock skew and wall-clock adjustments
+can make remaining-time estimates inaccurate. The server remains authoritative:
+the driver does not reject operations or close transactions based on the local
+clock. `isOpen()` reports local state and does not guarantee the server still
+has the transaction. The metadata remains readable after the transaction closes.
 
 ### Transaction API
 
@@ -163,6 +190,7 @@ server-side transaction deadline provides final resource reclamation.
 - `void commit()` commits an active transaction.
 - `void rollback()` rolls back an active or rollback-only transaction.
 - `boolean isOpen()` reports whether the transaction can still be rolled back.
+- `Optional<Instant> getExpiresAt()` returns the advisory server deadline, if provided.
 - `void close()` rolls back automatically while the transaction is still open.
 
 ## Usage Notes
