@@ -32,13 +32,7 @@ dart run example/main.dart /tmp/neug-dart-demo
 
 The SDK first looks for the native library under `native/<target>/`. For macOS / Linux host development with a matching operating system and CPU architecture, it falls back to the repository's `build/src/libneug.dylib` or `build/src/libneug.so` if the staged library is absent. If you previously staged a library manually, update that copy after rebuilding.
 
-After host tests pass, prepare mobile libraries. The Android entry point is `scripts/build_android.sh` at the repository root. It prepares host protoc, cross-compiles the Lite core and C API, and produces `libneug.so` plus a device test executable. The C++ standard library is linked into `libneug.so`; no separate `libc++_shared.so` is needed. See the [Android build guide](../../scripts/README.android.md) for prerequisites, artifacts, and device checks. The iOS build workflow remains to be implemented.
-
-The Android script automatically copies the validated library into `native/android_arm64/` (`native/android_x64/` for x86_64) and updates the packaging manifest. There is no need to stage it manually when using that script. Device execution still requires testing.
-
-**The staging tool below consumes existing binaries; it does not compile them.** Use it for iOS, custom builds, or manual updates.
-
-From the SDK directory, replace the paths below with your artifacts:
+For Android, follow the [build guide](../../scripts/README.android.md). The build script stages the library automatically. To stage an existing native library manually, run the appropriate command from the SDK directory:
 
 ```sh
 python3 tool/stage_library.py android_arm64 /path/to/android/libneug.so
@@ -46,19 +40,7 @@ python3 tool/stage_library.py ios_arm64_device /path/to/iphoneos/libneug.dylib
 python3 tool/stage_library.py ios_arm64_simulator /path/to/iphonesimulator/libneug.dylib
 ```
 
-The target name determines the destination directory. Even when targets share the ARM64 instruction set, different operating systems and device / simulator environments require separate libraries.
-
-| Target | Use |
-| --- | --- |
-| `android_arm64` | ARM64 Android device or emulator |
-| `android_x64` | x86_64 Android emulator |
-| `ios_arm64_device` | ARM64 iPhone / iPad |
-| `ios_arm64_simulator` | ARM64 iOS simulator |
-| `ios_x64_simulator` | x86_64 iOS simulator |
-
-Host development also supports the directory names `macos_arm64`, `macos_x64`, `linux_arm64`, and `linux_x64`. These names describe library selection support, not proof that every target has been built or validated.
-
-The staging tool copies files into `native/<target>/` and generates `libraries.json`, listing the libraries to bundle. Standard Android builds need only `libneug.so`. If you previously staged a shared C++ runtime build, rerun the tool to update the manifest; files outside the new manifest are not bundled. For other platforms or custom builds that require additional non-system shared libraries, append their paths to the command.
+The staging tool copies files to `native/<target>/` and writes `libraries.json`. The Android x86_64 target is `android_x64`. Host builds use `macos_arm64`, `macos_x64`, `linux_arm64`, or `linux_x64`. For custom builds, append any companion shared libraries to the command. Flutter bundles the files listed in the manifest.
 
 Dependency names and loader paths must be configured correctly during native compilation. The staging tool checks file existence, suffixes, and duplicate names; it does not verify that a binary actually matches the selected target.
 
@@ -112,3 +94,5 @@ dart test
 ```
 
 The SDK is currently consumed from repository source and is not published to pub.dev. `native/`, build caches, and the dependency lockfile are excluded from Git. Maintainers must provide matching native libraries with the SDK when distributing it.
+
+When distributing the SDK directory on its own, copy the repository's [LICENSE](../../LICENSE) into the distribution as a regular `LICENSE` file. The source checkout uses a relative symbolic link. If Git checks out symlinks as plain text on your build host, use the full license file there as well.

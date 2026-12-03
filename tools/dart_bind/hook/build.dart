@@ -23,16 +23,19 @@ void main(List<String> arguments) async {
           : null,
       configured: input.userDefines.path('library'),
     );
-    output.dependencies.add(library);
-    output.assets.code.add(
-      CodeAsset(
-        package: input.packageName,
-        name: 'src/bindings_generated.dart',
-        linkMode: DynamicLoadingBundled(),
-        file: library,
-      ),
-    );
+    void bundle(String assetName, Uri file) {
+      output.dependencies.add(file);
+      output.assets.code.add(
+        CodeAsset(
+          package: input.packageName,
+          name: assetName,
+          linkMode: DynamicLoadingBundled(),
+          file: file,
+        ),
+      );
+    }
 
+    bundle('src/bindings_generated.dart', library);
     // Bundle only companion libraries listed in the maintainer manifest.
     final parent = File.fromUri(library).parent;
     final manifest = File.fromUri(parent.uri.resolve('libraries.json'));
@@ -49,15 +52,7 @@ void main(List<String> arguments) async {
       if (!entry.existsSync()) {
         throw StateError('Missing companion shared library: ${entry.path}');
       }
-      output.dependencies.add(entry.uri);
-      output.assets.code.add(
-        CodeAsset(
-          package: input.packageName,
-          name: 'src/native_dependencies/$name',
-          linkMode: DynamicLoadingBundled(),
-          file: entry.uri,
-        ),
-      );
+      bundle('src/native_dependencies/$name', entry.uri);
     }
   });
 }

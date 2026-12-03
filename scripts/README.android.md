@@ -1,7 +1,5 @@
 This guide describes building NeuG Lite for Android on macOS or Linux x86_64. The entry point is `scripts/build_android.sh`. It produces a native library and a device test executable, then automatically stages the library in the Dart SDK after validation. It does not build an APK, install tools, or modify Aves.
 
-On 2026-11-13, the `arm64-v8a`, API 24 build with a statically linked C++ standard library was cross-compiled on macOS ARM64 using NDK r28c. The resulting library exports only the 32 C API functions and does not depend on `libc++_shared.so`. The pure C test executable linked successfully, and the library passed the 16 KB load-segment alignment check. The complete script, from host protoc compilation through automatic Dart SDK staging, ran successfully. The SDK copy matched the build artifact, with only libneug.so in the packaging manifest. Host C API tests covered recovery after query errors, reads and writes, transactions, and close/reopen; the earlier glob-matching regression test also passed. Linux hosts, x86_64 targets, and iOS were not part of that validation.
-
 Prerequisites are CMake, a host C/C++ compiler, make, Python 3, the repository's third-party sources, and the Android NDK. Python runs only on the build host to stage artifacts; it is not bundled into the Android library. Use NDK r28c (28.2.13676358) to match Aves. Linux hosts also need `lscpu`. The NDK directory must contain `build/cmake/android.toolchain.cmake`.
 
 From the NeuG root, run:
@@ -13,15 +11,9 @@ bash scripts/build_android.sh
 
 The default target is Android ARM64 with minimum API level 24. Set `ANDROID_ABI=x86_64` to build an x86_64 library. Aves China currently packages only ARM64, so an x86_64 library is not a direct replacement.
 
-The script performs these steps:
-
-1. Configure a host build in `build/host-protoc/` and build only `protoc` and its dependencies. This code generator runs on the development computer.
-2. Configure an Android build in `build/android-arm64/`, generate C++ sources using host `protoc`, and compile NeuG and its dependencies using the NDK.
-3. Check exports and dependencies, link the device test executable, stage the packaged library in `tools/dart_bind/native/android_arm64/`, and update `libraries.json`. Application builds read the library from this location without a manual copy.
-
 Android 脚本保留查询编译器、C API、存储和事务，默认通过 `"-DBUILD_EXTENSIONS=gds;fts"` 把图算法 GDS 和全文检索 FTS 编入 `libneug.so`。打开数据库后可以直接调用图算法或创建全文索引，已有的 `LOAD gds` 和 `LOAD fts` 语句也可以继续使用。FTS 自带 SQLite FTS5 和结巴分词词典。中文字段可在建索引时选择 `WITH (tokenizer = 'jieba')`。桌面端仍按原方式构建动态扩展。Android 脚本关闭 Python 和 Node.js 绑定、HTTP 服务、mimalloc、示例和常规测试目标，保留 protobuf。
 
-The script uses `ANDROID_STL=c++_static` to incorporate the required C++ standard library code into `libneug.so`, leaving one NeuG library to distribute. Android Lite exports only the C API functions listed in `src/c_api/android.exports.map`. Internal C++ and standard-library symbols remain private to avoid conflicts with other native libraries in the application. Update this manifest when adding or removing C API functions. Desktop export rules are unchanged.
+The Android build uses `ANDROID_STL=c++_static` and exports only the C API functions listed in `src/c_api/android.exports.map`. Update the manifest when those declarations change.
 
 If a host protoc matching the repository's protobuf version is already available, skip the first step:
 
@@ -56,17 +48,6 @@ tools/dart_bind/native/android_arm64/
 ```
 
 The script requires exports to match the C API manifest exactly and permits only Android system shared-library dependencies. A dependency on `libc++_shared.so` causes failure. Passing these checks and linking successfully does not prove Android runtime behavior. `src/libneug.so` retains debug information for diagnosis; `dist/libneug.so` strips debug information and symbols not required at runtime to reduce package size, without removing C API exports.
-
-After a successful script run, the SDK library and manifest are already updated. To stage a library built another way, run:
-
-```bash
-python3 tools/dart_bind/tool/stage_library.py android_arm64 \
-  build/android-arm64/dist/libneug.so
-```
-
-The staging tool copies the file into `tools/dart_bind/native/android_arm64/` and writes `libraries.json` containing only `libneug.so`. The build script calls it automatically, replacing the previous library and manifest. Files not listed in the new manifest are not packaged. The script also removes a stale `libc++_shared.so` from `dist/`. Other Aves plugins may still require their own shared C++ runtime; do not remove those dependencies.
-
-Validate device execution in two stages.
 
 First, test the C API independently on an ARM64 Android device or emulator using `adb` from the Android SDK. Replace `<device-serial>` with a serial from `adb devices -l`. Use a new, test-only database directory for each run:
 
