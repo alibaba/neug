@@ -209,7 +209,12 @@ void main() {
       await transaction.query("MATCH (p:Person {id:1}) SET p.name='first';");
       entered.complete();
       await proceed.future;
-      await transaction.query("MATCH (p:Person {id:1}) SET p.name='second';");
+      final write = transaction.query(
+        "MATCH (p:Person {id:1}) SET p.name='second';",
+      );
+      final read = transaction.query('MATCH (p:Person {id:1}) RETURN p.name;');
+      await write;
+      expect((await read).rows.single, ['second']);
     });
     await entered.future;
     final outside = name();

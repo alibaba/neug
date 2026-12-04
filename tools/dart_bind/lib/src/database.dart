@@ -89,7 +89,7 @@ final class NeugDatabase {
             stack,
           );
         }
-        Error.throwWithStackTrace(error, stack);
+        rethrow;
       }
     }),
   );
@@ -110,7 +110,7 @@ final class NeugDatabase {
       } finally {
         if (_worker.nativeClosed) {
           _closed = true;
-          await _worker.dispose();
+          await _worker.done;
         } else {
           _closing = null;
         }
@@ -154,14 +154,7 @@ final class NeugTransaction {
 enum _Operation { query, begin, commit, rollback, close }
 
 final class _Request {
-  const _Request(
-    this.id,
-    this.operation,
-    this.query,
-    this.parameters,
-    this.readOnly,
-  );
-  final int id;
+  const _Request(this.operation, this.query, this.parameters, this.readOnly);
   final _Operation operation;
   final String query;
   final String parameters;
@@ -169,97 +162,77 @@ final class _Request {
 }
 
 final class _Reply {
-  const _Reply(
-    this.id, {
-    this.value,
-    this.error,
-    this.stack,
-    this.closed = false,
-  });
-  final int id;
+  const _Reply({this.value, this.error, this.stack, this.closed = false});
   final Object? value;
   final NeugException? error;
   final String? stack;
   final bool closed;
 }
 
-final class _Start {
-  const _Start(this.replies, this.path, this.readOnly);
-  final SendPort replies;
-  final String path;
-  final bool readOnly;
-}
+typedef _Start = ({SendPort replies, String path, bool readOnly});
 
 final class _Worker {
   final _replies = ReceivePort();
-  final _ready = Completer<SendPort>();
   final _exit = Completer<void>();
-  final _pending = <int, Completer<Object?>>{};
-  late final StreamSubscription<Object?> _subscription;
+  Completer<Object?>? _pending;
   late final SendPort _commands;
   bool nativeClosed = false;
-  bool exited = false;
-  int _sequence = 0;
+  bool get exited => _exit.isCompleted;
+  Future<void> get done => _exit.future;
 
   static Future<_Worker> start(String path, bool readOnly) async {
     final worker = _Worker();
-    worker._subscription = worker._replies.listen(worker._receive);
     try {
       await Isolate.spawn(
         _workerMain,
-        _Start(worker._replies.sendPort, path, readOnly),
+        (replies: worker._replies.sendPort, path: path, readOnly: readOnly),
         onError: worker._replies.sendPort,
         onExit: worker._replies.sendPort,
       );
     } catch (_) {
-      await worker._subscription.cancel();
       worker._replies.close();
       rethrow;
     }
+    final ready = worker._nextReply();
+    worker._replies.listen(worker._receive);
     try {
-      worker._commands = await worker._ready.future;
+      worker._commands = await ready as SendPort;
       return worker;
     } catch (_) {
-      await worker.dispose();
+      await worker.done;
       rethrow;
     }
   }
 
+  // The database and transaction queues send one operation at a time.
+  Future<Object?> _nextReply() {
+    if (_pending != null) throw StateError('A worker reply is already pending');
+    final pending = Completer<Object?>();
+    _pending = pending;
+    return pending.future;
+  }
+
   void _receive(Object? message) {
-    if (message is SendPort) {
-      _ready.complete(message);
-    } else if (message is _Reply) {
+    final pending = _pending;
+    _pending = null;
+    if (message is _Reply) {
       nativeClosed = message.closed;
-      if (message.id == 0) {
-        _ready.completeError(
-          message.error!,
-          StackTrace.fromString(message.stack ?? ''),
-        );
-        return;
-      }
-      final target = _pending.remove(message.id);
       if (message.error != null) {
-        target?.completeError(
+        pending!.completeError(
           message.error!,
           StackTrace.fromString(message.stack ?? ''),
         );
       } else {
-        target?.complete(message.value);
+        pending!.complete(message.value);
       }
     } else {
       final error = NeugException(
         -1,
         message == null ? 'The database worker isolate has exited' : '$message',
       );
-      if (!_ready.isCompleted) _ready.completeError(error);
-      for (final pending in _pending.values) {
-        pending.completeError(error);
-      }
-      _pending.clear();
+      pending?.completeError(error);
       if (message == null) {
-        exited = true;
         _exit.complete();
-        unawaited(_subscription.cancel());
         _replies.close();
       }
     }
@@ -274,22 +247,14 @@ final class _Worker {
     if (exited) {
       return Future.error(StateError('The database worker isolate has exited'));
     }
-    final id = ++_sequence;
-    final pending = Completer<Object?>();
-    _pending[id] = pending;
-    _commands.send(_Request(id, operation, query, parameters, readOnly));
-    return pending.future;
+    final reply = _nextReply();
+    _commands.send(_Request(operation, query, parameters, readOnly));
+    return reply;
   }
 
   Future<NeugResult> query(String query, String parameters) async =>
       (await request(_Operation.query, query: query, parameters: parameters))
           as NeugResult;
-
-  Future<void> dispose() async {
-    await _exit.future;
-    await _subscription.cancel();
-    _replies.close();
-  }
 }
 
 NeugException _asException(Object error) =>
@@ -301,12 +266,12 @@ void _workerMain(_Start start) {
     database = NativeDatabase.open(start.path, start.readOnly);
   } catch (error, stack) {
     start.replies.send(
-      _Reply(0, error: _asException(error), stack: '$stack', closed: true),
+      _Reply(error: _asException(error), stack: '$stack', closed: true),
     );
     return;
   }
   final commands = ReceivePort();
-  start.replies.send(commands.sendPort);
+  start.replies.send(_Reply(value: commands.sendPort));
   commands.listen((Object? value) {
     final request = value! as _Request;
     try {
@@ -323,13 +288,10 @@ void _workerMain(_Start start) {
         case _Operation.close:
           database.close();
       }
-      start.replies.send(
-        _Reply(request.id, value: result, closed: database.isClosed),
-      );
+      start.replies.send(_Reply(value: result, closed: database.isClosed));
     } catch (error, stack) {
       start.replies.send(
         _Reply(
-          request.id,
           error: _asException(error),
           stack: '$stack',
           closed: database.isClosed,

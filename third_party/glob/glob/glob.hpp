@@ -32,7 +32,6 @@
 #include <cassert>
 #include <functional>
 #include <iostream>
-#include <map>
 #include <regex>
 #include <string>
 #include <vector>
@@ -152,22 +151,11 @@ static inline std::string translate(const std::string& pattern) {
       // '-' (a range in character set)
       // '&', '~', (extended character set operations)
       // '#' (comment) and WHITESPACE (ignored) in verbose mode
-      static std::string special_characters = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
-      // C++ guarantees thread-safe local static initialization, avoiding concurrent mutations on the first match.
-      static const auto special_characters_map = [] {
-        std::map<int, std::string> escaped;
-        for (auto& sc : special_characters) {
-          escaped.insert(std::make_pair(
-              static_cast<int>(sc), std::string{"\\"} + std::string(1, sc)));
-        }
-        return escaped;
-      }();
-
+      static const std::string special_characters = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
       if (special_characters.find(c) != std::string::npos) {
-        result_string += special_characters_map.at(static_cast<int>(c));
-      } else {
-        result_string += c;
+        result_string += '\\';
       }
+      result_string += c;
     }
   }
   return std::string{"(("} + result_string + std::string{R"()|[\r\n])$)"};

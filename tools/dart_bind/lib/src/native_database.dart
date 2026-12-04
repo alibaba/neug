@@ -72,7 +72,7 @@ final class NativeDatabase {
           stack,
         );
       }
-      Error.throwWithStackTrace(error, stack);
+      rethrow;
     }
   }
 
@@ -122,23 +122,17 @@ final class NativeDatabase {
         ..value = _connection;
       _check(c.neug_connection_destroy(connection, error), error);
       _connection = connection.value;
-      Object? closeError;
-      StackTrace? closeStack;
       try {
         _check(c.neug_db_close(_database, error), error);
-      } catch (failure, stack) {
-        closeError = failure;
-        closeStack = stack;
-      }
-      final closed = arena<Uint8>();
-      _check(c.neug_db_is_closed(_database, closed, error), error);
-      if (closed.value != 0) {
-        final output = arena<Pointer<c.neug_database>>()..value = _database;
-        _check(c.neug_db_destroy(output, error), error);
-        _database = output.value;
-      }
-      if (closeError != null) {
-        Error.throwWithStackTrace(closeError, closeStack!);
+      } finally {
+        // A failed close may still have closed the database.
+        final closed = arena<Uint8>();
+        _check(c.neug_db_is_closed(_database, closed, error), error);
+        if (closed.value != 0) {
+          final output = arena<Pointer<c.neug_database>>()..value = _database;
+          _check(c.neug_db_destroy(output, error), error);
+          _database = output.value;
+        }
       }
     });
   }
