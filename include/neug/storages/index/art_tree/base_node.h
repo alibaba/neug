@@ -131,6 +131,8 @@ class BaseNode {
 
   template <class F>
   static void Iterator(const BaseNode<CAPACITY, TYPE>& n, F&& lambda) {
+    if (n.count > CAPACITY)
+      throw SerializationException("ART child count exceeds node capacity");
     for (uint8_t i = 0; i < n.count; i++) {
       lambda(n.children[i]);
     }
