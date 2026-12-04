@@ -158,6 +158,8 @@ message Scan {
   algebra.IndexPredicate idx_predicate = 4;
   // The flag that indicates to SCAN + COUNT
   bool is_count_only = 5;
+  string range_index_name = 6;
+  repeated common.Expression range_index_predicates = 7;
 }
 
 // It is typical to use the operator when:
