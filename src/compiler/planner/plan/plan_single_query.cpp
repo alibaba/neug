@@ -48,8 +48,9 @@ std::vector<std::unique_ptr<LogicalPlan>> Planner::planQueryPart(
   if (queryPart->hasProjectionBody()) {
     planProjectionBody(queryPart->getProjectionBody(), plans);
     if (queryPart->hasProjectionBodyPredicate()) {
+      auto predicates = queryPart->getProjectionBodyPredicate()->splitOnAND();
       for (auto& plan : plans) {
-        appendFilter(queryPart->getProjectionBodyPredicate(), *plan);
+        appendFilters(predicates, *plan);
       }
     }
   }
