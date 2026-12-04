@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/aggregate_function_expression.h"
 #include "neug/compiler/binder/expression/case_expression.h"
 #include "neug/compiler/binder/expression/expression.h"
@@ -29,7 +30,6 @@
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
 #include "neug/compiler/binder/expression/variable_expression.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/gopt/g_alias_manager.h"
 #include "neug/compiler/gopt/g_precedence.h"
 #include "neug/compiler/gopt/g_scalar_type.h"
@@ -132,7 +132,7 @@ class GExprConverter {
 
   // helper functions
   std::unique_ptr<::common::Expression> convertValue(
-      const compiler_impl::Value& value);
+      const ::neug::Value& value);
   std::unique_ptr<::common::Variable> convertVarProperty(
       const std::string& aliasName, const std::string& propertyName,
       common::DataType& type);

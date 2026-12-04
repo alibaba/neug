@@ -37,7 +37,6 @@ uint64_t ListUnique::appendListElementsToValueSet(
     null_value_handler nullValueHandler) {
   ValueSet uniqueKeys;
   auto dataVector = common::ListVector::getDataVector(&inputVector);
-  auto val = compiler_impl::Value::createDefaultValue(dataVector->dataType);
   for (auto i = 0u; i < input.size; i++) {
     if (dataVector->isNull(input.offset + i)) {
       if (nullValueHandler != nullptr) {
@@ -47,8 +46,8 @@ uint64_t ListUnique::appendListElementsToValueSet(
     }
     auto entryVal =
         common::ListVector::getListValuesWithOffset(&inputVector, input, i);
-    val.copyFromColLayout(entryVal, dataVector);
-    auto uniqueKey = uniqueKeys.insert(val).second;
+    auto uniqueKey =
+        uniqueKeys.insert(dataVector->getAsValue(input.offset + i));
     if (duplicateValHandler != nullptr && !uniqueKey) {
       duplicateValHandler(common::TypeUtils::entryToString(
           dataVector->dataType, entryVal, dataVector));

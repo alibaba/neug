@@ -20,10 +20,10 @@
  * Zhou Xiaoli in 2025 to support Neug-specific features.
  */
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/expression_util.h"
 #include "neug/compiler/binder/expression/rel_expression.h"
 #include "neug/compiler/binder/expression_binder.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/function/arithmetic/vector_arithmetic_functions.h"
 #include "neug/compiler/function/path/vector_path_functions.h"
 #include "neug/compiler/function/rewrite_function.h"
@@ -50,7 +50,7 @@ static std::shared_ptr<Expression> rewriteFunc(
       }
     }
     auto numRelsExpression =
-        binder->createLiteralExpression(compiler_impl::Value(numRels));
+        binder->createLiteralExpression(::neug::Value::CreateValue(numRels));
     if (recursiveRels.empty()) {
       return numRelsExpression;
     }

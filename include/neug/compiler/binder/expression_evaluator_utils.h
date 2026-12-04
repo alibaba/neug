@@ -22,8 +22,8 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/expression.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/main/client_context.h"
 #include "neug/utils/api.h"
 
@@ -31,7 +31,7 @@ namespace neug {
 namespace evaluator {
 
 struct ExpressionEvaluatorUtils {
-  static NEUG_API compiler_impl::Value evaluateConstantExpression(
+  static NEUG_API ::neug::Value evaluateConstantExpression(
       std::shared_ptr<binder::Expression> expression,
       main::ClientContext* clientContext);
 };

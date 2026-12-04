@@ -22,8 +22,8 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression_evaluator.h"
-#include "neug/compiler/common/types/value/value.h"
 
 namespace neug {
 namespace evaluator {
@@ -33,7 +33,7 @@ class LiteralExpressionEvaluator : public ExpressionEvaluator {
 
  public:
   LiteralExpressionEvaluator(std::shared_ptr<binder::Expression> expression,
-                             compiler_impl::Value value)
+                             ::neug::Value value)
       : ExpressionEvaluator{type_, std::move(expression),
                             true /* isResultFlat */},
         value{std::move(value)} {}
@@ -53,7 +53,7 @@ class LiteralExpressionEvaluator : public ExpressionEvaluator {
                            storage::MemoryManager* memoryManager) override;
 
  private:
-  compiler_impl::Value value;
+  ::neug::Value value;
   std::shared_ptr<common::DataChunkState> flatState;
   std::shared_ptr<common::DataChunkState> unFlatState;
 };

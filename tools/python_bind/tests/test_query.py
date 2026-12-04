@@ -40,6 +40,146 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
+def test_datetime_public_type_returns_python_datetime(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('1969-12-31 23:59:59.123'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '1969-12-31 23:59:59.123'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, datetime(event.raw), "
+        "CAST(event.raw, 'DATETIME'), "
+        "TIMESTAMP('1969-12-31 23:59:59.123'), DATETIME(NULL);"
+    )
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 123000)
+    assert list(result) == [[expected, expected, expected, expected, None]]
+
+
+@pytest.mark.parametrize(
+    "text, interval, expected",
+    [
+        (
+            "2024-01-31 23:59:59.123",
+            "1 second",
+            datetime.datetime(2024, 2, 1, 0, 0, 0, 123000),
+        ),
+        (
+            "2024-01-31 23:59:59.123",
+            "1 month",
+            datetime.datetime(2024, 2, 29, 23, 59, 59, 123000),
+        ),
+        ("1969-12-31 12:00:00", "1 month", datetime.datetime(1970, 1, 31, 12)),
+    ],
+)
+def test_datetime_arithmetic_matches_property_evaluation(
+    empty_db, text, interval, expected
+):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);")
+    conn.execute(f"CREATE (:Event {{id: 1, at: DATETIME('{text}')}});")
+    result = conn.execute(
+        f"MATCH (event:Event) RETURN DATETIME('{text}') + CAST('{interval}', 'INTERVAL'), "
+        f"event.at + CAST('{interval}', 'INTERVAL'), "
+        f"CAST('{interval}', 'INTERVAL') + DATETIME('{text}');"
+    )
+    assert list(result) == [[expected, expected, expected]]
+    difference = conn.execute(
+        "RETURN CAST(DATETIME('2024-01-01 00:00:01') - "
+        "DATETIME('2024-01-01 00:00:00'), 'INT64'), "
+        "DATETIME('2024-01-01 00:00:01') - CAST('1 second', 'INTERVAL');"
+    )
+    assert list(difference) == [[1000, datetime.datetime(2024, 1, 1)]]
+
+
+def test_temporal_parsing_matches_constants_defaults_and_properties(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('2024-01-01 08:00:00+08:00'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '2024-01-01 08:00:00+08:00'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        "DATETIME('2024-01-01 08:00:00+08:00'), CAST(event.raw, 'DATETIME'), "
+        "CAST('2024-01-01 08:00:00+08:00', 'DATETIME');"
+    )
+    assert list(result) == [[datetime.datetime(2024, 1, 1)] * 5]
+    conn.execute("MATCH (event:Event) SET event.raw = '2024-01-01 08:00:00junk';")
+    for query in (
+        "RETURN DATETIME('2024-01-01 08:00:00junk');",
+        "MATCH (event:Event) RETURN DATETIME(event.raw);",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'DATETIME');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+    conn.execute("MATCH (event:Event) SET event.raw = '12:34:56';")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN CAST(CAST('12:34:56', 'INTERVAL'), 'INT64'), "
+        "CAST(CAST(event.raw, 'INTERVAL'), 'INT64');"
+    )
+    assert list(result) == [[45296000, 45296000]]
+    conn.execute("MATCH (event:Event) SET event.raw = '';")
+    for query in (
+        "RETURN CAST('', 'INTERVAL');",
+        "RETURN INTERVAL('');",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'INTERVAL');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+
+
+@pytest.mark.parametrize("fraction", ["123", "123456", "1234567", "123456789"])
+@pytest.mark.parametrize("before_epoch", [False, True])
+@pytest.mark.parametrize("with_offset", [False, True])
+def test_timestamp_precision_matches_scalar_and_nested_paths(
+    empty_db, fraction, before_epoch, with_offset
+):
+    _, conn = empty_db
+    base = (
+        datetime.datetime(1969, 12, 31, 23, 59, 59)
+        if before_epoch
+        else datetime.datetime(1970, 1, 1)
+    )
+    wall_time = base + datetime.timedelta(hours=8 if with_offset else 0)
+    text = wall_time.strftime("%Y-%m-%d %H:%M:%S") + "." + fraction
+    if with_offset:
+        text += "+08:00"
+    expected = base + datetime.timedelta(milliseconds=123)
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        f"at DATETIME DEFAULT DATETIME('{text}'));"
+    )
+    conn.execute(f"CREATE (:Event {{id: 1, raw: '{text}'}});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        f"CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [
+        [expected, expected, expected, [expected], [expected], {"at": expected}]
+    ]
+
+
+def test_nested_pre_epoch_timestamp_rounding_and_trailing_junk(empty_db):
+    _, conn = empty_db
+    text = "1969-12-31 23:59:59.999999"
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 999000)
+    result = conn.execute(
+        f"RETURN CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [[expected, [expected], [expected], {"at": expected}]]
+    for target, value in (
+        ("DATETIME", "1970-01-01 00:00:00.123456789junk"),
+        ("DATETIME[]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("DATETIME[1]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("STRUCT(at DATETIME)", "{at:1970-01-01 00:00:00.123456789junk}"),
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(f"RETURN CAST('{value}', '{target}');")
+
+
 def _profile_operator_names(result):
     return [
         operator["operator_name"]

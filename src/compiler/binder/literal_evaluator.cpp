@@ -22,7 +22,7 @@
 
 #include "neug/compiler/binder/literal_evaluator.h"
 
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
 
 using namespace neug::common;
 using namespace neug::storage;
@@ -51,11 +51,11 @@ bool LiteralExpressionEvaluator::selectInternal(SelectionVector&) {
 void LiteralExpressionEvaluator::resolveResultVector(
     const processor::ResultSet& /*resultSet*/, MemoryManager* memoryManager) {
   resultVector =
-      std::make_shared<ValueVector>(value.getDataType().copy(), memoryManager);
+      std::make_shared<ValueVector>(value.type().copy(), memoryManager);
   flatState = DataChunkState::getSingleValueDataChunkState();
   unFlatState = std::make_shared<DataChunkState>();
   resultVector->setState(flatState);
-  if (value.isNull()) {
+  if (value.IsNull()) {
     resultVector->setNull(0 /* pos */, true);
   } else {
     resultVector->copyFromValue(resultVector->state->getSelVector()[0], value);

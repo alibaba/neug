@@ -23,7 +23,8 @@
 #pragma once
 
 #include "expression.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 
 namespace neug {
 namespace binder {
@@ -97,7 +98,7 @@ struct NEUG_API ExpressionUtil {
 
   static bool canEvaluateAsLiteral(const Expression& expr);
 
-  static compiler_impl::Value evaluateAsLiteralValue(const Expression& expr);
+  static ::neug::Value evaluateAsLiteralValue(const Expression& expr);
 
   template <typename T>
   using validate_param_func = void(T);

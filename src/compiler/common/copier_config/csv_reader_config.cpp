@@ -121,10 +121,10 @@ static bool validateIntParsingOptionName(const std::string& parsingOptionName) {
   return hasOption(CopyConstants::INT_CSV_PARSING_OPTIONS, parsingOptionName);
 }
 
-static bool isValidBooleanOptionValue(const compiler_impl::Value& value,
+static bool isValidBooleanOptionValue(const ::neug::Value& value,
                                       const std::string& name) {
   // Normalize and check if the string is a valid Boolean representation
-  auto strValue = value.toString();
+  auto strValue = value.to_string();
   StringUtils::toUpper(strValue);
 
   // Check for valid Boolean string representations
@@ -140,7 +140,7 @@ static bool isValidBooleanOptionValue(const compiler_impl::Value& value,
 }
 
 CSVReaderConfig CSVReaderConfig::construct(
-    const common::case_insensitive_map_t<compiler_impl::Value>& options) {
+    const common::case_insensitive_map_t<::neug::Value>& options) {
   auto config = CSVReaderConfig();
   for (auto& op : options) {
     auto name = op.first;
@@ -151,17 +151,17 @@ CSVReaderConfig CSVReaderConfig::construct(
       bindBoolParsingOption(config, name,
                             isValidBooleanOptionValue(op.second, name));
     } else if (isValidStringParsingOption) {
-      if (op.second.getDataType() != DataType::Varchar()) {
+      if (op.second.type() != DataType::Varchar()) {
         THROW_BINDER_EXCEPTION(stringFormat(
             "The type of csv parsing option {} must be a string.", name));
       }
-      bindStringParsingOption(config, name, op.second.getValue<std::string>());
+      bindStringParsingOption(config, name, op.second.GetValue<std::string>());
     } else if (isValidIntParsingOption) {
-      if (op.second.getDataType() != DataType(DataTypeId::kInt64)) {
+      if (op.second.type() != DataType(DataTypeId::kInt64)) {
         THROW_BINDER_EXCEPTION(stringFormat(
             "The type of csv parsing option {} must be a INT64.", name));
       }
-      bindIntParsingOption(config, name, op.second.getValue<int64_t>());
+      bindIntParsingOption(config, name, op.second.GetValue<int64_t>());
     } else {
       THROW_BINDER_EXCEPTION(
           stringFormat("Unrecognized csv parsing option: {}.", name));

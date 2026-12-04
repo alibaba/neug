@@ -16,6 +16,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <compare>
 #include <functional>
 #include <ostream>
 #include <string>
@@ -27,6 +28,16 @@
 #include "neug/utils/property/types.h"
 
 namespace neug {
+
+struct internalID_t {
+  uint64_t offset = UINT64_MAX;
+  uint64_t tableID = UINT64_MAX;
+
+  bool operator==(const internalID_t&) const = default;
+  auto operator<=>(const internalID_t& other) const {
+    return std::tie(tableID, offset) <=> std::tie(other.tableID, other.offset);
+  }
+};
 
 int64_t encode_unique_vertex_id(label_t label_id, vid_t vid);
 std::pair<label_t, vid_t> decode_unique_vertex_id(uint64_t unique_id);

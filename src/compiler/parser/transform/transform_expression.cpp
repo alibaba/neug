@@ -300,7 +300,13 @@ Transformer::transformUnaryAddSubtractOrFactorialExpression(
       int64_t negResult = 0;
       if (CastString::tryCast(literal, negResult)) {
         return std::make_unique<ParsedLiteralExpression>(
-            compiler_impl::Value(negResult), negStr);
+            ::neug::Value::CreateValue(negResult), negStr);
+      }
+      if (result->constCast<ParsedLiteralExpression>().getValue().type().id() ==
+          DataTypeId::kUInt64) {
+        // A negative integer below INT64_MIN has no representable scalar
+        // type. Do not negate its unsigned magnitude and silently wrap it.
+        THROW_CONVERSION_EXCEPTION("Integer literal out of range: " + negStr);
       }
     }
     for ([[maybe_unused]] auto& _ : ctx.MINUS()) {
@@ -451,12 +457,11 @@ std::unique_ptr<ParsedExpression> Transformer::transformLiteral(
     return transformBooleanLiteral(*ctx.oC_BooleanLiteral());
   } else if (ctx.StringLiteral()) {
     return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value(DataType::Varchar(),
-                             transformStringLiteral(*ctx.StringLiteral())),
+        ::neug::Value::STRING(transformStringLiteral(*ctx.StringLiteral())),
         ctx.getText());
   } else if (ctx.NULL_()) {
     return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value::createNullValue(), ctx.getText());
+        Value(DataTypeId::kUnknown), ctx.getText());
   } else if (ctx.nEUG_StructLiteral()) {
     return transformStructLiteral(*ctx.nEUG_StructLiteral());
   } else {
@@ -468,11 +473,11 @@ std::unique_ptr<ParsedExpression> Transformer::transformLiteral(
 std::unique_ptr<ParsedExpression> Transformer::transformBooleanLiteral(
     CypherParser::OC_BooleanLiteralContext& ctx) {
   if (ctx.BTRUE()) {
-    return std::make_unique<ParsedLiteralExpression>(compiler_impl::Value(true),
-                                                     ctx.getText());
+    return std::make_unique<ParsedLiteralExpression>(
+        ::neug::Value::BOOLEAN(true), ctx.getText());
   } else if (ctx.BFALSE()) {
     return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value(false), ctx.getText());
+        ::neug::Value::BOOLEAN(false), ctx.getText());
   }
   NEUG_UNREACHABLE;
 }
@@ -487,9 +492,9 @@ std::unique_ptr<ParsedExpression> Transformer::transformListLiteral(
   listCreation->addChild(transformExpression(*ctx.oC_Expression()));
   for (auto& listEntry : ctx.nEUG_ListEntry()) {
     if (listEntry->oC_Expression() == nullptr) {
-      auto nullValue = compiler_impl::Value::createNullValue();
+      auto nullValue = Value(DataTypeId::kUnknown);
       listCreation->addChild(std::make_unique<ParsedLiteralExpression>(
-          nullValue, nullValue.toString()));
+          nullValue, nullValue.to_string()));
     } else {
       listCreation->addChild(transformExpression(*listEntry->oC_Expression()));
     }
@@ -550,7 +555,7 @@ std::unique_ptr<ParsedExpression> Transformer::transformFunctionInvocation(
     }
     if (ctx.nEUG_DataType()) {
       expression->addChild(std::make_unique<ParsedLiteralExpression>(
-          compiler_impl::Value(transformDataType(*ctx.nEUG_DataType()))));
+          ::neug::Value::STRING(transformDataType(*ctx.nEUG_DataType()))));
     }
   } else {
     for (auto& functionParameter : ctx.nEUG_FunctionParameter()) {
@@ -732,20 +737,14 @@ std::unique_ptr<ParsedExpression> Transformer::transformIntegerLiteral(
   int64_t result = 0;
   if (function::CastString::tryCast(literal, result)) {
     return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value(result), ctx.getText());
+        ::neug::Value::CreateValue(result), ctx.getText());
   }
-  // Value exceeds INT64_MAX; try uint64_t before falling back to int128_t.
-  // This avoids the broken compiler_impl::Value(int128_t) constructor which
-  // sets kInt64 type but stores data in the int128Val union member.
   uint64_t resultU64 = 0;
   if (function::CastString::tryCast(literal, resultU64)) {
     return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value(resultU64), ctx.getText());
+        ::neug::Value::CreateValue(resultU64), ctx.getText());
   }
-  int128_t result128 = 0;
-  function::CastString::operation(literal, result128);
-  return std::make_unique<ParsedLiteralExpression>(
-      compiler_impl::Value(result128), ctx.getText());
+  THROW_CONVERSION_EXCEPTION("Integer literal out of range: " + text);
 }
 
 std::unique_ptr<ParsedExpression> Transformer::transformDoubleLiteral(
@@ -755,8 +754,8 @@ std::unique_ptr<ParsedExpression> Transformer::transformDoubleLiteral(
   neug_string_t literal{text.c_str(), text.length()};
   double result = 0;
   function::CastString::operation(literal, result);
-  return std::make_unique<ParsedLiteralExpression>(compiler_impl::Value(result),
-                                                   ctx.getText());
+  return std::make_unique<ParsedLiteralExpression>(
+      ::neug::Value::CreateValue(result), ctx.getText());
 }
 
 }  // namespace parser

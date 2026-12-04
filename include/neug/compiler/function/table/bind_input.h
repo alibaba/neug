@@ -24,10 +24,11 @@
 
 #include <vector>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/expression.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/copier_config/file_scan_info.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 #include "neug/compiler/parser/query/reading_clause/yield_variable.h"
 
 namespace neug {
@@ -39,13 +40,9 @@ namespace main {
 class ClientContext;
 }
 
-namespace common {
-class Value;
-}
-
 namespace function {
 
-using optional_params_t = common::case_insensitive_map_t<compiler_impl::Value>;
+using optional_params_t = common::case_insensitive_map_t<::neug::Value>;
 
 struct TableFunction;
 
@@ -70,12 +67,12 @@ struct NEUG_API TableFuncBindInput {
 
   TableFuncBindInput() = default;
 
-  void addLiteralParam(compiler_impl::Value value);
+  void addLiteralParam(::neug::Value value);
 
   std::shared_ptr<binder::Expression> getParam(common::idx_t idx) const {
     return params[idx];
   }
-  compiler_impl::Value getValue(common::idx_t idx) const;
+  ::neug::Value getValue(common::idx_t idx) const;
   template <typename T>
   T getLiteralVal(common::idx_t idx) const;
 };

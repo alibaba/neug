@@ -20,8 +20,8 @@
 #include <memory>
 #include <string>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression/expression_util.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/function/table/scan_file_function.h"
 #include "neug/compiler/gopt/g_result_schema.h"
 #include "neug/compiler/planner/operator/logical_operator.h"
@@ -105,7 +105,7 @@ ProjectIntoDataSourceOptimizer::visitOperator(
       auto& options = scanBindData->fileScanInfo.options;
       if (visitOp->getOperatorType() != LogicalOperatorType::COPY_FROM) {
         options.insert_or_assign("BATCH_READ",
-                                 compiler_impl::Value::createValue(false));
+                                 ::neug::Value::CreateValue(false));
       }
     }
   }

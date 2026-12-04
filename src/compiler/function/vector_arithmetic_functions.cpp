@@ -40,11 +40,53 @@
 #include "neug/compiler/function/scalar_function.h"
 #include "neug/compiler/function/string/vector_string_functions.h"
 #include "neug/utils/exception/exception.h"
+#include "neug/utils/property/types.h"
 
 using namespace neug::common;
 
 namespace neug {
 namespace function {
+
+namespace {
+
+Interval engineInterval(const compiler_impl::interval_t& input) {
+  Interval result;
+  result.months = input.months;
+  result.days = input.days;
+  result.micros = input.micros;
+  return result;
+}
+
+struct AddTimestampMillis {
+  static void operation(const compiler_impl::timestamp_ms_t& left,
+                        const compiler_impl::interval_t& right,
+                        compiler_impl::timestamp_ms_t& result) {
+    result.value = (DateTime(left.value) + engineInterval(right)).milli_second;
+  }
+
+  static void operation(const compiler_impl::interval_t& left,
+                        const compiler_impl::timestamp_ms_t& right,
+                        compiler_impl::timestamp_ms_t& result) {
+    operation(right, left, result);
+  }
+};
+
+struct SubtractTimestampMillis {
+  static void operation(const compiler_impl::timestamp_ms_t& left,
+                        const compiler_impl::interval_t& right,
+                        compiler_impl::timestamp_ms_t& result) {
+    result.value = (DateTime(left.value) - engineInterval(right)).milli_second;
+  }
+
+  static void operation(const compiler_impl::timestamp_ms_t& left,
+                        const compiler_impl::timestamp_ms_t& right,
+                        compiler_impl::interval_t& result) {
+    const auto interval = DateTime(left.value) - DateTime(right.value);
+    result = {interval.months, interval.days, interval.micros};
+  }
+};
+
+}  // namespace
 
 template <typename FUNC>
 static std::unique_ptr<ScalarFunction> getUnaryFunction(
@@ -144,17 +186,17 @@ function_set AddFunction::getFunctionSet() {
       name,
       std::vector<DataTypeId>{DataTypeId::kTimestampMs, DataTypeId::kInterval},
       DataTypeId::kTimestampMs,
-      ScalarFunction::BinaryExecFunction<compiler_impl::timestamp_t,
-                                         compiler_impl::interval_t,
-                                         compiler_impl::timestamp_t, Add>));
+      ScalarFunction::BinaryExecFunction<
+          compiler_impl::timestamp_ms_t, compiler_impl::interval_t,
+          compiler_impl::timestamp_ms_t, AddTimestampMillis>));
   // interval + timestamp → timestamp
   result.push_back(make_unique<ScalarFunction>(
       name,
       std::vector<DataTypeId>{DataTypeId::kInterval, DataTypeId::kTimestampMs},
       DataTypeId::kTimestampMs,
-      ScalarFunction::BinaryExecFunction<compiler_impl::interval_t,
-                                         compiler_impl::timestamp_t,
-                                         compiler_impl::timestamp_t, Add>));
+      ScalarFunction::BinaryExecFunction<
+          compiler_impl::interval_t, compiler_impl::timestamp_ms_t,
+          compiler_impl::timestamp_ms_t, AddTimestampMillis>));
   return result;
 }
 
@@ -180,17 +222,18 @@ function_set SubtractFunction::getFunctionSet() {
                                          compiler_impl::interval_t,
                                          compiler_impl::date_t, Subtract>));
   // timestamp - timestamp → interval
-  result.push_back(getBinaryFunction<Subtract, compiler_impl::timestamp_t,
-                                     compiler_impl::interval_t>(
-      name, DataTypeId::kTimestampMs, DataTypeId::kInterval));
+  result.push_back(
+      getBinaryFunction<SubtractTimestampMillis, compiler_impl::timestamp_ms_t,
+                        compiler_impl::interval_t>(
+          name, DataTypeId::kTimestampMs, DataTypeId::kInterval));
   // timestamp - interval → timestamp
   result.push_back(make_unique<ScalarFunction>(
       name,
       std::vector<DataTypeId>{DataTypeId::kTimestampMs, DataTypeId::kInterval},
       DataTypeId::kTimestampMs,
       ScalarFunction::BinaryExecFunction<
-          compiler_impl::timestamp_t, compiler_impl::interval_t,
-          compiler_impl::timestamp_t, Subtract>));
+          compiler_impl::timestamp_ms_t, compiler_impl::interval_t,
+          compiler_impl::timestamp_ms_t, SubtractTimestampMillis>));
   // interval - interval → interval
   result.push_back(getBinaryFunction<Subtract, compiler_impl::interval_t,
                                      compiler_impl::interval_t>(

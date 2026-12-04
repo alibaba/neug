@@ -22,7 +22,6 @@
 #include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/nested.h"
 #include "neug/compiler/function/gds/gds_graph.h"
 #include "neug/compiler/function/table/table_function.h"
 #include "neug/compiler/main/client_context.h"
@@ -34,51 +33,49 @@ namespace function {
 
 namespace {
 
-static std::string extractOptionValue(const compiler_impl::Value& val) {
-  if (val.isNull()) {
+static std::string extractOptionValue(const ::neug::Value& val) {
+  if (val.IsNull()) {
     return "";
   }
-  switch (val.getDataType().id()) {
+  switch (val.type().id()) {
   case common::DataTypeId::kVarchar:
-    return val.getValue<std::string>();
+    return val.GetValue<std::string>();
   case common::DataTypeId::kBoolean:
-    return val.getValue<bool>() ? "true" : "false";
+    return val.GetValue<bool>() ? "true" : "false";
   case common::DataTypeId::kInt64:
-    return std::to_string(val.getValue<int64_t>());
+    return std::to_string(val.GetValue<int64_t>());
   case common::DataTypeId::kInt32:
-    return std::to_string(val.getValue<int32_t>());
+    return std::to_string(val.GetValue<int32_t>());
   case common::DataTypeId::kDouble:
-    return std::to_string(val.getValue<double>());
+    return std::to_string(val.GetValue<double>());
   case common::DataTypeId::kFloat:
-    return std::to_string(val.getValue<float>());
+    return std::to_string(val.GetValue<float>());
   case common::DataTypeId::kUInt64:
-    return std::to_string(val.getValue<uint64_t>());
+    return std::to_string(val.GetValue<uint64_t>());
   case common::DataTypeId::kUInt32:
-    return std::to_string(val.getValue<uint32_t>());
+    return std::to_string(val.GetValue<uint32_t>());
   default:
     THROW_BINDER_EXCEPTION("Unsupported option value type: " +
-                           val.getDataType().ToString());
+                           val.type().ToString());
   }
 }
 
 static common::case_insensitive_map_t<std::string> extractStringOptions(
-    const compiler_impl::Value& value) {
+    const ::neug::Value& value) {
   common::case_insensitive_map_t<std::string> out;
-  const auto typeId = value.getDataType().id();
+  const auto typeId = value.type().id();
   if (typeId == common::DataTypeId::kStruct) {
-    for (auto i = 0u; i < common::StructType::GetNumFields(value.getDataType());
-         ++i) {
-      auto& fieldName =
-          common::StructType::GetChildName(value.getDataType(), i);
-      const auto* child = common::NestedVal::getChildVal(&value, i);
+    for (auto i = 0u; i < common::StructType::GetNumFields(value.type()); ++i) {
+      auto& fieldName = common::StructType::GetChildName(value.type(), i);
+      const auto* child = &NestedValue::GetChildren(value)[i];
       out.emplace(fieldName, extractOptionValue(*child));
     }
     return out;
   }
   if (typeId == common::DataTypeId::kMap) {
-    for (auto i = 0u; i < common::NestedVal::getChildrenSize(&value); ++i) {
-      const auto& entry = *common::NestedVal::getChildVal(&value, i);
-      const auto& entryType = entry.getDataType();
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      const auto& entry = NestedValue::GetChildren(value)[i];
+      const auto& entryType = entry.type();
       if (entryType.id() != common::DataTypeId::kStruct) {
         THROW_BINDER_EXCEPTION(
             "GDS options map entries must be structs (key/value pairs).");
@@ -87,17 +84,17 @@ static common::case_insensitive_map_t<std::string> extractStringOptions(
         THROW_BINDER_EXCEPTION(
             "GDS options map entry must have exactly two fields.");
       }
-      const auto& keyVal = *common::NestedVal::getChildVal(&entry, 0);
-      const auto& valVal = *common::NestedVal::getChildVal(&entry, 1);
-      keyVal.validateType(common::DataTypeId::kVarchar);
-      out.emplace(keyVal.getValue<std::string>(), extractOptionValue(valVal));
+      const auto& keyVal = NestedValue::GetChildren(entry)[0];
+      const auto& valVal = NestedValue::GetChildren(entry)[1];
+      keyVal.ValidateType(common::DataTypeId::kVarchar);
+      out.emplace(keyVal.GetValue<std::string>(), extractOptionValue(valVal));
     }
     return out;
   }
   THROW_BINDER_EXCEPTION(
       "Second argument to GDS CALL must be a map literal or struct literal, "
       "got " +
-      value.getDataType().ToString() + ".");
+      value.type().ToString() + ".");
 }
 
 static std::shared_ptr<binder::Expression> bindGDSOutputColumn(

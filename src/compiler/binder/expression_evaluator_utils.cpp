@@ -22,8 +22,8 @@
 
 #include "neug/compiler/binder/expression_evaluator_utils.h"
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/expression_mapper.h"
-#include "neug/compiler/common/types/value/value.h"
 
 using namespace neug::common;
 using namespace neug::processor;
@@ -31,7 +31,7 @@ using namespace neug::processor;
 namespace neug {
 namespace evaluator {
 
-compiler_impl::Value ExpressionEvaluatorUtils::evaluateConstantExpression(
+::neug::Value ExpressionEvaluatorUtils::evaluateConstantExpression(
     std::shared_ptr<binder::Expression> expression,
     main::ClientContext* clientContext) {
   auto exprMapper = ExpressionMapper();
@@ -41,7 +41,7 @@ compiler_impl::Value ExpressionEvaluatorUtils::evaluateConstantExpression(
   evaluator->evaluate();
   auto& selVector = evaluator->resultVector->state->getSelVector();
   NEUG_ASSERT(selVector.getSelSize() == 1);
-  return *evaluator->resultVector->getAsValue(selVector[0]);
+  return evaluator->resultVector->getAsValue(selVector[0]);
 }
 
 }  // namespace evaluator
