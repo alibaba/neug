@@ -2036,6 +2036,20 @@ def test_exists_correlated_properties(empty_db, negated, prefix, inner, matched)
     assert list(result) == [[i] for i in expected if i > 0]
 
 
+@pytest.mark.parametrize("predicate", ["ok", "ok AND true"])
+@pytest.mark.parametrize("node_count", [0, 1, 10])
+def test_with_where_materialized_boolean_alias(empty_db, predicate, node_count):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
+    for node_id in range(node_count):
+        conn.execute(f"CREATE (:Note {{id: {node_id}}});")
+    result = conn.execute(
+        "MATCH (n:Note) WITH count(*) > 0 AND count(*) < 10 AS ok "
+        f"WHERE {predicate} RETURN ok;"
+    )
+    assert list(result) == ([[True]] if 0 < node_count < 10 else [])
+
+
 @pytest.mark.parametrize("negated", [False, True])
 @pytest.mark.parametrize(
     "inner, matched",
