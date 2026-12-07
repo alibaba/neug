@@ -1,11 +1,26 @@
 #include "neug/compiler/binder/expression/property_expression.h"
 #include "neug/compiler/binder/visitor/property_collector.h"
+#include "neug/compiler/planner/operator/schema.h"
 #include "neug/compiler/planner/planner.h"
 
 using namespace neug::binder;
 
 namespace neug {
 namespace planner {
+
+static void collectConjunctivePredicates(
+    const std::shared_ptr<Expression>& predicate, const Schema& schema,
+    expression_vector& predicates) {
+  // A projected boolean alias is already computed; do not expand its children.
+  if (schema.isExpressionInScope(*predicate) ||
+      predicate->expressionType != common::ExpressionType::AND) {
+    predicates.push_back(predicate);
+    return;
+  }
+  for (auto& child : predicate->getChildren()) {
+    collectConjunctivePredicates(child, schema, predicates);
+  }
+}
 
 // Note: we cannot append ResultCollector for plans enumerated for single query
 // before there could be a UNION on top which requires further flatten. So we
@@ -49,7 +64,10 @@ std::vector<std::unique_ptr<LogicalPlan>> Planner::planQueryPart(
     planProjectionBody(queryPart->getProjectionBody(), plans);
     if (queryPart->hasProjectionBodyPredicate()) {
       for (auto& plan : plans) {
-        appendFilter(queryPart->getProjectionBodyPredicate(), *plan);
+        expression_vector predicates;
+        collectConjunctivePredicates(queryPart->getProjectionBodyPredicate(),
+                                     *plan->getSchema(), predicates);
+        appendFilters(predicates, *plan);
       }
     }
   }
