@@ -40,6 +40,35 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
+@pytest.mark.parametrize("target", ["DATE", "DATETIME", "TIMESTAMP", "INTERVAL"])
+def test_temporal_conversions_distinguish_empty_strings_and_nulls(empty_db, target):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING);")
+    conn.execute("CREATE (:Event {id: 1});")
+    # Missing properties receive the STRING system default, not a runtime NULL.
+    assert list(conn.execute("MATCH (event:Event) RETURN event.raw;")) == [[""]]
+    assert list(
+        conn.execute(
+            f"RETURN {target}(NULL), CAST(NULL, '{target}'), "
+            f"{target}(CAST(NULL, 'STRING'));"
+        )
+    ) == [[None, None, None]]
+    assert list(
+        conn.execute(
+            "OPTIONAL MATCH (event:Event) WHERE event.id = 2 "
+            f"RETURN {target}(event.raw), CAST(event.raw, '{target}');"
+        )
+    ) == [[None, None]]
+    for query in (
+        f"RETURN {target}('');",
+        f"RETURN CAST('', '{target}');",
+        f"MATCH (event:Event) RETURN {target}(event.raw);",
+        f"MATCH (event:Event) RETURN CAST(event.raw, '{target}');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+
+
 def test_datetime_public_type_returns_python_datetime(empty_db):
     _, conn = empty_db
     conn.execute(

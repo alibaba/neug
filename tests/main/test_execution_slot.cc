@@ -107,16 +107,67 @@ TEST(ExecutionSlotCoreTest, SupportsDatetimeSchemaConstructorAndCasts) {
     SCOPED_TRACE(name);
     EXPECT_EQ(result->GetInt64(name), -877);
   }
-  auto nullInsert = connection->Query("CREATE (:Event {id: 2});");
-  ASSERT_TRUE(nullInsert) << nullInsert.error().ToString();
+  auto defaultInsert = connection->Query("CREATE (:Event {id: 2});");
+  ASSERT_TRUE(defaultInsert) << defaultInsert.error().ToString();
+  // Omitted STRING properties use the system default '', not NULL.
+  auto defaultResult = connection->Query(
+      "MATCH (event:Event) WHERE event.id = 2 RETURN event.raw AS raw;");
+  ASSERT_TRUE(defaultResult) << defaultResult.error().ToString();
+  ASSERT_EQ(defaultResult->length(), 1u);
+  EXPECT_EQ(defaultResult->GetString("raw"), "");
+  EXPECT_FALSE(connection->Query(
+      "MATCH (event:Event) WHERE event.id = 2 RETURN DATETIME(event.raw);"));
+  EXPECT_FALSE(
+      connection->Query("MATCH (event:Event) WHERE event.id = 2 "
+                        "RETURN CAST(event.raw, 'DATETIME');"));
+  // An unmatched OPTIONAL MATCH supplies an actual runtime NULL.
   auto nullResult = connection->Query(
-      "MATCH (event:Event) WHERE event.id = 2 "
+      "OPTIONAL MATCH (event:Event) WHERE event.id = 3 "
       "RETURN DATETIME(event.raw) IS NULL AS missing;");
   ASSERT_TRUE(nullResult) << nullResult.error().ToString();
   ASSERT_EQ(nullResult->length(), 1u);
   EXPECT_TRUE(nullResult->GetBool("missing"));
   EXPECT_FALSE(connection->Query("RETURN DATETIME('invalid');"));
   EXPECT_FALSE(connection->Query("RETURN CAST('invalid', 'DATETIME');"));
+}
+
+TEST(ExecutionSlotCoreTest, TemporalEmptyStringsAndNulls) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  ASSERT_TRUE(connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING);"));
+  ASSERT_TRUE(connection->Query("CREATE (:Event {id: 1});"));
+
+  for (const auto* type : {"DATE", "DATETIME", "TIMESTAMP", "INTERVAL"}) {
+    SCOPED_TRACE(type);
+    const auto constructor = std::string(type);
+    auto literalNull =
+        connection->Query("RETURN " + constructor +
+                          "(NULL) IS NULL AS constructed, "
+                          "CAST(NULL, '" +
+                          constructor + "') IS NULL AS converted;");
+    ASSERT_TRUE(literalNull) << literalNull.error().ToString();
+    ASSERT_EQ(literalNull->length(), 1u);
+    EXPECT_TRUE(literalNull->GetBool("constructed"));
+    EXPECT_TRUE(literalNull->GetBool("converted"));
+
+    auto runtimeNull = connection->Query(
+        "OPTIONAL MATCH (event:Event) WHERE event.id = 2 RETURN " +
+        constructor + "(event.raw) IS NULL AS constructed, CAST(event.raw, '" +
+        constructor + "') IS NULL AS converted;");
+    ASSERT_TRUE(runtimeNull) << runtimeNull.error().ToString();
+    ASSERT_EQ(runtimeNull->length(), 1u);
+    EXPECT_TRUE(runtimeNull->GetBool("constructed"));
+    EXPECT_TRUE(runtimeNull->GetBool("converted"));
+
+    EXPECT_FALSE(connection->Query("RETURN " + constructor + "('');"));
+    EXPECT_FALSE(connection->Query("RETURN CAST('', '" + constructor + "');"));
+    EXPECT_FALSE(connection->Query("MATCH (event:Event) RETURN " + constructor +
+                                   "(event.raw);"));
+    EXPECT_FALSE(connection->Query(
+        "MATCH (event:Event) RETURN CAST(event.raw, '" + constructor + "');"));
+  }
 }
 
 TEST(ExecutionSlotCoreTest, FoldsDatetimeArithmeticInMilliseconds) {
