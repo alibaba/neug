@@ -198,6 +198,9 @@ class NEUG_API EdgeTable {
   void DetachInAdjlist(vid_t vid, Allocator& alloc);
 
  private:
+  // Both property-storage rebuilds export only visible edges and batch-insert
+  // at timestamp zero, producing clean CSRs. Preserve csr_needs_compaction_:
+  // a pending input stays conservative until the next Compact.
   void dropAndCreateNewBundledCSR(Checkpoint& ckp, ColumnBase* prev_data_col);
   void dropAndCreateNewUnbundledCSR(Checkpoint& ckp, bool delete_property,
                                     bool preserve_bundled_property = false);

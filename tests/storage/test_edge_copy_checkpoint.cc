@@ -20,6 +20,12 @@
 #include <optional>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 
 #include "column_assertions.h"
 #include "neug/main/connection.h"
@@ -33,8 +39,8 @@ class EdgeCopyCheckpointTest : public ::testing::TestWithParam<bool> {
  protected:
   void SetUp() override {
     dir_ = std::filesystem::temp_directory_path() /
-           (std::string("edge_copy_checkpoint_") +
-            (GetParam() ? "multi" : "single"));
+           (std::string("edge_copy_checkpoint_") + std::to_string(::getpid()) +
+            (GetParam() ? "_multi" : "_single"));
     std::filesystem::remove_all(dir_);
     std::filesystem::create_directories(dir_);
     config_.data_dir = (dir_ / "db").string();
