@@ -55,7 +55,9 @@ def main():
         "NEUG_BUILD_TEST",
         "ENABLE_HTTP_PROTOCOL",
     }
-    own_count = third_party_count = 0
+    own_count = third_party_count = parquet_impl_count = 0
+    extension_dir = source_dir / "extension"
+    parquet_impl_dir = extension_dir / "parquet" / "src" / "carquet"
     for entry in json.loads((build_dir / "compile_commands.json").read_text()):
         source = (Path(entry["directory"]) / entry["file"]).resolve()
         words = entry.get("arguments") or shlex.split(entry["command"])
@@ -83,13 +85,20 @@ def main():
                 "bin",
                 "examples",
             )
+        ) or (
+            extension_dir in source.parents
+            and source.relative_to(extension_dir).parts[1:2] == ("src",)
         ):
             assert definitions == expected, (
                 f"Inconsistent NeuG macros for {source}: "
                 f"expected {expected}, got {definitions}"
             )
             own_count += 1
+            if parquet_impl_dir in source.parents:
+                parquet_impl_count += 1
     assert own_count and third_party_count, "Missing command coverage"
+    if "parquet" in cache.get("BUILD_EXTENSIONS", "").split(";"):
+        assert parquet_impl_count, "Missing Parquet implementation commands"
     print(f"Checked NeuG={own_count}, third-party={third_party_count}")
 
 
