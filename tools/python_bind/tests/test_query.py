@@ -2027,37 +2027,75 @@ def test_exists_correlated_properties(empty_db, negated, prefix, inner, matched)
     )
     assert list(result) == [[i] for i in expected]
 
-    if "WITH" not in prefix:
-        # A separate outer predicate must still apply to the semi/anti join result.
-        result = conn.execute(
-            f"{prefix} WHERE {key} > 0 AND "
-            f"{'NOT ' if negated else ''}EXISTS {{ {inner} }} "
-            f"RETURN {key} ORDER BY {key};"
-        )
-        assert list(result) == [[i] for i in expected if i > 0]
+    # A separate outer predicate must still apply after MATCH or WITH.
+    result = conn.execute(
+        f"{prefix} WHERE {key} > 0 AND "
+        f"{'NOT ' if negated else ''}EXISTS {{ {inner} }} "
+        f"RETURN {key} ORDER BY {key};"
+    )
+    assert list(result) == [[i] for i in expected if i > 0]
+
+
+@pytest.mark.parametrize("predicate", ["ok", "ok AND true"])
+@pytest.mark.parametrize("node_count", [0, 1, 10])
+def test_with_where_materialized_boolean_alias(empty_db, predicate, node_count):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
+    for node_id in range(node_count):
+        conn.execute(f"CREATE (:Note {{id: {node_id}}});")
+    result = conn.execute(
+        "MATCH (n:Note) WITH count(*) > 0 AND count(*) < 10 AS ok "
+        f"WHERE {predicate} RETURN ok;"
+    )
+    assert list(result) == ([[True]] if 0 < node_count < 10 else [])
 
 
 @pytest.mark.parametrize("negated", [False, True])
 @pytest.mark.parametrize(
-    "prefix, correlation",
+    "inner, matched",
     [
-        ("MATCH (m:Note) WHERE", "n.id = m.id + 0"),
-        (
-            "MATCH (m:Note) WITH m.id AS mid WHERE mid > 0 AND",
-            "n.id = mid",
-        ),
+        ("MATCH (n:Note) WHERE n.id = mid", [1, 2]),
+        ("MATCH (t:Tag) WHERE t.note_id = mid", [1]),
     ],
 )
-def test_exists_unsupported_correlation_returns_error(
-    empty_db, negated, prefix, correlation
-):
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        "mid > 0 AND {exists} AND mid < 3",
+        "{exists} AND (mid > 0 AND mid < 3)",
+        "(mid > 0 AND mid < 3) AND {exists}",
+    ],
+)
+def test_with_where_correlated_exists(empty_db, negated, inner, matched, predicate):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
+    conn.execute("CREATE NODE TABLE Tag(id INT64 PRIMARY KEY, note_id INT64);")
+    conn.execute(
+        "CREATE (:Note {id: 0}), (:Note {id: 1}), (:Note {id: 2}), (:Note {id: 3});"
+    )
+    conn.execute(
+        "CREATE (:Tag {id: 0, note_id: 1}), (:Tag {id: 1, note_id: 1}), "
+        "(:Tag {id: 2, note_id: 3});"
+    )
+    subquery = f"EXISTS {{ {inner} }}"
+    exists = f"NOT {subquery}" if negated else subquery
+    result = conn.execute(
+        "MATCH (m:Note) WITH m.id AS mid WHERE "
+        f"{predicate.format(exists=exists)} RETURN mid ORDER BY mid;"
+    )
+    expected = [mid for mid in (1, 2) if (mid in matched) != negated]
+    assert list(result) == [[mid] for mid in expected]
+
+
+@pytest.mark.parametrize("negated", [False, True])
+def test_exists_unsupported_correlation_returns_error(empty_db, negated):
     _, conn = empty_db
     conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
     conn.execute("CREATE (:Note {id: 0}), (:Note {id: 1});")
     with pytest.raises(RuntimeError):
         conn.execute(
-            f"{prefix} {'NOT ' if negated else ''}EXISTS {{ "
-            f"MATCH (n:Note) WHERE {correlation} }} RETURN 1;"
+            f"MATCH (m:Note) WHERE {'NOT ' if negated else ''}EXISTS {{ "
+            "MATCH (n:Note) WHERE n.id = m.id + 0 } RETURN 1;"
         )
 
     # Planning failure must leave the connection usable for another query.
