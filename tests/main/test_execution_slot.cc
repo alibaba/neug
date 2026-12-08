@@ -107,10 +107,9 @@ TEST(ExecutionSlotCoreTest, SupportsDatetimeSchemaConstructorAndCasts) {
     SCOPED_TRACE(name);
     EXPECT_EQ(result->GetInt64(name), -877);
   }
-  auto nullInsert = connection->Query("CREATE (:Event {id: 2});");
-  ASSERT_TRUE(nullInsert) << nullInsert.error().ToString();
+  // Omitted STRING properties default to empty strings; use a real NULL.
   auto nullResult = connection->Query(
-      "MATCH (event:Event) WHERE event.id = 2 "
+      "OPTIONAL MATCH (event:Event) WHERE event.id = 2 "
       "RETURN DATETIME(event.raw) IS NULL AS missing;");
   ASSERT_TRUE(nullResult) << nullResult.error().ToString();
   ASSERT_EQ(nullResult->length(), 1u);
