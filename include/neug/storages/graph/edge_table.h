@@ -210,6 +210,11 @@ class NEUG_API EdgeTable {
   std::unique_ptr<Table> table_;
   std::atomic<uint64_t> table_idx_{0};
   std::atomic<uint64_t> capacity_{0};
+  // Independent of checkpoint dirtiness: timestamp-zero batch inserts dirty
+  // modules without introducing timestamps or tombstones. Ordinary writers
+  // (including EdgeTableView) set this before touching either CSR. Only an
+  // exclusive successful Compact may clear it.
+  std::atomic<bool> csr_needs_compaction_{false};
 
   friend class PropertyGraph;
   friend class EdgeTableView;
