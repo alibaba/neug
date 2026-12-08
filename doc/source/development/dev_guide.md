@@ -99,6 +99,14 @@ each language binding (currently Python; future Node/Rust) builds its own `.so`
 that dynamically links against the same core library. There is no separate
 per-binding build of the core.
 
+NeuG-specific version, protocol, allocator and test definitions are scoped to
+the core and its consumers, rather than bundled third-party libraries. Changing
+these definitions can rebuild NeuG without invalidating unrelated third-party
+objects. Keep compiler, build type and dependency options stable for incremental
+builds: changing those can still require rebuilding dependencies. CMake consumers
+should link `neug::neug` to inherit the allocator and test definitions required
+by NeuG's public headers.
+
 ```
 <repo>/build/
 ├── src/libneug.{dylib,so}             # core, built once

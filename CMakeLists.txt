@@ -97,6 +97,11 @@ option(BUILD_EXAMPLES "Build examples." ON)
 option(ENABLE_GCOV "Enable gcov (debug mode only)" FALSE)
 option(ENABLE_PROTOCOLS "Which protocols to enable, separated by semicolon, default is http. Or set it to all" "http")
 
+# Applied under src/ and inherited by NeuG consumers through the neug target.
+# Keep these out of directory scope here: third-party subdirectories inherit it.
+set(NEUG_COMPILE_DEFINITIONS)
+set(NEUG_PUBLIC_COMPILE_DEFINITIONS)
+
 # split ENABLE_PROTOCOLS into a list, or check if is all
 if(NOT ENABLE_PROTOCOLS OR ENABLE_PROTOCOLS STREQUAL "OFF" OR ENABLE_PROTOCOLS STREQUAL "")
     set(ENABLE_PROTOCOLS "http")
@@ -109,17 +114,17 @@ foreach(protocol IN LISTS ENABLE_PROTOCOLS)
     string(TOLOWER "${protocol}" protocol)
     if(protocol STREQUAL "http")
         message(STATUS "Enabling HTTP protocol")
-        add_definitions(-DENABLE_HTTP_PROTOCOL)
+        list(APPEND NEUG_COMPILE_DEFINITIONS ENABLE_HTTP_PROTOCOL)
     elseif(protocol STREQUAL "all")
         message(STATUS "Enabling all protocols")
-        add_definitions(-DENABLE_HTTP_PROTOCOL)
+        list(APPEND NEUG_COMPILE_DEFINITIONS ENABLE_HTTP_PROTOCOL)
         break()
     else()
         message(WARNING "Unknown protocol: ${protocol}")
     endif()
 endforeach()
 
-add_definitions(-DNEUG_CMAKE_VERSION="${CMAKE_PROJECT_VERSION}")
+list(APPEND NEUG_COMPILE_DEFINITIONS NEUG_CMAKE_VERSION="${CMAKE_PROJECT_VERSION}")
 
 # Windows port: disable features that are not yet supported or unnecessary for the core library.
 if(WIN32)
@@ -194,7 +199,7 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
                "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
 endif ()
 
-add_compile_definitions(NEUG_VERSION="${NEUG_VERSION}")
+list(APPEND NEUG_COMPILE_DEFINITIONS NEUG_VERSION="${NEUG_VERSION}")
 
 # C++ standard is required on all platforms.
 set(CMAKE_CXX_STANDARD 20)
@@ -456,7 +461,7 @@ if (WITH_MIMALLOC)
         set_target_properties(mimalloc-static PROPERTIES DEBUG_POSTFIX "")
     endif()
     include_directories(SYSTEM third_party/mimalloc/include)
-    add_compile_definitions(NEUG_WITH_MIMALLOC)
+    list(APPEND NEUG_PUBLIC_COMPILE_DEFINITIONS NEUG_WITH_MIMALLOC)
     unset(PACKAGE_VERSION) # Unset PACKAGE_VERSION to avoid generate two PACKAGE_VERSION in config.h for libdwarf-lite.
 endif()
 
@@ -468,7 +473,7 @@ build_abseil_as_third_party()
 
 if(BUILD_TEST)
     enable_testing()
-    add_compile_definitions(NEUG_BUILD_TEST)
+    list(APPEND NEUG_PUBLIC_COMPILE_DEFINITIONS NEUG_BUILD_TEST)
     # Always use the bundled googletest to avoid discrepancies in system packages.
     add_subdirectory(third_party/gtest EXCLUDE_FROM_ALL)
     add_library(neug::GTest INTERFACE IMPORTED)
