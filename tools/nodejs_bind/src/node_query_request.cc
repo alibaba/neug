@@ -15,89 +15,117 @@
 
 #include "node_query_request.h"
 
-#include <sstream>
+#include <cmath>
 #include <string>
-
-#include "neug/common/types/value.h"
-#include "neug/main/query_request.h"
-#include "neug/utils/access_mode.h"
-#include "neug/utils/exception/exception.h"
-#include "neug/utils/property/types.h"
-#include "neug/utils/serialization/in_archive.h"
-
-#include <rapidjson/document.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
 
 namespace neug {
 
-rapidjson::Document napi_value_to_rapidjson_document(
-    const Napi::Value& val, rapidjson::Document::AllocatorType& allocator) {
-  rapidjson::Document doc(&allocator);
+namespace {
 
-  if (val.IsNull() || val.IsUndefined()) {
-    doc.SetNull();
-  } else if (val.IsBoolean()) {
-    doc.SetBool(val.As<Napi::Boolean>().Value());
-  } else if (val.IsNumber()) {
-    Napi::Number num = val.As<Napi::Number>();
-    double d = num.DoubleValue();
-    // Check if it's an integer
-    if (d == static_cast<double>(static_cast<int64_t>(d))) {
-      doc.SetInt64(static_cast<int64_t>(d));
+// Use JS's JSON string escaping, but keep NeuG's parameter conversion rules:
+// Date uses toISOString, undefined becomes null, and integral Numbers inside
+// the int64 range are written without rounding through a decimal double.
+class ParameterJson {
+ public:
+  explicit ParameterJson(Napi::Env env, bool allow_nonfinite = false)
+      : json_(env.Global().Get("JSON").As<Napi::Object>()),
+        stringify_(json_.Get("stringify").As<Napi::Function>()),
+        allow_nonfinite_(allow_nonfinite) {}
+
+  std::string Object(Napi::Value value) {
+    std::string output;
+    if (value.IsObject()) {
+      AppendObject(output, value.As<Napi::Object>(), 0);
     } else {
-      doc.SetDouble(d);
+      output = "{}";
     }
-  } else if (val.IsString()) {
-    std::string s = val.As<Napi::String>().Utf8Value();
-    doc.SetString(s.c_str(), s.length(), allocator);
-  } else if (val.IsArray()) {
-    Napi::Array arr = val.As<Napi::Array>();
-    doc.SetArray();
-    for (uint32_t i = 0; i < arr.Length(); ++i) {
-      rapidjson::Document element_doc =
-          napi_value_to_rapidjson_document(arr.Get(i), allocator);
-      doc.PushBack(element_doc, allocator);
-    }
-  } else if (val.IsDate()) {
-    // Convert Date to ISO string
-    Napi::Object date_obj = val.As<Napi::Object>();
-    Napi::Function to_iso = date_obj.Get("toISOString").As<Napi::Function>();
-    std::string iso_str =
-        to_iso.Call(date_obj, {}).As<Napi::String>().Utf8Value();
-    doc.SetString(iso_str.c_str(), iso_str.length(), allocator);
-  } else if (val.IsObject()) {
-    // Serialize plain object as JSON object
-    Napi::Object obj = val.As<Napi::Object>();
-    Napi::Array keys = obj.GetPropertyNames();
-    doc.SetObject();
-    for (uint32_t i = 0; i < keys.Length(); ++i) {
-      std::string key = keys.Get(i).As<Napi::String>().Utf8Value();
-      rapidjson::Document val_doc =
-          napi_value_to_rapidjson_document(obj.Get(key), allocator);
-      rapidjson::Value json_key;
-      json_key.SetString(key.c_str(), key.length(), allocator);
-      doc.AddMember(json_key, val_doc, allocator);
-    }
-  } else {
-    throw std::invalid_argument(
-        "Unsupported parameter type for serialization.");
+    return output;
   }
-  return doc;
-}
 
-void NodeParameterSerializer::SerializeParameter(rapidjson::Document& doc,
-                                                 const std::string& key,
-                                                 const Napi::Value& parameter) {
-  if (doc.IsNull()) {
-    doc.SetObject();
+  std::string Encode(Napi::Value value) {
+    if (value.IsString()) {
+      value =
+          Napi::String::New(value.Env(), value.As<Napi::String>().Utf8Value());
+    }
+    return stringify_.Call(json_, {value}).As<Napi::String>().Utf8Value();
   }
-  auto& allocator = doc.GetAllocator();
-  rapidjson::Value json_key;
-  json_key.SetString(key.c_str(), key.length(), allocator);
-  rapidjson::Document json_value =
-      napi_value_to_rapidjson_document(parameter, allocator);
-  doc.AddMember(json_key, json_value, allocator);
+
+ private:
+  void AppendObject(std::string& output, Napi::Object object, unsigned depth) {
+    output += '{';
+    auto keys = object.GetPropertyNames();
+    const auto length = keys.Length();
+    for (uint32_t i = 0; i < length; ++i) {
+      if (i != 0) {
+        output += ',';
+      }
+      auto key = keys.Get(i).As<Napi::String>();
+      output += Encode(key);
+      output += ':';
+      Append(output, object.Get(key), depth + 1);
+    }
+    output += '}';
+  }
+
+  void Append(std::string& output, Napi::Value value, unsigned depth) {
+    if (depth > 64) {
+      throw Napi::TypeError::New(value.Env(), "Parameter nesting exceeds 64");
+    }
+    if (value.IsNull() || value.IsUndefined()) {
+      output += "null";
+    } else if (value.IsBoolean() || value.IsString()) {
+      output += Encode(value);
+    } else if (value.IsNumber()) {
+      const double number = value.As<Napi::Number>().DoubleValue();
+      if (number >= -0x1p63 && number < 0x1p63 &&
+          std::trunc(number) == number) {
+        output += std::to_string(static_cast<int64_t>(number));
+      } else if (!std::isfinite(number)) {
+        if (!allow_nonfinite_) {
+          throw Napi::TypeError::New(value.Env(),
+                                     "Query parameter must be finite");
+        }
+        output +=
+            std::isnan(number) ? "NaN" : number < 0 ? "-Infinity" : "Infinity";
+      } else {
+        auto text = Encode(value);
+        output += text;
+        if (text.find_first_of(".eE") == std::string::npos) {
+          output += ".0";
+        }
+      }
+    } else if (value.IsArray()) {
+      auto array = value.As<Napi::Array>();
+      output += '[';
+      const auto length = array.Length();
+      for (uint32_t i = 0; i < length; ++i) {
+        if (i != 0) {
+          output += ',';
+        }
+        Append(output, array.Get(i), depth + 1);
+      }
+      output += ']';
+    } else if (value.IsDate()) {
+      auto date = value.As<Napi::Object>();
+      auto to_iso = date.Get("toISOString").As<Napi::Function>();
+      output += Encode(to_iso.Call(date, {}).As<Napi::String>());
+    } else if (value.IsObject()) {
+      AppendObject(output, value.As<Napi::Object>(), depth);
+    } else {
+      throw Napi::TypeError::New(
+          value.Env(), "Unsupported parameter type for serialization.");
+    }
+  }
+
+  Napi::Object json_;
+  Napi::Function stringify_;
+  const bool allow_nonfinite_;
+};
+
+}  // namespace
+
+std::string SerializeParameters(Napi::Value parameters) {
+  return ParameterJson(parameters.Env(), true).Object(parameters);
 }
 
 Napi::Object NodeQueryRequest::Init(Napi::Env env, Napi::Object exports) {
@@ -114,44 +142,18 @@ NodeQueryRequest::NodeQueryRequest(const Napi::CallbackInfo& info)
     : Napi::ObjectWrap<NodeQueryRequest>(info) {}
 
 Napi::Value NodeQueryRequest::SerializeRequest(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
-
-  if (info.Length() < 1 || !info[0].IsString()) {
-    Napi::TypeError::New(env, "Query string required")
-        .ThrowAsJavaScriptException();
-    return env.Null();
+  auto env = info.Env();
+  if (!info[0].IsString()) {
+    throw Napi::TypeError::New(env, "Query string required");
   }
 
-  std::string query = info[0].As<Napi::String>().Utf8Value();
-  std::string access_mode = "update";
-  if (info.Length() >= 2 && info[1].IsString()) {
-    access_mode = info[1].As<Napi::String>().Utf8Value();
-  }
-
-  rapidjson::Document req_doc(rapidjson::kObjectType);
-  auto& allocator = req_doc.GetAllocator();
-  req_doc.AddMember("query", rapidjson::Value(query.c_str(), allocator),
-                    allocator);
-  req_doc.AddMember("access_mode",
-                    rapidjson::Value(access_mode.c_str(), allocator),
-                    allocator);
-
-  rapidjson::Document params_doc(rapidjson::kObjectType);
-  if (info.Length() >= 3 && info[2].IsObject()) {
-    Napi::Object params_obj = info[2].As<Napi::Object>();
-    Napi::Array keys = params_obj.GetPropertyNames();
-    for (uint32_t i = 0; i < keys.Length(); ++i) {
-      std::string key = keys.Get(i).As<Napi::String>().Utf8Value();
-      NodeParameterSerializer::SerializeParameter(params_doc, key,
-                                                  params_obj.Get(key));
-    }
-  }
-  req_doc.AddMember("parameters", params_doc, allocator);
-
-  rapidjson::StringBuffer buffer;
-  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  req_doc.Accept(writer);
-  return Napi::String::New(env, buffer.GetString());
+  ParameterJson json(env);
+  const auto mode =
+      info[1].IsString() ? info[1] : Napi::String::New(env, "update");
+  return Napi::String::New(env, "{\"query\":" + json.Encode(info[0]) +
+                                    ",\"access_mode\":" + json.Encode(mode) +
+                                    ",\"parameters\":" + json.Object(info[2]) +
+                                    "}");
 }
 
 }  // namespace neug

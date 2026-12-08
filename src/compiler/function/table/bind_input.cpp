@@ -28,12 +28,12 @@
 namespace neug {
 namespace function {
 
-void TableFuncBindInput::addLiteralParam(compiler_impl::Value value) {
+void TableFuncBindInput::addLiteralParam(::neug::Value value) {
   params.push_back(
       std::make_shared<binder::LiteralExpression>(std::move(value), ""));
 }
 
-compiler_impl::Value TableFuncBindInput::getValue(common::idx_t idx) const {
+::neug::Value TableFuncBindInput::getValue(common::idx_t idx) const {
   binder::ExpressionUtil::validateExpressionType(
       *params[idx], common::ExpressionType::LITERAL);
   return params[idx]->constCast<binder::LiteralExpression>().getValue();
@@ -41,7 +41,7 @@ compiler_impl::Value TableFuncBindInput::getValue(common::idx_t idx) const {
 
 template <typename T>
 T TableFuncBindInput::getLiteralVal(common::idx_t idx) const {
-  return getValue(idx).getValue<T>();
+  return getValue(idx).GetValue<T>();
 }
 
 template NEUG_API std::string TableFuncBindInput::getLiteralVal<std::string>(
@@ -52,8 +52,6 @@ template NEUG_API uint64_t
 TableFuncBindInput::getLiteralVal<uint64_t>(common::idx_t idx) const;
 template NEUG_API uint32_t
 TableFuncBindInput::getLiteralVal<uint32_t>(common::idx_t idx) const;
-template NEUG_API uint8_t* TableFuncBindInput::getLiteralVal<uint8_t*>(
-    common::idx_t idx) const;
 
 }  // namespace function
 }  // namespace neug

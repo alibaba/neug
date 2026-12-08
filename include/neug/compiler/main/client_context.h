@@ -27,8 +27,8 @@
 #include <mutex>
 #include <optional>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/timer.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/function/table/scan_replacement.h"
 #include "neug/compiler/main/client_config.h"
 #include "neug/compiler/parser/statement.h"
@@ -98,13 +98,13 @@ class NEUG_API ClientContext {
   // Client config
   const ClientConfig* getClientConfig() const { return &clientConfig; }
   ClientConfig* getClientConfigUnsafe() { return &clientConfig; }
-  compiler_impl::Value getCurrentSetting(const std::string& optionName) const;
+  ::neug::Value getCurrentSetting(const std::string& optionName) const;
 
   std::unique_ptr<function::ScanReplacementData> tryReplace(
       const std::string& objectName) const;
 
   // Extension
-  void setExtensionOption(std::string name, compiler_impl::Value value);
+  void setExtensionOption(std::string name, ::neug::Value value);
 
   MetadataManager* getMetadataManager() const { return localDatabase; }
   std::shared_ptr<GraphStats> getGraphStats() const;
@@ -134,8 +134,8 @@ class NEUG_API ClientContext {
   std::unique_ptr<PreparedStatement> prepareNoLock(
       std::shared_ptr<parser::Statement> parsedStatement,
       bool shouldCommitNewTransaction,
-      std::optional<std::unordered_map<std::string,
-                                       std::shared_ptr<compiler_impl::Value>>>
+      std::optional<
+          std::unordered_map<std::string, std::shared_ptr<::neug::Value>>>
           inputParams = std::nullopt);
 
   // Client side configurable settings.
@@ -145,7 +145,7 @@ class NEUG_API ClientContext {
   // Replace external object as pointer Value;
   std::vector<function::ScanReplacement> scanReplacements;
   // Extension configurable settings.
-  std::unordered_map<std::string, compiler_impl::Value> extensionOptionValues;
+  std::unordered_map<std::string, ::neug::Value> extensionOptionValues;
   // Local database.
   MetadataManager* localDatabase;
   // Warning information

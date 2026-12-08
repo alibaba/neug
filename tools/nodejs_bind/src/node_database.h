@@ -19,9 +19,10 @@
 #include <napi.h>
 
 #include <memory>
+#include <shared_mutex>
 #include <string>
 
-#include "neug/main/neug_db.h"
+#include "c_api.h"
 #include "node_connection.h"
 
 namespace neug {
@@ -33,19 +34,26 @@ struct AddonData {
 
 // Contains no JS references: environments share this state, not their wrappers.
 struct DatabaseState : public std::enable_shared_from_this<DatabaseState> {
-  DatabaseState(const NeugDBConfig& config, const std::string& mode);
+  DatabaseState(std::string path, std::string mode, int32_t max_threads,
+                bool wal_sync_full);
   ~DatabaseState();
 
   static std::shared_ptr<DatabaseState> Attach(const std::string& handle);
   std::string Share();
-  void Close();
+  void Close(Napi::Env env);
 
   // Keep the native object alive until all attachments/connections release it.
-  const std::unique_ptr<NeugDB> database;
-  const NeugDBConfig options;
+  neug_database* database{nullptr};
+  const std::string path;
   const std::string mode;
+  const int32_t max_threads;
+  const bool wal_sync_full;
+  // Owner shutdown closes every C connection. Keep it exclusive with calls
+  // made through connections on other Workers.
+  mutable std::shared_mutex lifecycle;
 
  private:
+  bool IsClosed() const;
   void RevokeHandle();
   std::string handle_;
 };
@@ -64,8 +72,6 @@ class NodeDatabase : public Napi::ObjectWrap<NodeDatabase> {
   Napi::Value GetOptions(const Napi::CallbackInfo& info);
 
  private:
-  MemoryLevel ParseBufferStrategy(const std::string& level);
-
   std::shared_ptr<DatabaseState> state_;
   bool owner_{false};
 };

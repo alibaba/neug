@@ -90,3 +90,14 @@ void neug_error_destroy(neug_error** error) {
     *error = nullptr;
   }
 }
+
+neug_string_view neug_string_data(const neug_string* string) {
+  return string ? neug::capi::View(string->data) : neug_string_view{};
+}
+
+void neug_string_destroy(neug_string** string) {
+  if (string) {
+    delete *string;
+    *string = nullptr;
+  }
+}

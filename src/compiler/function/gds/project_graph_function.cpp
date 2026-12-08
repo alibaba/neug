@@ -27,7 +27,6 @@
 #include "neug/compiler/common/string_format.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/nested.h"
 #include "neug/compiler/function/gds/gds_graph.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/function/table/bind_data.h"
@@ -69,15 +68,15 @@ struct ProjectedGraphInfoCallInput : public CallFuncInputBase {
   std::string graphName;
 };
 
-static std::string getStringVal(const compiler_impl::Value& value) {
-  value.validateType(common::DataTypeId::kVarchar);
-  return value.getValue<std::string>();
+static std::string getStringVal(const ::neug::Value& value) {
+  value.ValidateType(common::DataTypeId::kVarchar);
+  return value.GetValue<std::string>();
 }
 
-static std::vector<std::string> getListVal(const compiler_impl::Value& value) {
+static std::vector<std::string> getListVal(const ::neug::Value& value) {
   std::vector<std::string> vals;
-  for (auto i = 0u; i < common::NestedVal::getChildrenSize(&value); ++i) {
-    const auto& childValue = *common::NestedVal::getChildVal(&value, i);
+  for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+    const auto& childValue = NestedValue::GetChildren(value)[i];
     vals.push_back(getStringVal(childValue));
   }
   return vals;
@@ -110,7 +109,7 @@ static std::vector<std::string> parseEdgeTriplet(const std::string& value) {
   return result;
 }
 
-static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
+static void extractGraphEntryTableInfos(const ::neug::Value& value,
                                         bool relationships,
                                         ProjectedGraphEntry& entry) {
   auto addInfo = [&](const std::string& name, const std::string& predicate) {
@@ -135,12 +134,12 @@ static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
     }
     entry.edgeInfos.push_back({triplet[0], triplet[1], triplet[2], predicate});
   };
-  switch (value.getDataType().id()) {
+  switch (value.type().id()) {
   case common::DataTypeId::kArray:
   case common::DataTypeId::kList: {
-    for (auto i = 0u; i < common::NestedVal::getChildrenSize(&value); ++i) {
-      const auto& childValue = *common::NestedVal::getChildVal(&value, i);
-      const auto& type = childValue.getDataType();
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      const auto& childValue = NestedValue::GetChildren(value)[i];
+      const auto& type = childValue.type();
       switch (type.id()) {
       case common::DataTypeId::kVarchar: {
         auto tableName = getStringVal(childValue);
@@ -155,23 +154,22 @@ static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
         THROW_BINDER_EXCEPTION(common::stringFormat(
             "Cannot extract graph entry from value {}, has data type {}. LIST "
             "or STRING was expected.",
-            value.toString(), value.getDataType().ToString()));
+            value.to_string(), value.type().ToString()));
       }
       }
     }
   } break;
   case common::DataTypeId::kStruct: {
-    for (auto i = 0u; i < common::StructType::GetNumFields(value.getDataType());
-         ++i) {
-      auto tableName = common::StructType::GetChildName(value.getDataType(), i);
-      auto predicate = getStringVal(*common::NestedVal::getChildVal(&value, i));
+    for (auto i = 0u; i < common::StructType::GetNumFields(value.type()); ++i) {
+      auto tableName = common::StructType::GetChildName(value.type(), i);
+      auto predicate = getStringVal(NestedValue::GetChildren(value)[i]);
       addInfo(tableName, predicate);
     }
   } break;
   case common::DataTypeId::kMap: {
-    for (auto i = 0u; i < common::NestedVal::getChildrenSize(&value); ++i) {
-      const auto& childValue = *common::NestedVal::getChildVal(&value, i);
-      const auto& childType = childValue.getDataType();
+    for (auto i = 0u; i < NestedValue::GetChildren(value).size(); ++i) {
+      const auto& childValue = NestedValue::GetChildren(value)[i];
+      const auto& childType = childValue.type();
       if (childType.id() != common::DataTypeId::kStruct) {
         THROW_BINDER_EXCEPTION(common::stringFormat(
             "Invalid map type, each map entry should be struct type, but is: "
@@ -186,11 +184,10 @@ static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
             childFields));
       }
       // value field for predicates
-      auto predicate =
-          getStringVal(*common::NestedVal::getChildVal(&childValue, 1));
+      auto predicate = getStringVal(NestedValue::GetChildren(childValue)[1]);
       // key field for table names
-      const auto& tableField = *common::NestedVal::getChildVal(&childValue, 0);
-      const auto& tableType = tableField.getDataType();
+      const auto& tableField = NestedValue::GetChildren(childValue)[0];
+      const auto& tableType = tableField.type();
       switch (tableType.id()) {
       case common::DataTypeId::kVarchar: {
         auto tableName = getStringVal(tableField);
@@ -205,7 +202,7 @@ static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
         THROW_BINDER_EXCEPTION(common::stringFormat(
             "Cannot extract graph entry from value {}, has data type {}. "
             "LIST or STRING was expected.",
-            tableField.toString(), tableType.ToString()));
+            tableField.to_string(), tableType.ToString()));
       }
       }
     }
@@ -214,7 +211,7 @@ static void extractGraphEntryTableInfos(const compiler_impl::Value& value,
     THROW_BINDER_EXCEPTION(common::stringFormat(
         "Argument {} has data type {}. LIST, ARRAY, STRUCT or MAP was "
         "expected.",
-        value.toString(), value.getDataType().ToString()));
+        value.to_string(), value.type().ToString()));
   }
 }
 
@@ -287,9 +284,9 @@ static std::unique_ptr<TableFuncBindData> bindProjectGraph(
   validatePredicates(boundEntry);
   binder::expression_vector params;
   params.push_back(std::make_shared<binder::LiteralExpression>(
-      compiler_impl::Value(graphName), ""));
+      ::neug::Value::STRING(graphName), ""));
   params.push_back(std::make_shared<binder::LiteralExpression>(
-      compiler_impl::Value(serializeProjectedGraph(entry)), ""));
+      ::neug::Value::STRING(serializeProjectedGraph(entry)), ""));
   binder::expression_vector cols;
   return std::make_unique<TableFuncBindData>(std::move(cols), 0,
                                              std::move(params));
@@ -300,7 +297,7 @@ static std::unique_ptr<TableFuncBindData> bindDropProjectedGraph(
   auto graphName = input->getLiteralVal<std::string>(0);
   binder::expression_vector params;
   params.push_back(std::make_shared<binder::LiteralExpression>(
-      compiler_impl::Value(graphName), ""));
+      ::neug::Value::STRING(graphName), ""));
   binder::expression_vector cols;
   return std::make_unique<TableFuncBindData>(std::move(cols), 0,
                                              std::move(params));

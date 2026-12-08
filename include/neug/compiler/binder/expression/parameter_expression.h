@@ -23,7 +23,8 @@
 #pragma once
 
 #include "expression.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 
 namespace neug {
 namespace binder {
@@ -34,15 +35,15 @@ class NEUG_API ParameterExpression final : public Expression {
 
  public:
   explicit ParameterExpression(const std::string& parameterName,
-                               compiler_impl::Value value)
-      : Expression{expressionType, value.getDataType().copy(),
+                               ::neug::Value value)
+      : Expression{expressionType, value.type().copy(),
                    createUniqueName(parameterName)},
         parameterName(parameterName),
         value{std::move(value)} {}
 
   void cast(const common::DataType& type) override;
 
-  compiler_impl::Value getValue() const { return value; }
+  ::neug::Value getValue() const { return value; }
 
   std::string getName() const { return parameterName; }
 
@@ -58,7 +59,7 @@ class NEUG_API ParameterExpression final : public Expression {
 
  private:
   std::string parameterName;
-  compiler_impl::Value value;
+  ::neug::Value value;
 };
 
 }  // namespace binder

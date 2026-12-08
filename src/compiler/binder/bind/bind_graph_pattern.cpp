@@ -905,7 +905,7 @@ static std::shared_ptr<Expression> buildNamespacePatternPredicate(
         copyPredicateForVariable(info->predicate, pattern.getUniqueName());
     if (needsLabelDiscriminator) {
       auto label = expressionBinder.createLiteralExpression(
-          compiler_impl::Value(info->entry->get_label()));
+          ::neug::Value::CreateValue(info->entry->get_label()));
       auto labelPredicate = expressionBinder.createEqualityComparisonExpression(
           pattern.getLabelExpression(), std::move(label));
       branch = combineBooleanExpressionsDeduplicated(

@@ -97,7 +97,19 @@ NeuG documentation
    Python API <reference/python_api/index>
    Node.js API <reference/nodejs_api/index>
    Java API <reference/java_api/index>
+   Rust API <reference/rust_api/index>
+   C API <reference/c_api/index>
    C++ API <reference/cpp_api/index>
+
+.. toctree::
+   :hidden:
+
+   reference/rust_api/database
+   reference/rust_api/connection
+   reference/rust_api/query_result
+   reference/c_api/database
+   reference/c_api/connection
+   reference/c_api/query_result
 
 .. toctree::
    :maxdepth: 1

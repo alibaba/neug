@@ -28,6 +28,7 @@
 #include "neug/compiler/function/cast/vector_cast_functions.h"
 #include "neug/compiler/function/comparison/vector_comparison_functions.h"
 #include "neug/compiler/function/date/vector_date_functions.h"
+#include "neug/compiler/function/db_version_function.h"
 #include "neug/compiler/function/export/export_function.h"
 #include "neug/compiler/function/export/json_export_function.h"
 #include "neug/compiler/function/gds/project_graph_function.h"
@@ -106,6 +107,7 @@ FunctionCollection* FunctionCollection::getFunctions() {
       SCALAR_FUNCTION(CastToDateFunction),
       SCALAR_FUNCTION_ALIAS(DateFunction),
       SCALAR_FUNCTION(CastToTimestampFunction),
+      SCALAR_FUNCTION(DateTimeFunction),
       SCALAR_FUNCTION(CastToIntervalFunction),
       SCALAR_FUNCTION_ALIAS(IntervalFunctionAlias),
       SCALAR_FUNCTION_ALIAS(DurationFunction),
@@ -159,6 +161,7 @@ FunctionCollection* FunctionCollection::getFunctions() {
       SCALAR_FUNCTION_ALIAS(SuffixFunction),
       SCALAR_FUNCTION(ReverseFunction),
 
+      TABLE_FUNCTION(DbVersionFunction),
       TABLE_FUNCTION(ShowLoadedExtensionsFunction),
       TABLE_FUNCTION(ShowIndexesFunction),
       TABLE_FUNCTION(OptimizeIndexesFunction),

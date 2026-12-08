@@ -1,6 +1,7 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
 #include "result_reader.h"
 
+#include <algorithm>
 #include <climits>
 #include <unordered_set>
 
@@ -92,6 +93,57 @@ void GraphShape(const rapidjson::Value& json, neug_type type) {
   }
 }
 
+template <neug_type Type, typename Column>
+void ValidateScalarColumn(const Column& column, uint64_t length) {
+  Require(static_cast<uint64_t>(column.values_size()) == length,
+          "Serialized column length mismatch", NEUG_ERROR_BAD_ENCODING);
+  const auto& validity = column.validity();
+  Bitmap(validity, length);
+  if constexpr (Type == NEUG_TYPE_NODE || Type == NEUG_TYPE_RELATIONSHIP ||
+                Type == NEUG_TYPE_PATH) {
+    for (int i = 0; i < column.values_size(); ++i) {
+      if (validity.empty() || (validity[i / 8] & (1 << (i % 8)))) {
+        rapidjson::Document graph;
+        ParseJson(graph, View(column.values(i)));
+        GraphShape(graph, Type);
+      }
+    }
+  }
+}
+
+void ValidateColumn(const Array& array, uint64_t length) {
+  switch (array.typed_array_case()) {
+#define VALIDATE_CASE(Case, field, tag)                                   \
+  case Array::k##Case##Array:                                             \
+    ValidateScalarColumn<NEUG_TYPE_##tag>(array.field##_array(), length); \
+    break;
+    NEUG_C_ARRAYS(VALIDATE_CASE)
+#undef VALIDATE_CASE
+  case Array::kListArray: {
+    const auto& list = array.list_array();
+    const auto& offsets = list.offsets();
+    Require(static_cast<uint64_t>(offsets.size()) == length + 1 &&
+                offsets.Get(0) == 0 &&
+                std::is_sorted(offsets.begin(), offsets.end()),
+            "Invalid serialized list offsets", NEUG_ERROR_BAD_ENCODING);
+    Bitmap(list.validity(), length);
+    ValidateColumn(list.elements(), offsets.Get(offsets.size() - 1));
+    break;
+  }
+  case Array::kStructArray: {
+    const auto& column = array.struct_array();
+    Named(column);
+    Bitmap(column.validity(), length);
+    for (const auto& field : column.fields()) {
+      ValidateColumn(field, length);
+    }
+    break;
+  }
+  case Array::TYPED_ARRAY_NOT_SET:
+    break;
+  }
+}
+
 neug_value_view JsonView(const neug_value_view& parent,
                          const rapidjson::Value& child) {
   return {parent._owner, &child, 0, 2};
@@ -128,6 +180,14 @@ const rapidjson::Value& JsonData(const neug_value_view& value) {
 }
 
 }  // namespace
+
+void ValidateSerializedResult(const QueryResponse& response) {
+  Require(response.row_count() >= 0, "Negative serialized row count",
+          NEUG_ERROR_BAD_ENCODING);
+  for (const auto& array : response.arrays()) {
+    ValidateColumn(array, response.row_count());
+  }
+}
 
 neug_value_view Cell(const neug_result* result, uint64_t row, uint64_t column) {
   const auto& response = Response(result);
@@ -290,6 +350,11 @@ double Number(const neug_value_view& value) {
           "Temporal values are not floating-point numbers", NEUG_ERROR_TYPE);
   return static_cast<double>(Signed(value));
 }
+neug_string_view GraphJson(const neug_value_view& value) {
+  NotNull(value);
+  return View(GraphText(value));
+}
+
 neug_string_view String(const neug_value_view& value) {
   NotNull(value);
   if (value._source == 2) {

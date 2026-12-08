@@ -207,10 +207,10 @@ BoundCopyFromInfo::BoundCopyFromInfo(
 
 // boundCopyOptions: keys are upper-case (see bindParsingOptions).
 static bool autoDetectEnabled(
-    const case_insensitive_map_t<compiler_impl::Value>& boundCopyOptions) {
+    const case_insensitive_map_t<::neug::Value>& boundCopyOptions) {
   auto it = boundCopyOptions.find("AUTO_DETECT");
   if (it != boundCopyOptions.end()) {
-    return it->second.getValue<bool>();
+    return it->second.GetValue<bool>();
   }
   return true;
 }
@@ -253,9 +253,9 @@ std::unique_ptr<BoundStatement> Binder::bindCopyFromClause(
                          tableName, tableName));
       }
       auto from =
-          options.at(CopyConstants::FROM_OPTION_NAME).getValue<std::string>();
+          options.at(CopyConstants::FROM_OPTION_NAME).GetValue<std::string>();
       auto to =
-          options.at(CopyConstants::TO_OPTION_NAME).getValue<std::string>();
+          options.at(CopyConstants::TO_OPTION_NAME).GetValue<std::string>();
       for (auto* relEntry : entry) {
         if (relEntry->src_label_name == from &&
             relEntry->dst_label_name == to) {
@@ -416,7 +416,7 @@ std::unique_ptr<BoundStatement> Binder::bindCopyRelFrom(
 
 std::unique_ptr<BoundStatement> Binder::bindCopyNodeFromNoSchema(
     const Statement& statement,
-    const case_insensitive_map_t<compiler_impl::Value>& boundCopyOptions,
+    const case_insensitive_map_t<::neug::Value>& boundCopyOptions,
     bool temporary) {
   (void) boundCopyOptions;
   auto& copyStatement = neug_dynamic_cast<const CopyFrom&>(statement);
@@ -441,7 +441,7 @@ std::unique_ptr<BoundStatement> Binder::bindCopyNodeFromNoSchema(
 
 std::unique_ptr<BoundStatement> Binder::bindCopyRelFromNoSchema(
     const Statement& statement,
-    const case_insensitive_map_t<compiler_impl::Value>& boundCopyOptions,
+    const case_insensitive_map_t<::neug::Value>& boundCopyOptions,
     bool temporary) {
   auto& copyStatement = statement.constCast<CopyFrom>();
   if (copyStatement.byColumn()) {
@@ -455,8 +455,8 @@ std::unique_ptr<BoundStatement> Binder::bindCopyRelFromNoSchema(
         "COPY into an edge type requires FROM and TO options naming "
         "existing vertex types.");
   }
-  auto fromLabel = fromIt->second.getValue<std::string>();
-  auto toLabel = toIt->second.getValue<std::string>();
+  auto fromLabel = fromIt->second.GetValue<std::string>();
+  auto toLabel = toIt->second.GetValue<std::string>();
   auto* srcCatalogEntry = bindNodeTableEntry(fromLabel);
   auto* dstCatalogEntry = bindNodeTableEntry(toLabel);
   Binder::validateNodeTableType(srcCatalogEntry);

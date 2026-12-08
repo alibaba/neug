@@ -53,7 +53,7 @@ bool isInteger(const DataTypeId type) {
 }
 
 std::optional<uint64_t> getStaticCount(const Expression& expression) {
-  std::optional<compiler_impl::Value> value;
+  std::optional<::neug::Value> value;
   switch (expression.expressionType) {
   case ExpressionType::LITERAL:
     value = expression.constCast<LiteralExpression>().getValue();
@@ -64,46 +64,46 @@ std::optional<uint64_t> getStaticCount(const Expression& expression) {
   default:
     return std::nullopt;
   }
-  if (value->isNull()) {
+  if (value->IsNull()) {
     THROW_BINDER_EXCEPTION("REPEAT count cannot be NULL.");
   }
-  switch (value->getDataType().id()) {
+  switch (value->type().id()) {
   case DataTypeId::kInt8: {
-    const auto count = value->getValue<int8_t>();
+    const auto count = value->GetValue<int8_t>();
     if (count < 0) {
       THROW_BINDER_EXCEPTION("REPEAT count cannot be negative.");
     }
     return static_cast<uint64_t>(count);
   }
   case DataTypeId::kInt16: {
-    const auto count = value->getValue<int16_t>();
+    const auto count = value->GetValue<int16_t>();
     if (count < 0) {
       THROW_BINDER_EXCEPTION("REPEAT count cannot be negative.");
     }
     return static_cast<uint64_t>(count);
   }
   case DataTypeId::kInt32: {
-    const auto count = value->getValue<int32_t>();
+    const auto count = value->GetValue<int32_t>();
     if (count < 0) {
       THROW_BINDER_EXCEPTION("REPEAT count cannot be negative.");
     }
     return static_cast<uint64_t>(count);
   }
   case DataTypeId::kInt64: {
-    const auto count = value->getValue<int64_t>();
+    const auto count = value->GetValue<int64_t>();
     if (count < 0) {
       THROW_BINDER_EXCEPTION("REPEAT count cannot be negative.");
     }
     return static_cast<uint64_t>(count);
   }
   case DataTypeId::kUInt8:
-    return value->getValue<uint8_t>();
+    return value->GetValue<uint8_t>();
   case DataTypeId::kUInt16:
-    return value->getValue<uint16_t>();
+    return value->GetValue<uint16_t>();
   case DataTypeId::kUInt32:
-    return value->getValue<uint32_t>();
+    return value->GetValue<uint32_t>();
   case DataTypeId::kUInt64:
-    return value->getValue<uint64_t>();
+    return value->GetValue<uint64_t>();
   default:
     return std::nullopt;
   }
@@ -116,15 +116,15 @@ std::optional<uint64_t> getStaticCollectionSize(const Expression& expression) {
   }
   if (expression.expressionType == ExpressionType::LITERAL) {
     const auto value = expression.constCast<LiteralExpression>().getValue();
-    if (!value.isNull() && ListFunctionUtils::isListLike(value.getDataType())) {
-      return value.getChildrenSize();
+    if (!value.IsNull() && ListFunctionUtils::isListLike(value.type())) {
+      return NestedValue::GetChildren(value).size();
     }
     return std::nullopt;
   }
   if (expression.expressionType == ExpressionType::PARAMETER) {
     const auto value = expression.constCast<ParameterExpression>().getValue();
-    if (!value.isNull() && ListFunctionUtils::isListLike(value.getDataType())) {
-      return value.getChildrenSize();
+    if (!value.IsNull() && ListFunctionUtils::isListLike(value.type())) {
+      return NestedValue::GetChildren(value).size();
     }
     return std::nullopt;
   }

@@ -40,6 +40,146 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
+def test_datetime_public_type_returns_python_datetime(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('1969-12-31 23:59:59.123'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '1969-12-31 23:59:59.123'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, datetime(event.raw), "
+        "CAST(event.raw, 'DATETIME'), "
+        "TIMESTAMP('1969-12-31 23:59:59.123'), DATETIME(NULL);"
+    )
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 123000)
+    assert list(result) == [[expected, expected, expected, expected, None]]
+
+
+@pytest.mark.parametrize(
+    "text, interval, expected",
+    [
+        (
+            "2024-01-31 23:59:59.123",
+            "1 second",
+            datetime.datetime(2024, 2, 1, 0, 0, 0, 123000),
+        ),
+        (
+            "2024-01-31 23:59:59.123",
+            "1 month",
+            datetime.datetime(2024, 2, 29, 23, 59, 59, 123000),
+        ),
+        ("1969-12-31 12:00:00", "1 month", datetime.datetime(1970, 1, 31, 12)),
+    ],
+)
+def test_datetime_arithmetic_matches_property_evaluation(
+    empty_db, text, interval, expected
+):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);")
+    conn.execute(f"CREATE (:Event {{id: 1, at: DATETIME('{text}')}});")
+    result = conn.execute(
+        f"MATCH (event:Event) RETURN DATETIME('{text}') + CAST('{interval}', 'INTERVAL'), "
+        f"event.at + CAST('{interval}', 'INTERVAL'), "
+        f"CAST('{interval}', 'INTERVAL') + DATETIME('{text}');"
+    )
+    assert list(result) == [[expected, expected, expected]]
+    difference = conn.execute(
+        "RETURN CAST(DATETIME('2024-01-01 00:00:01') - "
+        "DATETIME('2024-01-01 00:00:00'), 'INT64'), "
+        "DATETIME('2024-01-01 00:00:01') - CAST('1 second', 'INTERVAL');"
+    )
+    assert list(difference) == [[1000, datetime.datetime(2024, 1, 1)]]
+
+
+def test_temporal_parsing_matches_constants_defaults_and_properties(empty_db):
+    _, conn = empty_db
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        "at DATETIME DEFAULT DATETIME('2024-01-01 08:00:00+08:00'));"
+    )
+    conn.execute("CREATE (:Event {id: 1, raw: '2024-01-01 08:00:00+08:00'});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        "DATETIME('2024-01-01 08:00:00+08:00'), CAST(event.raw, 'DATETIME'), "
+        "CAST('2024-01-01 08:00:00+08:00', 'DATETIME');"
+    )
+    assert list(result) == [[datetime.datetime(2024, 1, 1)] * 5]
+    conn.execute("MATCH (event:Event) SET event.raw = '2024-01-01 08:00:00junk';")
+    for query in (
+        "RETURN DATETIME('2024-01-01 08:00:00junk');",
+        "MATCH (event:Event) RETURN DATETIME(event.raw);",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'DATETIME');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+    conn.execute("MATCH (event:Event) SET event.raw = '12:34:56';")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN CAST(CAST('12:34:56', 'INTERVAL'), 'INT64'), "
+        "CAST(CAST(event.raw, 'INTERVAL'), 'INT64');"
+    )
+    assert list(result) == [[45296000, 45296000]]
+    conn.execute("MATCH (event:Event) SET event.raw = '';")
+    for query in (
+        "RETURN CAST('', 'INTERVAL');",
+        "RETURN INTERVAL('');",
+        "MATCH (event:Event) RETURN CAST(event.raw, 'INTERVAL');",
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(query)
+
+
+@pytest.mark.parametrize("fraction", ["123", "123456", "1234567", "123456789"])
+@pytest.mark.parametrize("before_epoch", [False, True])
+@pytest.mark.parametrize("with_offset", [False, True])
+def test_timestamp_precision_matches_scalar_and_nested_paths(
+    empty_db, fraction, before_epoch, with_offset
+):
+    _, conn = empty_db
+    base = (
+        datetime.datetime(1969, 12, 31, 23, 59, 59)
+        if before_epoch
+        else datetime.datetime(1970, 1, 1)
+    )
+    wall_time = base + datetime.timedelta(hours=8 if with_offset else 0)
+    text = wall_time.strftime("%Y-%m-%d %H:%M:%S") + "." + fraction
+    if with_offset:
+        text += "+08:00"
+    expected = base + datetime.timedelta(milliseconds=123)
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+        f"at DATETIME DEFAULT DATETIME('{text}'));"
+    )
+    conn.execute(f"CREATE (:Event {{id: 1, raw: '{text}'}});")
+    result = conn.execute(
+        "MATCH (event:Event) RETURN event.at, DATETIME(event.raw), "
+        f"CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [
+        [expected, expected, expected, [expected], [expected], {"at": expected}]
+    ]
+
+
+def test_nested_pre_epoch_timestamp_rounding_and_trailing_junk(empty_db):
+    _, conn = empty_db
+    text = "1969-12-31 23:59:59.999999"
+    expected = datetime.datetime(1969, 12, 31, 23, 59, 59, 999000)
+    result = conn.execute(
+        f"RETURN CAST('{text}', 'DATETIME'), CAST('[{text}]', 'DATETIME[]'), "
+        f"CAST('[{text}]', 'DATETIME[1]'), CAST('{{at:{text}}}', 'STRUCT(at DATETIME)');"
+    )
+    assert list(result) == [[expected, [expected], [expected], {"at": expected}]]
+    for target, value in (
+        ("DATETIME", "1970-01-01 00:00:00.123456789junk"),
+        ("DATETIME[]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("DATETIME[1]", "[1970-01-01 00:00:00.123456789junk]"),
+        ("STRUCT(at DATETIME)", "{at:1970-01-01 00:00:00.123456789junk}"),
+    ):
+        with pytest.raises(RuntimeError):
+            conn.execute(f"RETURN CAST('{value}', '{target}');")
+
+
 def _profile_operator_names(result):
     return [
         operator["operator_name"]
@@ -1887,37 +2027,75 @@ def test_exists_correlated_properties(empty_db, negated, prefix, inner, matched)
     )
     assert list(result) == [[i] for i in expected]
 
-    if "WITH" not in prefix:
-        # A separate outer predicate must still apply to the semi/anti join result.
-        result = conn.execute(
-            f"{prefix} WHERE {key} > 0 AND "
-            f"{'NOT ' if negated else ''}EXISTS {{ {inner} }} "
-            f"RETURN {key} ORDER BY {key};"
-        )
-        assert list(result) == [[i] for i in expected if i > 0]
+    # A separate outer predicate must still apply after MATCH or WITH.
+    result = conn.execute(
+        f"{prefix} WHERE {key} > 0 AND "
+        f"{'NOT ' if negated else ''}EXISTS {{ {inner} }} "
+        f"RETURN {key} ORDER BY {key};"
+    )
+    assert list(result) == [[i] for i in expected if i > 0]
+
+
+@pytest.mark.parametrize("predicate", ["ok", "ok AND true"])
+@pytest.mark.parametrize("node_count", [0, 1, 10])
+def test_with_where_materialized_boolean_alias(empty_db, predicate, node_count):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
+    for node_id in range(node_count):
+        conn.execute(f"CREATE (:Note {{id: {node_id}}});")
+    result = conn.execute(
+        "MATCH (n:Note) WITH count(*) > 0 AND count(*) < 10 AS ok "
+        f"WHERE {predicate} RETURN ok;"
+    )
+    assert list(result) == ([[True]] if 0 < node_count < 10 else [])
 
 
 @pytest.mark.parametrize("negated", [False, True])
 @pytest.mark.parametrize(
-    "prefix, correlation",
+    "inner, matched",
     [
-        ("MATCH (m:Note) WHERE", "n.id = m.id + 0"),
-        (
-            "MATCH (m:Note) WITH m.id AS mid WHERE mid > 0 AND",
-            "n.id = mid",
-        ),
+        ("MATCH (n:Note) WHERE n.id = mid", [1, 2]),
+        ("MATCH (t:Tag) WHERE t.note_id = mid", [1]),
     ],
 )
-def test_exists_unsupported_correlation_returns_error(
-    empty_db, negated, prefix, correlation
-):
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        "mid > 0 AND {exists} AND mid < 3",
+        "{exists} AND (mid > 0 AND mid < 3)",
+        "(mid > 0 AND mid < 3) AND {exists}",
+    ],
+)
+def test_with_where_correlated_exists(empty_db, negated, inner, matched, predicate):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
+    conn.execute("CREATE NODE TABLE Tag(id INT64 PRIMARY KEY, note_id INT64);")
+    conn.execute(
+        "CREATE (:Note {id: 0}), (:Note {id: 1}), (:Note {id: 2}), (:Note {id: 3});"
+    )
+    conn.execute(
+        "CREATE (:Tag {id: 0, note_id: 1}), (:Tag {id: 1, note_id: 1}), "
+        "(:Tag {id: 2, note_id: 3});"
+    )
+    subquery = f"EXISTS {{ {inner} }}"
+    exists = f"NOT {subquery}" if negated else subquery
+    result = conn.execute(
+        "MATCH (m:Note) WITH m.id AS mid WHERE "
+        f"{predicate.format(exists=exists)} RETURN mid ORDER BY mid;"
+    )
+    expected = [mid for mid in (1, 2) if (mid in matched) != negated]
+    assert list(result) == [[mid] for mid in expected]
+
+
+@pytest.mark.parametrize("negated", [False, True])
+def test_exists_unsupported_correlation_returns_error(empty_db, negated):
     _, conn = empty_db
     conn.execute("CREATE NODE TABLE Note(id INT64 PRIMARY KEY);")
     conn.execute("CREATE (:Note {id: 0}), (:Note {id: 1});")
     with pytest.raises(RuntimeError):
         conn.execute(
-            f"{prefix} {'NOT ' if negated else ''}EXISTS {{ "
-            f"MATCH (n:Note) WHERE {correlation} }} RETURN 1;"
+            f"MATCH (m:Note) WHERE {'NOT ' if negated else ''}EXISTS {{ "
+            "MATCH (n:Note) WHERE n.id = m.id + 0 } RETURN 1;"
         )
 
     # Planning failure must leave the connection usable for another query.

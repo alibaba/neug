@@ -141,13 +141,12 @@ BoundTableScanInfo Binder::bindTableFunc(
     for (size_t i = 0; i < canonical.size(); ++i) {
       if (!canonical[i]) {
         canonical[i] = std::make_shared<LiteralExpression>(
-            compiler_impl::Value(std::string{}), "omitted_" + names[i].first);
+            ::neug::Value::STRING(std::string{}), "omitted_" + names[i].first);
       } else if (canonical[i]->expressionType == ExpressionType::LITERAL) {
         const auto value =
             canonical[i]->constCast<LiteralExpression>().getValue();
-        if (value.isNull() ||
-            value.getDataType().id() != DataTypeId::kVarchar ||
-            value.getValue<std::string>().empty())
+        if (value.IsNull() || value.type().id() != DataTypeId::kVarchar ||
+            value.GetValue<std::string>().empty())
           THROW_INVALID_ARGUMENT_EXCEPTION(
               "CALL named arguments must be nonempty strings");
       }

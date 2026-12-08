@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-Same system dependencies as NeuG (CMake >= 3.16, C++20 compiler), plus:
+Source builds use the same system dependencies as NeuG. The standalone addon
+build uses CMake >= 3.16, a C++17 compiler, and an installed NeuG C SDK.
 
 - Node.js >= 20.0.0
 - macOS package builds only: `delocate==0.13.0`
@@ -56,7 +57,29 @@ make build
 This will:
 1. Install Node.js dependencies (`npm install`)
 2. Build the native addon via the main NeuG CMake project (`-DBUILD_NODEJS=ON`)
+   and link it to the C ABI exported by `libneug`
 3. Copy the resulting `neug_node_bind.node` to `build/Release/`
+
+### Build against an installed C SDK
+
+For example, from `tools/nodejs_bind` on Apple Silicon:
+
+```bash
+npm ci
+cmake -S . -B build/sdk -DNEUG_C_SDK_DIR=/path/to/sdk -DCMAKE_BUILD_TYPE=Release
+cmake --build build/sdk --config Release --parallel 2
+cmake --install build/sdk --config Release --prefix "$PWD/build/Release/osx_arm64"
+```
+
+Use the SDK built from the same NeuG source revision as the addon. The SDK
+prefix contains `include/neug/c/neug.h` and the link library under `lib/`.
+On Windows pass `-DNODE_IMPORT_LIB=/path/to/node.lib` and use an SDK with
+`bin/neug.dll`. Install under the matching platform directory, such as
+`linux_x86_64` or `windows_arm64`.
+
+The npm release builds use the full NeuG core so that extension installation
+and loading continue to work as before. A compatible Lite SDK can also build
+the addon for applications that only need the capabilities of the Lite core.
 
 ### Pack
 
@@ -86,7 +109,7 @@ For local source builds, use `NEUG_NATIVE_ARCH=ON make dev`.
 The resulting tarball can be installed without a C++ build environment:
 
 ```bash
-npm install ./neug-0.3.1.tgz
+npm install ./neug-0.4.0.tgz
 ```
 
  

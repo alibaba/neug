@@ -42,7 +42,6 @@
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/common/system_config.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/value_converter.h"
 #include "neug/compiler/function/cast/functions/cast_from_string_functions.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
 #include "neug/compiler/function/sequence/sequence_functions.h"
@@ -59,6 +58,7 @@
 #include "neug/compiler/parser/expression/parsed_literal_expression.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/exception/message.h"
+#include "neug/utils/property/default_value.h"
 
 using namespace neug::common;
 using namespace neug::parser;
@@ -80,10 +80,10 @@ static std::optional<::neug::Value> tryConvertTemporalDefault(
     return std::nullopt;
   }
   auto literal = literalExpr->getValue();
-  if (literal.getDataType().id() != DataTypeId::kVarchar) {
+  if (literal.IsNull() || literal.type().id() != DataTypeId::kVarchar) {
     return std::nullopt;
   }
-  const auto literalString = literal.getValue<std::string>();
+  const auto literalString = literal.GetValue<std::string>();
   const auto functionName = functionExpr->getNormalizedFunctionName();
   switch (type.id()) {
   case DataTypeId::kDate:
@@ -92,7 +92,7 @@ static std::optional<::neug::Value> tryConvertTemporalDefault(
     }
     break;
   case DataTypeId::kTimestampMs:
-    if (functionName == "TIMESTAMP") {
+    if (functionName == "TIMESTAMP" || functionName == "DATETIME") {
       return ::neug::Value::TIMESTAMPMS(::neug::DateTime(literalString));
     }
     break;
@@ -154,8 +154,7 @@ std::vector<BoundPropertyDefinition> Binder::bindPropertyDefinitions(
       auto directDefault =
           tryConvertTemporalDefault(def.defaultExpr.get(), type);
       if (directDefault.has_value()) {
-        boundDefault = expressionBinder.createLiteralExpression(
-            common::convertToCompilerValue(*directDefault, type));
+        boundDefault = expressionBinder.createLiteralExpression(*directDefault);
       } else {
         auto defaultExpr = resolvePropertyDefault(def.defaultExpr.get(), type,
                                                   tableName, def.getName());
@@ -202,8 +201,8 @@ std::unique_ptr<parser::ParsedExpression> Binder::resolvePropertyDefault(
     const std::string& tableName, const std::string& propertyName) {
   if (parsedDefault == nullptr) {  // No default provided.
     // set system default value if query default value is not set
-    return std::make_unique<ParsedLiteralExpression>(
-        compiler_impl::Value::createDefaultValue(type), "NULL");
+    return std::make_unique<ParsedLiteralExpression>(get_default_value(type),
+                                                     "NULL");
   } else {
     return parsedDefault->copy();
   }
@@ -306,11 +305,11 @@ void Binder::validateColumnExistence(SchemaEntry* entry,
 }
 
 static ExtendDirection getStorageDirection(
-    const case_insensitive_map_t<compiler_impl::Value>& options) {
+    const case_insensitive_map_t<::neug::Value>& options) {
   if (options.contains(TableOptionConstants::REL_STORAGE_DIRECTION_OPTION)) {
     return ExtendDirectionUtil::fromString(
         options.at(TableOptionConstants::REL_STORAGE_DIRECTION_OPTION)
-            .toString());
+            .to_string());
   }
   return DEFAULT_EXTEND_DIRECTION;
 }

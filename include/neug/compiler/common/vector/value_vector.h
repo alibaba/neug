@@ -25,6 +25,7 @@
 #include <optional>
 #include <utility>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/assert.h"
 #include "neug/compiler/common/cast.h"
 #include "neug/compiler/common/copy_constructors.h"
@@ -34,9 +35,6 @@
 #include "neug/compiler/common/vector/auxiliary_buffer.h"
 
 namespace neug {
-namespace compiler_impl {
-class Value;
-}  // namespace compiler_impl
 
 namespace common {
 
@@ -143,9 +141,11 @@ class NEUG_API ValueVector {
                           const uint8_t* srcVectorData);
   void copyFromVectorData(uint64_t dstPos, const ValueVector* srcVector,
                           uint64_t srcPos);
-  void copyFromValue(uint64_t pos, const compiler_impl::Value& value);
+  // Write and read shared scalar values at the compiler's vector boundary.
+  // The vector owns its physical layout, including offsets and temporal units.
+  void copyFromValue(uint64_t pos, const ::neug::Value& value);
 
-  std::unique_ptr<compiler_impl::Value> getAsValue(uint64_t pos) const;
+  Value getAsValue(uint64_t pos) const;
 
   uint8_t* getData() const { return valueBuffer.get(); }
 
@@ -160,11 +160,6 @@ class NEUG_API ValueVector {
   // return false. For an unflat vector, its selection vector is also updated to
   // the resultSelVector.
   static bool discardNull(ValueVector& vector);
-
-  void serialize(Serializer& ser) const;
-  static std::unique_ptr<ValueVector> deSerialize(
-      Deserializer& deSer, storage::MemoryManager* mm,
-      std::shared_ptr<DataChunkState> dataChunkState);
 
   SelectionVector* getSelVectorPtr() const {
     return state ? &state->getSelVectorUnsafe() : nullptr;

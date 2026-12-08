@@ -19,9 +19,9 @@
 namespace neug {
 
 /// Thread-safe RFC4122 v4 UUID generator.  Internally uses a thread_local
-/// mt19937 seeded once per thread from std::random_device, so generate()
-/// has no per-call seeding cost and is safe to call concurrently from
-/// multiple threads.
+/// mt19937 seeded on first use and reseeded after fork(), so Generate()
+/// avoids per-call seeding and is safe to call concurrently from multiple
+/// threads and in forked children.
 class UUIDGenerator {
  public:
   static std::string Generate();

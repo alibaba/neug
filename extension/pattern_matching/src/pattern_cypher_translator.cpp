@@ -33,11 +33,11 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/enums/clause_type.h"
 #include "neug/compiler/common/enums/expression_type.h"
 #include "neug/compiler/common/enums/query_rel_type.h"
 #include "neug/compiler/common/enums/statement_type.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/parser/expression/parsed_expression.h"
 #include "neug/compiler/parser/expression/parsed_function_expression.h"
 #include "neug/compiler/parser/expression/parsed_literal_expression.h"
@@ -60,7 +60,6 @@ namespace {
 
 using common::DataTypeId;
 using common::ExpressionType;
-using compiler_impl::Value;
 using parser::MatchClause;
 using parser::NodePattern;
 using parser::ParsedExpression;
@@ -344,34 +343,34 @@ class OfficialCypherPatternTranslator {
 
   bool convert_value_to_json(const Value& value, rapidjson::Value* out,
                              bool negate = false) {
-    if (value.isNull()) {
+    if (value.IsNull()) {
       return unsupported(
           "NULL literal is not supported in PATTERN_MATCH "
           "property constraints");
     }
-    switch (value.getDataType().id()) {
+    switch (value.type().id()) {
     case DataTypeId::kBoolean:
       if (negate) {
         return unsupported(
             "boolean literals cannot be negated in "
             "PATTERN_MATCH property constraints");
       }
-      out->SetBool(value.getValue<bool>());
+      out->SetBool(value.GetValue<bool>());
       return true;
     case DataTypeId::kInt8:
-      out->SetInt(negate ? -static_cast<int>(value.getValue<int8_t>())
-                         : static_cast<int>(value.getValue<int8_t>()));
+      out->SetInt(negate ? -static_cast<int>(value.GetValue<int8_t>())
+                         : static_cast<int>(value.GetValue<int8_t>()));
       return true;
     case DataTypeId::kInt16:
-      out->SetInt(negate ? -static_cast<int>(value.getValue<int16_t>())
-                         : static_cast<int>(value.getValue<int16_t>()));
+      out->SetInt(negate ? -static_cast<int>(value.GetValue<int16_t>())
+                         : static_cast<int>(value.GetValue<int16_t>()));
       return true;
     case DataTypeId::kInt32:
-      out->SetInt(negate ? -value.getValue<int32_t>()
-                         : value.getValue<int32_t>());
+      out->SetInt(negate ? -value.GetValue<int32_t>()
+                         : value.GetValue<int32_t>());
       return true;
     case DataTypeId::kInt64: {
-      const int64_t raw = value.getValue<int64_t>();
+      const int64_t raw = value.GetValue<int64_t>();
       if (negate && raw == std::numeric_limits<int64_t>::min()) {
         return unsupported("integer literal is out of range after negation");
       }
@@ -380,20 +379,20 @@ class OfficialCypherPatternTranslator {
     }
     case DataTypeId::kUInt8:
       if (negate) {
-        out->SetInt(-static_cast<int>(value.getValue<uint8_t>()));
+        out->SetInt(-static_cast<int>(value.GetValue<uint8_t>()));
       } else {
-        out->SetUint(static_cast<unsigned>(value.getValue<uint8_t>()));
+        out->SetUint(static_cast<unsigned>(value.GetValue<uint8_t>()));
       }
       return true;
     case DataTypeId::kUInt16:
       if (negate) {
-        out->SetInt(-static_cast<int>(value.getValue<uint16_t>()));
+        out->SetInt(-static_cast<int>(value.GetValue<uint16_t>()));
       } else {
-        out->SetUint(static_cast<unsigned>(value.getValue<uint16_t>()));
+        out->SetUint(static_cast<unsigned>(value.GetValue<uint16_t>()));
       }
       return true;
     case DataTypeId::kUInt32: {
-      const uint32_t raw = value.getValue<uint32_t>();
+      const uint32_t raw = value.GetValue<uint32_t>();
       if (negate) {
         if (raw > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
           out->SetInt64(-static_cast<int64_t>(raw));
@@ -406,7 +405,7 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kUInt64: {
-      const uint64_t raw = value.getValue<uint64_t>();
+      const uint64_t raw = value.GetValue<uint64_t>();
       if (negate) {
         if (raw > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
           return unsupported(
@@ -420,12 +419,12 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kFloat:
-      out->SetDouble(negate ? -static_cast<double>(value.getValue<float>())
-                            : static_cast<double>(value.getValue<float>()));
+      out->SetDouble(negate ? -static_cast<double>(value.GetValue<float>())
+                            : static_cast<double>(value.GetValue<float>()));
       return true;
     case DataTypeId::kDouble:
-      out->SetDouble(negate ? -value.getValue<double>()
-                            : value.getValue<double>());
+      out->SetDouble(negate ? -value.GetValue<double>()
+                            : value.GetValue<double>());
       return true;
     case DataTypeId::kVarchar: {
       if (negate) {
@@ -433,7 +432,7 @@ class OfficialCypherPatternTranslator {
             "string literals cannot be negated in "
             "PATTERN_MATCH property constraints");
       }
-      const auto str = value.getValue<std::string>();
+      const auto str = value.GetValue<std::string>();
       out->SetString(str.c_str(), static_cast<rapidjson::SizeType>(str.size()),
                      doc_.GetAllocator());
       return true;
@@ -769,13 +768,13 @@ class OfficialCypherPatternTranslator {
     }
     const auto& literal = expr.constCast<parser::ParsedLiteralExpression>();
     const auto value = literal.getValue();
-    if (value.isNull()) {
+    if (value.IsNull()) {
       return unsupported(std::string("PATTERN_MATCH ") + clause +
                          " cannot be NULL");
     }
-    switch (value.getDataType().id()) {
+    switch (value.type().id()) {
     case DataTypeId::kInt8: {
-      auto raw = value.getValue<int8_t>();
+      auto raw = value.GetValue<int8_t>();
       if (raw < 0)
         return unsupported(std::string("PATTERN_MATCH ") + clause +
                            " cannot be negative");
@@ -783,7 +782,7 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kInt16: {
-      auto raw = value.getValue<int16_t>();
+      auto raw = value.GetValue<int16_t>();
       if (raw < 0)
         return unsupported(std::string("PATTERN_MATCH ") + clause +
                            " cannot be negative");
@@ -791,7 +790,7 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kInt32: {
-      auto raw = value.getValue<int32_t>();
+      auto raw = value.GetValue<int32_t>();
       if (raw < 0)
         return unsupported(std::string("PATTERN_MATCH ") + clause +
                            " cannot be negative");
@@ -799,7 +798,7 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kInt64: {
-      auto raw = value.getValue<int64_t>();
+      auto raw = value.GetValue<int64_t>();
       if (raw < 0)
         return unsupported(std::string("PATTERN_MATCH ") + clause +
                            " cannot be negative");
@@ -807,16 +806,16 @@ class OfficialCypherPatternTranslator {
       return true;
     }
     case DataTypeId::kUInt8:
-      *out = static_cast<uint64_t>(value.getValue<uint8_t>());
+      *out = static_cast<uint64_t>(value.GetValue<uint8_t>());
       return true;
     case DataTypeId::kUInt16:
-      *out = static_cast<uint64_t>(value.getValue<uint16_t>());
+      *out = static_cast<uint64_t>(value.GetValue<uint16_t>());
       return true;
     case DataTypeId::kUInt32:
-      *out = static_cast<uint64_t>(value.getValue<uint32_t>());
+      *out = static_cast<uint64_t>(value.GetValue<uint32_t>());
       return true;
     case DataTypeId::kUInt64:
-      *out = value.getValue<uint64_t>();
+      *out = value.GetValue<uint64_t>();
       return true;
     default:
       return unsupported(std::string("PATTERN_MATCH ") + clause +
