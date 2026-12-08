@@ -198,6 +198,9 @@ class NEUG_API EdgeTable {
   void DetachInAdjlist(vid_t vid, Allocator& alloc);
 
  private:
+  // Both property-storage rebuilds export only visible edges and batch-insert
+  // at timestamp zero, producing clean CSRs. Preserve csr_needs_compaction_:
+  // a pending input stays conservative until the next Compact.
   void dropAndCreateNewBundledCSR(Checkpoint& ckp, ColumnBase* prev_data_col);
   void dropAndCreateNewUnbundledCSR(Checkpoint& ckp, bool delete_property,
                                     bool preserve_bundled_property = false);
@@ -210,6 +213,11 @@ class NEUG_API EdgeTable {
   std::unique_ptr<Table> table_;
   std::atomic<uint64_t> table_idx_{0};
   std::atomic<uint64_t> capacity_{0};
+  // Independent of checkpoint dirtiness: timestamp-zero batch inserts dirty
+  // modules without introducing timestamps or tombstones. Ordinary writers
+  // (including EdgeTableView) set this before touching either CSR. Only an
+  // exclusive successful Compact may clear it.
+  std::atomic<bool> csr_needs_compaction_{false};
 
   friend class PropertyGraph;
   friend class EdgeTableView;
