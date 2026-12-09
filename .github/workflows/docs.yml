@@ -1,7 +1,7 @@
 name: Generate Documentation
 
 on:
-    pull_request:
+    push:
       branches:
         - main
       paths:

@@ -34,6 +34,7 @@ add_neug_test(csr_test test_csr_stream_ops.cc
 add_neug_test(test_vertex_table test_vertex_table.cc)
 
 add_neug_test(edge_table_test test_edge_table.cc)
+add_neug_test(edge_copy_checkpoint_test test_edge_copy_checkpoint.cc)
 
 add_neug_test(graph_view_test test_graph_view.cc)
 

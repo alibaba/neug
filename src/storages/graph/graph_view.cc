@@ -156,6 +156,7 @@ EdgeTableView::EdgeTableView(EdgeTable& table)
       out_csr_(table.out_csr_.get()),
       in_csr_(table.in_csr_.get()),
       table_idx_(&table.table_idx_),
+      csr_needs_compaction_(&table.csr_needs_compaction_),
       view_(*table.table()) {}
 
 CsrView EdgeTableView::GetOutgoingView(timestamp_t ts) const {
@@ -212,6 +213,7 @@ std::pair<int32_t, const void*> EdgeTableView::AddEdge(
     vid_t src_lid, vid_t dst_lid, const std::vector<Value>& properties,
     timestamp_t ts, Allocator& alloc, bool insert_safe,
     EdgeInsertOffsets* offsets) {
+  csr_needs_compaction_->store(true, std::memory_order_relaxed);
   return internal::insert_edge_into_csr_internal(
       *out_csr_, *in_csr_, view_, *table_idx_, *meta_, src_lid, dst_lid,
       properties, ts, alloc, insert_safe, offsets);
