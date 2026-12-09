@@ -482,7 +482,7 @@ static void parse_params_type_impl(const physical::PhysicalPlan& plan,
         const auto& triplet = predicate.or_predicates(0).predicates(0);
         expression_parse(triplet.expression(), params_type);
       }
-      for (const auto& predicate : scan_opr.range_index_predicates()) {
+      for (const auto& predicate : scan_opr.range_index().predicates()) {
         expression_parse(predicate, params_type);
       }
       break;

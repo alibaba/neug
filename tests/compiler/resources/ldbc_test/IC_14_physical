@@ -48,9 +48,7 @@
                             }
                         ]
                     },
-                    "is_count_only": false,
-                    "range_index_name": "",
-                    "range_index_predicates": []
+                    "is_count_only": false
                 }
             },
             "meta_data": [

@@ -408,9 +408,10 @@ void GQueryConvertor::convertScan(const planner::LogicalScanNodeTable& scan,
                                 pkOpt->value->compare)
             .release());
   } else if (auto range = scan.getRangeIndexScanInfo()) {
-    scanPB->set_range_index_name(range->indexName);
+    auto* rangePB = scanPB->mutable_range_index();
+    rangePB->set_index_name(range->indexName);
     for (const auto& predicate : range->predicates) {
-      scanPB->mutable_range_index_predicates()->AddAllocated(
+      rangePB->mutable_predicates()->AddAllocated(
           exprConvertor->convert(*predicate, {}).release());
     }
   }

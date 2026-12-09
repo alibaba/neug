@@ -463,15 +463,16 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
     scan_params.tables.emplace_back(table.id());
   }
 
-  if (!scan_opr.range_index_name().empty()) {
+  if (const auto& range_index = scan_opr.range_index();
+      !range_index.index_name().empty() && !range_index.predicates().empty()) {
     auto pred = scan_opr.params().has_predicate()
                     ? parse_expression(scan_opr.params().predicate(), ctx_meta,
                                        VarType::kVertex)
                     : nullptr;
     return std::make_pair(
         std::make_unique<RangeIndexScanOpr>(
-            schema, std::move(scan_params), scan_opr.range_index_name(),
-            scan_opr.range_index_predicates(), std::move(pred)),
+            schema, std::move(scan_params), range_index.index_name(),
+            range_index.predicates(), std::move(pred)),
         ret_meta);
   }
 
