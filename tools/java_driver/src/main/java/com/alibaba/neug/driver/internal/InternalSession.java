@@ -102,7 +102,12 @@ public class InternalSession implements Session {
                 throw httpFailure("begin transaction", response);
             }
             String transactionId = ResponseParser.parseTransactionId(response.getBody());
-            activeTransaction = new InternalTransaction(client, transactionId);
+            activeTransaction =
+                    new InternalTransaction(
+                            client,
+                            transactionId,
+                            ResponseParser.parseTransactionExpiresAt(response.getBody())
+                                    .orElse(null));
             return activeTransaction;
         } catch (IllegalStateException e) {
             throw e;

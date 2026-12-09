@@ -22,7 +22,8 @@
 
 #pragma once
 
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 #include "neug/compiler/main/client_context.h"
 #include "neug/compiler/main/option_config.h"
 
@@ -33,13 +34,13 @@ struct ThreadsSetting {
   static constexpr auto name = "threads";
   static constexpr auto inputType = common::DataTypeId::kUInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->numThreads =
-        parameter.getValue<uint64_t>();
+        parameter.GetValue<uint64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->numThreads);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(context->getClientConfig()->numThreads);
   }
 };
 
@@ -47,13 +48,13 @@ struct WarningLimitSetting {
   static constexpr auto name = "warning_limit";
   static constexpr auto inputType = common::DataTypeId::kUInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->warningLimit =
-        parameter.getValue<uint64_t>();
+        parameter.GetValue<uint64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->warningLimit);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(context->getClientConfig()->warningLimit);
   }
 };
 
@@ -61,13 +62,13 @@ struct TimeoutSetting {
   static constexpr auto name = "timeout";
   static constexpr auto inputType = common::DataTypeId::kUInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->timeoutInMS =
-        parameter.getValue<uint64_t>();
+        parameter.GetValue<uint64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->timeoutInMS);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(context->getClientConfig()->timeoutInMS);
   }
 };
 
@@ -75,9 +76,10 @@ struct ProgressBarSetting {
   static constexpr auto name = "progress_bar";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {}
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->enableProgressBar);
+                         const ::neug::Value& parameter) {}
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
+        context->getClientConfig()->enableProgressBar);
   }
 };
 
@@ -85,13 +87,14 @@ struct VarLengthExtendMaxDepthSetting {
   static constexpr auto name = "var_length_extend_max_depth";
   static constexpr auto inputType = common::DataTypeId::kInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->varLengthMaxDepth =
-        parameter.getValue<int64_t>();
+        parameter.GetValue<int64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->varLengthMaxDepth);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
+        context->getClientConfig()->varLengthMaxDepth);
   }
 };
 
@@ -99,13 +102,13 @@ struct SparseFrontierThresholdSetting {
   static constexpr auto name = "sparse_frontier_threshold";
   static constexpr auto inputType = common::DataTypeId::kInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->sparseFrontierThreshold =
-        parameter.getValue<int64_t>();
+        parameter.GetValue<int64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->sparseFrontierThreshold);
   }
 };
@@ -114,13 +117,14 @@ struct EnableSemiMaskSetting {
   static constexpr auto name = "enable_semi_mask";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->enableSemiMask =
-        parameter.getValue<bool>();
+        parameter.GetValue<bool>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->enableSemiMask);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
+        context->getClientConfig()->enableSemiMask);
   }
 };
 
@@ -128,13 +132,14 @@ struct DisableMapKeyCheck {
   static constexpr auto name = "disable_map_key_check";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->disableMapKeyCheck =
-        parameter.getValue<bool>();
+        parameter.GetValue<bool>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->disableMapKeyCheck);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
+        context->getClientConfig()->disableMapKeyCheck);
   }
 };
 
@@ -142,13 +147,14 @@ struct EnableZoneMapSetting {
   static constexpr auto name = "enable_zone_map";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->enableZoneMap =
-        parameter.getValue<bool>();
+        parameter.GetValue<bool>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(context->getClientConfig()->enableZoneMap);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
+        context->getClientConfig()->enableZoneMap);
   }
 };
 
@@ -156,13 +162,13 @@ struct HomeDirectorySetting {
   static constexpr auto name = "home_directory";
   static constexpr auto inputType = common::DataTypeId::kVarchar;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->homeDirectory =
-        parameter.getValue<std::string>();
+        parameter.GetValue<std::string>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value::createValue(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->homeDirectory);
   }
 };
@@ -171,13 +177,13 @@ struct FileSearchPathSetting {
   static constexpr auto name = "file_search_path";
   static constexpr auto inputType = common::DataTypeId::kVarchar;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->fileSearchPath =
-        parameter.getValue<std::string>();
+        parameter.GetValue<std::string>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value::createValue(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->fileSearchPath);
   }
 };
@@ -186,16 +192,16 @@ struct RecursivePatternSemanticSetting {
   static constexpr auto name = "recursive_pattern_semantic";
   static constexpr auto inputType = common::DataTypeId::kVarchar;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
-    const auto input = parameter.getValue<std::string>();
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
+    const auto input = parameter.GetValue<std::string>();
     context->getClientConfigUnsafe()->recursivePatternSemantic =
         common::PathSemanticUtils::fromString(input);
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
+  static ::neug::Value getSetting(const ClientContext* context) {
     const auto result = common::PathSemanticUtils::toString(
         context->getClientConfig()->recursivePatternSemantic);
-    return compiler_impl::Value::createValue(result);
+    return ::neug::Value::CreateValue(result);
   }
 };
 
@@ -203,13 +209,13 @@ struct RecursivePatternFactorSetting {
   static constexpr auto name = "recursive_pattern_factor";
   static constexpr auto inputType = common::DataTypeId::kInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->recursivePatternCardinalityScaleFactor =
-        parameter.getValue<std::int64_t>();
+        parameter.GetValue<std::int64_t>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value::createValue(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->recursivePatternCardinalityScaleFactor);
   }
 };
@@ -218,9 +224,9 @@ struct EnableMVCCSetting {
   static constexpr auto name = "debug_enable_multi_writes";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {}
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(false);
+                         const ::neug::Value& parameter) {}
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::BOOLEAN(false);
   }
 };
 
@@ -228,9 +234,9 @@ struct CheckpointThresholdSetting {
   static constexpr auto name = "checkpoint_threshold";
   static constexpr auto inputType = common::DataTypeId::kInt64;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {}
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(0);
+                         const ::neug::Value& parameter) {}
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(0);
   }
 };
 
@@ -238,9 +244,9 @@ struct AutoCheckpointSetting {
   static constexpr auto name = "auto_checkpoint";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {}
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(false);
+                         const ::neug::Value& parameter) {}
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::BOOLEAN(false);
   }
 };
 
@@ -248,9 +254,9 @@ struct ForceCheckpointClosingDBSetting {
   static constexpr auto name = "force_checkpoint_on_close";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {}
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(false);
+                         const ::neug::Value& parameter) {}
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::BOOLEAN(false);
   }
 };
 
@@ -258,9 +264,9 @@ struct SpillToDiskSetting {
   static constexpr auto name = "spill_to_disk";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter);
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value(false);
+                         const ::neug::Value& parameter);
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::BOOLEAN(false);
   }
 };
 
@@ -268,13 +274,13 @@ struct EnableOptimizerSetting {
   static constexpr auto name = "enable_plan_optimizer";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->enablePlanOptimizer =
-        parameter.getValue<bool>();
+        parameter.GetValue<bool>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value::createValue(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->enablePlanOptimizer);
   }
 };
@@ -283,13 +289,13 @@ struct EnableInternalCatalogSetting {
   static constexpr auto name = "enable_internal_catalog";
   static constexpr auto inputType = common::DataTypeId::kBoolean;
   static void setContext(ClientContext* context,
-                         const compiler_impl::Value& parameter) {
-    parameter.validateType(inputType);
+                         const ::neug::Value& parameter) {
+    parameter.ValidateType(inputType);
     context->getClientConfigUnsafe()->enableInternalCatalog =
-        parameter.getValue<bool>();
+        parameter.GetValue<bool>();
   }
-  static compiler_impl::Value getSetting(const ClientContext* context) {
-    return compiler_impl::Value::createValue(
+  static ::neug::Value getSetting(const ClientContext* context) {
+    return ::neug::Value::CreateValue(
         context->getClientConfig()->enableInternalCatalog);
   }
 };

@@ -78,11 +78,15 @@ class Node48 {
  public:
   template <class F, class NODE>
   static void Iterator(NODE& n, F&& lambda) {
-    D_ASSERT(n.count);
+    if (!n.count || n.count > CAPACITY)
+      throw SerializationException("Invalid ART Node48 child count");
     for (idx_t i = 0; i < Node256::CAPACITY; i++) {
-      if (n.child_index[i] != EMPTY_MARKER) {
-        lambda(n.children[n.child_index[i]]);
-      }
+      const auto slot = n.child_index[i];
+      if (slot == EMPTY_MARKER)
+        continue;
+      if (slot >= CAPACITY)
+        throw SerializationException("ART Node48 child index out of bounds");
+      lambda(n.children[slot]);
     }
   }
 

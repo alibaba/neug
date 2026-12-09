@@ -80,20 +80,12 @@ static std::shared_ptr<binder::Expression> getLabelsAsLiteral(
       maxTableID = entry->get_entry_id();
     }
   }
-  std::vector<std::unique_ptr<compiler_impl::Value>> labels;
-  labels.resize(maxTableID + 1);
-  for (auto i = 0u; i < labels.size(); ++i) {
-    if (map.contains(i)) {
-      labels[i] = std::make_unique<compiler_impl::Value>(DataType::Varchar(),
-                                                         map.at(i));
-    } else {
-      labels[i] = std::make_unique<compiler_impl::Value>(DataType::Varchar(),
-                                                         std::string(""));
-    }
+  std::vector<Value> labels(maxTableID + 1, Value::STRING(""));
+  for (const auto& [id, label] : map) {
+    labels[id] = Value::STRING(label);
   }
-  auto labelsValue = compiler_impl::Value(DataType::List(DataType::Varchar()),
-                                          std::move(labels));
-  return expressionBinder->createLiteralExpression(labelsValue);
+  return expressionBinder->createLiteralExpression(
+      Value::LIST(DataType::Varchar(), std::move(labels)));
 }
 
 std::shared_ptr<Expression> LabelFunction::rewriteFunc(

@@ -107,6 +107,7 @@ FunctionCollection* FunctionCollection::getFunctions() {
       SCALAR_FUNCTION(CastToDateFunction),
       SCALAR_FUNCTION_ALIAS(DateFunction),
       SCALAR_FUNCTION(CastToTimestampFunction),
+      SCALAR_FUNCTION(DateTimeFunction),
       SCALAR_FUNCTION(CastToIntervalFunction),
       SCALAR_FUNCTION_ALIAS(IntervalFunctionAlias),
       SCALAR_FUNCTION_ALIAS(DurationFunction),

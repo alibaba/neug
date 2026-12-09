@@ -44,9 +44,7 @@ using edge_t = EdgeRecord;
 struct ExtraValueInfo;
 class NEUG_API Value {
   friend struct StringValue;
-  friend struct StructValue;
-  friend struct ListValue;
-  friend struct ArrayValue;
+  friend struct NestedValue;
   friend struct PathValue;
 
  public:
@@ -90,6 +88,8 @@ class NEUG_API Value {
 
   static Value ARRAY(const DataType& array_type, std::vector<Value>&& values);
 
+  static Value MAP(const DataType& map_type, std::vector<Value>&& entries);
+
   static Value STRING(const std::string& str);
 
   static Value VARCHAR(const std::string& str, uint16_t max_length);
@@ -100,9 +100,13 @@ class NEUG_API Value {
 
   static Value PATH(const Path& path);
 
+  static Value INTERNAL_ID(internalID_t id);
+
   bool operator==(const Value& other) const;
 
   bool operator<(const Value& other) const;
+
+  void ValidateType(DataTypeId type) const;
 
   bool IsNull() const { return is_null_; }
 
@@ -148,6 +152,8 @@ class NEUG_API Value {
   DataType type_;
   bool is_null_;
   union Val {
+    Val() : bigint(0) {}
+
     bool boolean;
     int8_t tinyint;
     int16_t smallint;
@@ -164,6 +170,7 @@ class NEUG_API Value {
     interval_t interval;
     vertex_t vertex;
     edge_t edge;
+    internalID_t internal_id;
   } value_;  // NOLINT
 
   std::shared_ptr<ExtraValueInfo> value_info_;  // NOLINT
@@ -171,6 +178,10 @@ class NEUG_API Value {
 
 struct NEUG_API StringValue {
   static const std::string& Get(const Value& value);
+};
+
+struct NEUG_API NestedValue {
+  static const std::vector<Value>& GetChildren(const Value& value);
 };
 
 struct NEUG_API ListValue {
@@ -192,6 +203,14 @@ struct NEUG_API PathValue {
 
 template <>
 NEUG_API Value Value::CreateValue(bool value);
+template <>
+NEUG_API Value Value::CreateValue(int8_t value);
+template <>
+NEUG_API Value Value::CreateValue(int16_t value);
+template <>
+NEUG_API Value Value::CreateValue(uint8_t value);
+template <>
+NEUG_API Value Value::CreateValue(uint16_t value);
 
 template <>
 NEUG_API Value Value::CreateValue(uint32_t value);
@@ -231,6 +250,14 @@ NEUG_API Value Value::CreateValue(edge_t value);
 template <>
 NEUG_API bool Value::GetValue() const;
 template <>
+NEUG_API int8_t Value::GetValue() const;
+template <>
+NEUG_API int16_t Value::GetValue() const;
+template <>
+NEUG_API uint8_t Value::GetValue() const;
+template <>
+NEUG_API uint16_t Value::GetValue() const;
+template <>
 NEUG_API int32_t Value::GetValue() const;
 template <>
 NEUG_API int64_t Value::GetValue() const;
@@ -261,6 +288,8 @@ NEUG_API vertex_t Value::GetValue() const;
 
 template <>
 NEUG_API edge_t Value::GetValue() const;
+template <>
+NEUG_API internalID_t Value::GetValue() const;
 
 template <>
 NEUG_API Value Value::GetValue() const;
@@ -603,6 +632,11 @@ bool Value::ApplyComparisonOp(const Value& lhs, const Value& rhs) {
     return OP::operation(lhs.GetValue<cpp_type>(), rhs.GetValue<cpp_type>()); \
   }
     FOR_EACH_DATA_TYPE_NO_STRING(TYPE_DISPATCHER)
+    TYPE_DISPATCHER(kInt8, int8_t)
+    TYPE_DISPATCHER(kInt16, int16_t)
+    TYPE_DISPATCHER(kUInt8, uint8_t)
+    TYPE_DISPATCHER(kUInt16, uint16_t)
+    TYPE_DISPATCHER(kInternalId, internalID_t)
 #undef TYPE_DISPATCHER
   case DataTypeId::kVarchar: {
     return OP::operation(StringValue::Get(lhs), StringValue::Get(rhs));

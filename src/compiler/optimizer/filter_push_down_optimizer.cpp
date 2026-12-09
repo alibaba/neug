@@ -91,7 +91,7 @@ std::shared_ptr<LogicalOperator> FilterPushDownOptimizer::visitFilterReplace(
   auto predicate = filter.getPredicate();
   if (predicate->expressionType == ExpressionType::LITERAL) {
     auto& literalExpr = predicate->constCast<LiteralExpression>();
-    if (literalExpr.isNull() || !literalExpr.getValue().getValue<bool>()) {
+    if (literalExpr.isNull() || !literalExpr.getValue().GetValue<bool>()) {
       // Keep the filter so parent operators still execute on its empty result.
       return visitChildren(op);
     }
@@ -397,10 +397,19 @@ static bool tryRewriteRangeIndex(main::ClientContext& context,
   if (!stats) {
     return false;
   }
+  // Split conjunctions only for index selection at the scan. Predicates above
+  // projections may refer to a materialized AND expression through its alias.
+  PredicateSet scanPredicates;
+  scanPredicates.equalityPredicates = predicates.equalityPredicates;
+  for (const auto& predicate : predicates.nonEqualityPredicates) {
+    for (auto& conjunct : predicate->splitOnAND()) {
+      scanPredicates.addPredicate(std::move(conjunct));
+    }
+  }
   const auto tableID = tableIDs.front();
-  return tryRewriteRangeEqual(*stats, tableID, predicates, scan) ||
-         tryRewriteRangeIn(*stats, tableID, predicates, scan) ||
-         tryRewriteRangeCompare(*stats, tableID, predicates, scan);
+  return tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
+         tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
+         tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan);
 }
 
 std::shared_ptr<LogicalOperator>
@@ -499,11 +508,7 @@ std::shared_ptr<LogicalOperator> FilterPushDownOptimizer::appendFilter(
 }
 
 void PredicateSet::addPredicate(std::shared_ptr<Expression> predicate) {
-  if (predicate->expressionType == ExpressionType::AND) {
-    for (auto& child : predicate->splitOnAND()) {
-      addPredicate(std::move(child));
-    }
-  } else if (predicate->expressionType == ExpressionType::EQUALS) {
+  if (predicate->expressionType == ExpressionType::EQUALS) {
     equalityPredicates.push_back(std::move(predicate));
   } else {
     nonEqualityPredicates.push_back(std::move(predicate));

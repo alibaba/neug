@@ -19,21 +19,40 @@
 #include <random>
 #include <sstream>
 
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
+
 namespace neug {
 
 namespace {
 
 // Each thread owns its own mt19937 + uniform distribution.  random_device is
-// invoked exactly once per thread (on first call) to seed the engine, instead
-// of on every UUID generation.
+// invoked on first use and after fork() to seed the engine, instead of on
+// every UUID generation.
 struct UUIDState {
   std::mt19937 gen;
   std::uniform_int_distribution<uint32_t> dis;
-  UUIDState() : gen(std::random_device{}()), dis(0, 255) {}
+  int owner_pid;
+  UUIDState()
+      : gen(std::random_device{}()), dis(0, 255), owner_pid(::getpid()) {}
 };
 
 UUIDState& thread_state() {
   thread_local UUIDState state;
+  const auto pid = ::getpid();
+  if (state.owner_pid != pid) {
+    // fork() copies the calling thread's random engine. Without reseeding,
+    // children generate identical runtime directory and object names, so one
+    // reader's cleanup can delete another reader's live files.
+    std::seed_seq seed{std::random_device{}(), static_cast<uint32_t>(pid)};
+    state.gen.seed(seed);
+    state.dis.reset();
+    state.owner_pid = pid;
+  }
   return state;
 }
 

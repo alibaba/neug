@@ -23,6 +23,7 @@ import com.alibaba.neug.driver.utils.Client;
 import com.alibaba.neug.driver.utils.Config;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import okhttp3.HttpUrl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +54,79 @@ public class TransactionTest {
 
         assertThrows(IllegalStateException.class, session::beginTransaction);
         assertThrows(IllegalStateException.class, () -> session.run("RETURN 1"));
+    }
+
+    @Test
+    public void retainsAdvisoryDeadlineWithoutClosingLocally() {
+        // An old deadline must not trigger a local timeout or suppress the server request.
+        client.expirationField = ",\"expires_at\":\"2020-01-02T03:04:05.123Z\"";
+        Transaction transaction = new InternalSession(client).beginTransaction();
+
+        assertEquals(Instant.parse("2020-01-02T03:04:05.123Z"), transaction.getExpiresAt().get());
+        assertTrue(transaction.isOpen());
+        transaction.run("RETURN 1");
+        assertTrue(client.lastPath.endsWith("/query"));
+        transaction.commit();
+        assertTrue(transaction.getExpiresAt().isPresent());
+    }
+
+    @Test
+    public void absentDeadlineIsEmpty() {
+        Transaction transaction = new InternalSession(client).beginTransaction();
+        assertFalse(transaction.getExpiresAt().isPresent());
+    }
+
+    @Test
+    public void nullDeadlineIsEmpty() {
+        client.expirationField = ",\"expires_at\":null";
+        Transaction transaction = new InternalSession(client).beginTransaction();
+        assertFalse(transaction.getExpiresAt().isPresent());
+    }
+
+    @Test
+    public void malformedDeadlineIsRejected() {
+        for (String value : new String[] {"123", "\"invalid\"", "\"\""}) {
+            client.expirationField = ",\"expires_at\":" + value;
+            RuntimeException error =
+                    assertThrows(
+                            RuntimeException.class,
+                            () -> new InternalSession(client).beginTransaction());
+            assertTrue(error.getCause() instanceof IllegalArgumentException);
+        }
+    }
+
+    @Test
+    public void expiredQueryClosesTransactionAndReleasesSession() {
+        client.expireQuery = true;
+        InternalSession session = new InternalSession(client);
+        Transaction transaction = session.beginTransaction();
+
+        TransactionExpiredException error =
+                assertThrows(TransactionExpiredException.class, () -> transaction.run("RETURN 1"));
+
+        assertTrue(error.getMessage().contains("HTTP 410 transaction expired"));
+        assertFalse(transaction.isOpen());
+        String lastPath = client.lastPath;
+        transaction.close();
+        assertEquals(lastPath, client.lastPath);
+        assertThrows(IllegalStateException.class, transaction::commit);
+        assertThrows(IllegalStateException.class, transaction::rollback);
+        assertThrows(IllegalStateException.class, () -> transaction.run("RETURN 1"));
+        assertTrue(session.beginTransaction().isOpen());
+    }
+
+    @Test
+    public void queryErrorRemainsGenericAndRollbackOnly() {
+        client.failQuery = true;
+        Transaction transaction = new InternalSession(client).beginTransaction();
+
+        RuntimeException error = assertThrows(RuntimeException.class, () -> transaction.run("BAD"));
+
+        assertFalse(error instanceof TransactionExpiredException);
+        assertTrue(transaction.isOpen());
+        assertThrows(IllegalStateException.class, transaction::commit);
+        transaction.rollback();
+        assertFalse(transaction.isOpen());
     }
 
     @Test
@@ -108,7 +182,8 @@ public class TransactionTest {
         InternalSession session = new InternalSession(client);
         Transaction transaction = session.beginTransaction();
 
-        RuntimeException error = assertThrows(RuntimeException.class, transaction::commit);
+        TransactionExpiredException error =
+                assertThrows(TransactionExpiredException.class, transaction::commit);
 
         assertTrue(error.getMessage().contains("HTTP 410 transaction expired"));
         assertFalse(transaction.isOpen());
@@ -121,7 +196,8 @@ public class TransactionTest {
         InternalSession session = new InternalSession(client);
         Transaction transaction = session.beginTransaction();
 
-        RuntimeException error = assertThrows(RuntimeException.class, transaction::rollback);
+        TransactionExpiredException error =
+                assertThrows(TransactionExpiredException.class, transaction::rollback);
 
         assertTrue(error.getMessage().contains("HTTP 410 transaction expired"));
         assertFalse(transaction.isOpen());
@@ -191,6 +267,9 @@ public class TransactionTest {
     }
 
     private static final class FakeClient extends Client {
+        private String expirationField = "";
+        private boolean expireQuery;
+        private boolean failQuery;
         private boolean failCommit;
         private boolean busyCommit;
         private boolean expireCommit;
@@ -212,8 +291,15 @@ public class TransactionTest {
             if ("/transactions".equals(path)) {
                 return new HttpResponse(
                         201,
-                        ("{\"transaction_id\":\"" + TRANSACTION_ID + "\"}")
+                        ("{\"transaction_id\":\"" + TRANSACTION_ID + "\"" + expirationField + "}")
                                 .getBytes(StandardCharsets.UTF_8));
+            }
+            if (path.endsWith("/query") && expireQuery) {
+                return new HttpResponse(
+                        410, "transaction expired".getBytes(StandardCharsets.UTF_8));
+            }
+            if (path.endsWith("/query") && failQuery) {
+                return new HttpResponse(400, "invalid query".getBytes(StandardCharsets.UTF_8));
             }
             if (path.endsWith("/commit") && failCommit) {
                 throw new IOException("response lost");

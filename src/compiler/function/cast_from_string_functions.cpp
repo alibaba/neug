@@ -145,8 +145,7 @@ inline void CastStringHelper::cast(const char* input, uint64_t len,
                                    ValueVector* /*vector*/,
                                    uint64_t /*rowToAdd*/,
                                    const CSVOption* /*option*/) {
-  TryCastStringToTimestamp::cast<compiler_impl::timestamp_ms_t>(
-      input, len, result, DataTypeId::kTimestampMs);
+  CastString::operation(neug_string_t{input, len}, result);
 }
 
 template <>
@@ -164,7 +163,7 @@ inline void CastStringHelper::cast(const char* input, uint64_t len,
                                    ValueVector* /*vector*/,
                                    uint64_t /*rowToAdd*/,
                                    const CSVOption* /*option*/) {
-  result = compiler_impl::Interval::fromCString(input, len);
+  CastString::operation(neug_string_t{input, len}, result);
 }
 
 // ---------------------- cast String to nested types
@@ -447,11 +446,7 @@ bool SplitStringMapOperation::handleKey(const char* start, const char* end,
   if (fieldVector->isNull(offset)) {
     THROW_CONVERSION_EXCEPTION("Map does not allow null as key.");
   }
-  auto val = compiler_impl::Value::createDefaultValue(fieldVector->dataType);
-  val.copyFromColLayout(
-      fieldVector->getData() + fieldVector->getNumBytesPerValue() * offset,
-      fieldVector);
-  auto uniqueKey = uniqueKeys.insert(val).second;
+  auto uniqueKey = uniqueKeys.insert(fieldVector->getAsValue(offset));
   if (!uniqueKey) {
     THROW_CONVERSION_EXCEPTION("Map does not allow duplicate keys.");
   }

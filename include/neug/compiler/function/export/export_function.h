@@ -22,8 +22,9 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/case_insensitive_map.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/data_type_alias.h"
 #include "neug/compiler/function/function.h"
 #include "neug/execution/common/context.h"
 #include "neug/storages/graph/graph_interface.h"
@@ -35,11 +36,11 @@ struct ExportFuncBindData {
   std::vector<std::string> columnNames;
   std::vector<common::DataType> types;
   std::string fileName;
-  common::case_insensitive_map_t<compiler_impl::Value> options;
+  common::case_insensitive_map_t<::neug::Value> options;
 
   ExportFuncBindData(
       std::vector<std::string> columnNames, std::string fileName,
-      const common::case_insensitive_map_t<compiler_impl::Value>& options)
+      const common::case_insensitive_map_t<::neug::Value>& options)
       : columnNames{std::move(columnNames)},
         fileName{std::move(fileName)},
         options{options} {}
@@ -71,7 +72,7 @@ struct ExportFuncBindData {
 struct ExportFuncBindInput {
   std::vector<std::string> columnNames;
   std::string filePath;
-  common::case_insensitive_map_t<compiler_impl::Value> parsingOptions;
+  common::case_insensitive_map_t<::neug::Value> parsingOptions;
 };
 using export_bind_t = std::function<std::unique_ptr<ExportFuncBindData>(
     function::ExportFuncBindInput& bindInput)>;

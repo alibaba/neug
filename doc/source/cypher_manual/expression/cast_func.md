@@ -40,10 +40,9 @@ RETURN CAST('2012-01-02', 'DATE');
 ### List and Array Values
 
 `LIST` (`T[]`) and fixed-size `ARRAY` (`T[N]`) are distinct composite types.
-`CAST` is not a general `LIST`/`ARRAY` compatibility layer. Values written to
-node and relationship properties must already match the schema type selected by
-the compiler. Use schema declarations or other typed contexts to produce
-fixed-size array values.
+Use an explicit `CAST` to convert between a list and an array when the
+elements can be converted to the target child type. Casting to an array
+requires the number of elements to match the declared length.
 
 ### Converting Property Values
 
@@ -82,14 +81,14 @@ NeuG's type system includes four major categories:
 |--------------|----------------------------------|--------------|
 | **Numeric**  | `INT32`, `INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE` | ✅ (with overflow rules) |
 | **String**   | `STRING`                         | ✅ |
-| **Temporal** | `DATE`, `DATETIME`               | ✅ (limited, see conversion table below) |
-| **Composite**| `LIST`, `ARRAY`                  | ✅ within the same composite kind; `LIST` ↔ `ARRAY` conversion is not supported |
+| **Temporal** | `DATE`, `DATETIME` (also `TIMESTAMP`), `INTERVAL` | Supported for compatible temporal types and strings |
+| **Composite** | `LIST`, `ARRAY`, `STRUCT` | Converts compatible list and array elements recursively. Struct casts require matching field names and order |
 
 ## Type Conversion Rules
 
 ### Numeric-to-Numeric Conversions
 
-When converting between numeric types, **precision loss or overflow may occur** (e.g., `INT64` → `INT32`). The conversion behavior depends on the source and target types, as well as the build mode.
+When converting between numeric types, **precision loss or overflow may occur** (e.g., `INT64` → `INT32`). The conversion behavior depends on the source and target types.
 
 #### Conversion Matrix
 
@@ -97,32 +96,22 @@ The following table shows the safety and overflow behavior for numeric type conv
 
 | From \ To | INT32  | UINT32 | INT64  | UINT64 | FLOAT  | DOUBLE |
 |-----------|--------|--------|--------|--------|--------|--------|
-| **INT32**  | ✅ Safe | ⚠️ May Overflow (if value < 0) | ✅ Safe | ⚠️ May Overflow (if value < 0) | ✅ Safe | ✅ Safe |
-| **UINT32** | ⚠️ May Overflow (if value > INT32_MAX) | ✅ Safe | ✅ Safe | ✅ Safe | ✅ Safe | ✅ Safe |
-| **INT64**  | ⚠️ May Overflow (if value < INT32_MIN or > INT32_MAX) | ⚠️ May Overflow (if value < 0 or > UINT32_MAX) | ✅ Safe | ⚠️ May Overflow (if value < 0) | ✅ Safe | ✅ Safe |
-| **UINT64** | ⚠️ May Overflow (if value > INT32_MAX) | ⚠️ May Overflow (if value > UINT32_MAX) | ⚠️ May Overflow (if value > INT64_MAX) | ✅ Safe | ✅ Safe | ✅ Safe |
+| **INT32**  | ✅ Safe | ⚠️ May Overflow (if value < 0) | ✅ Safe | ⚠️ May Overflow (if value < 0) | May round | ✅ Safe |
+| **UINT32** | ⚠️ May Overflow (if value > INT32_MAX) | ✅ Safe | ✅ Safe | ✅ Safe | May round | ✅ Safe |
+| **INT64**  | ⚠️ May Overflow (if value < INT32_MIN or > INT32_MAX) | ⚠️ May Overflow (if value < 0 or > UINT32_MAX) | ✅ Safe | ⚠️ May Overflow (if value < 0) | May round | May round |
+| **UINT64** | ⚠️ May Overflow (if value > INT32_MAX) | ⚠️ May Overflow (if value > UINT32_MAX) | ⚠️ May Overflow (if value > INT64_MAX) | ✅ Safe | May round | May round |
 | **FLOAT**  | ⚠️ May Overflow (if value < INT32_MIN or > INT32_MAX) | ⚠️ May Overflow (if value < 0 or > UINT32_MAX) | ⚠️ May Overflow (if value < INT64_MIN or > INT64_MAX) | ⚠️ May Overflow (if value < 0 or > UINT64_MAX) | ✅ Safe | ✅ Safe |
 | **DOUBLE** | ⚠️ May Overflow (if value < INT32_MIN or > INT32_MAX) | ⚠️ May Overflow (if value < 0 or > UINT32_MAX) | ⚠️ May Overflow (if value < INT64_MIN or > INT64_MAX) | ⚠️ May Overflow (if value < 0 or > UINT64_MAX) | ⚠️ May Overflow (if value < -FLT_MAX or > FLT_MAX) | ✅ Safe |
 
 **Legend:**
 - ✅ **Safe**: Conversion is always safe and preserves the value
-- ⚠️ **May Overflow**: Conversion may fail or produce unexpected results if the value is outside the target type's range
+- ⚠️ **May Overflow**: The cast reports an error if the value falls outside the target type's range
+- **May round** means the result can lose precision even though it fits the target range. Floating-point to integer casts discard the fractional part.
 
 #### Overflow Handling
 
-The behavior when overflow occurs depends on the build mode:
-
-| Mode    | Behavior |
-|---------|----------|
-| **Release** | Silently returns an undefined/overflowed value (e.g., wrap-around or maximum representable value). **No exception is thrown** for performance reasons. |
-| **Debug**   | **Throws a clear `OverflowError`** with a message indicating the source type, target type, and the value that caused the overflow. |
-
-**Example:**
-```cypher
-# In Release mode, this may silently wrap or return max value
-# In Debug mode, this throws OverflowError
-RETURN CAST(999999999999, 'INT32');
-```
+An out-of-range numeric cast reports an overflow error. For example,
+`RETURN CAST(999999999999, 'INT32');` exceeds the `INT32` range.
 
 ### Cross-Category Conversions
 
@@ -132,7 +121,7 @@ The following table summarizes allowed conversions between different type catego
 |---------------|---------|--------|----------|
 | **Numeric**   | ✅ (see numeric conversion table above) | ✅ (e.g., `123` → `"123"`) | ❌ (not supported currently) |
 | **String**    | ✅ (if parseable, e.g., `"42"` → `42`) | ✅ (identity conversion) | ✅ (if ISO-compliant, e.g., `"2025-01-01"` → `DATE`) |
-| **Temporal**  | ❌ (not supported currently) | ✅ (converts to ISO string format) | ✅ (between compatible temporal types, e.g., `DATE` ↔ `DATETIME`) |
+| **Temporal**  | Supported for `INT64` | ✅ (converts to ISO string format) | ✅ (between compatible temporal types, e.g., `DATE` ↔ `DATETIME`) |
 
 #### String to Numeric Conversion
 
@@ -150,14 +139,22 @@ RETURN CAST('-100', 'INT64');     # Returns -100
 
 #### String to Temporal Conversion
 
-When converting from `STRING` to temporal types, the string must be in ISO-compliant format:
+Use a date or datetime string for `DATE` and `DATETIME`. `TIMESTAMP` and
+`TIMESTAMP_MS` remain compatible type names for `DATETIME`. Values have
+millisecond precision. Explicit UTC offsets are normalized to UTC without
+preserving zone metadata, and trailing non-whitespace input is rejected.
+For `INTERVAL`, use signed components with unit names or `HH:MM:SS[.ffffff]`;
+a colon time may also follow unit components. Empty input is rejected.
 
 ```cypher
 # Valid DATE conversion
 RETURN CAST('2012-01-02', 'DATE');
 
 # Valid DATETIME conversion
-RETURN CAST('2012-01-02 10:30:00', 'TIMESTAMP');
+RETURN CAST('2012-01-02 10:30:00', 'DATETIME');
+
+RETURN CAST('1 second 3 milliseconds', 'INTERVAL');
+RETURN CAST('12:34:56', 'INTERVAL');
 ```
 
 #### Temporal to String Conversion
@@ -169,20 +166,26 @@ Temporal types are converted to ISO string format:
 RETURN CAST(DATE('2012-01-02'), 'STRING');  # Returns '2012-01-02'
 
 # DATETIME to STRING
-RETURN CAST(DATETIME('2012-01-02 10:30:00'), 'STRING'); # Returns '2012-01-02 10:30:00'
+RETURN CAST(DATETIME('2012-01-02 10:30:00.123'), 'STRING');
 ```
 
 ### LIST and ARRAY Types
 
-`T[]` declares a variable-length `LIST`, while `T[N]` declares a fixed-size
-`ARRAY` with exactly `N` elements. The compiler validates property values
-against the schema before execution, so runtime execution does not normalize
-`LIST` values into `ARRAY` values or the reverse.
+`T[]` declares a variable-length `LIST`. `T[N]` declares a fixed-size
+`ARRAY` with exactly `N` elements. An explicit cast checks each element
+against the target child type and validates every fixed-size dimension.
+
+```cypher
+RETURN CAST([1, 2, 3], 'INT32[3]');
+RETURN CAST(CAST([1, 2, 3], 'INT32[3]'), 'INT64[]');
+```
+
+Casting a `NULL` value produces a `NULL` of the target type.
 
 ## Error Handling
 
 The `CAST` function may fail in the following scenarios:
 
-1. **Invalid type conversion**: Attempting to convert between incompatible types (e.g., `LIST` to `ARRAY` or `ARRAY` to `INT32`)
+1. **Invalid type conversion**: Attempting to convert between incompatible types (for example, `ARRAY` to `INT32`)
 2. **Parse errors**: Converting a string that cannot be parsed as the target type (e.g., `CAST('abc', 'INT32')`)
-3. **Overflow errors** (Debug mode only): Converting a value that exceeds the target type's range
+3. **Overflow errors** when a value exceeds the target type's range

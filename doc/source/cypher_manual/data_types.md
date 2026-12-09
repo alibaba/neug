@@ -15,17 +15,17 @@ The following table showcases all data types supported by NeuG and their differe
 | Primitive | FLOAT | `0.0` | `RETURN CAST(3.14, 'FLOAT')` | `RETURN 3.14f` |
 | Primitive | DOUBLE | `0.0` | `RETURN 3.14159265359` | `RETURN 3.14159265359d` |
 | Primitive | BOOL | `false` | `RETURN true` | `RETURN true` |
-| Primitive | NULL | `null` | `RETURN null` | `RETURN null` |
+| Primitive | NULL | — | `RETURN null` | `RETURN null` |
 | String | VARCHAR | `''` (empty string) | `RETURN 'Hello World'` | `RETURN 'Hello World'` |
 | Temporal | DATE | `1970-01-01` | `RETURN date('2022-06-06')` | `RETURN date('2022-06-06')` |
-| Temporal | DATETIME | `1970-01-01 00:00:00` | `RETURN timestamp('2022-06-06 12:00:00')` | `RETURN datetime('2022-06-06T12:00:00')` |
+| Temporal | DATETIME | `1970-01-01 00:00:00` | `RETURN datetime('2022-06-06 12:00:00')` | `RETURN datetime('2022-06-06T12:00:00')` |
 | Temporal | INTERVAL | `0 year 0 month 0 day` (zero interval) | `RETURN interval('1 year 2 month 3 day')` | `RETURN duration('P1Y2M3D')` |
 | Composite | LIST | `[]` (empty list) | `RETURN [1, 2, 3]` | `RETURN [1, 2, 3]` |
 | Composite | ARRAY | fixed-size child defaults, for example `[0, 0, 0]` for `INT32[3]` | `readings INT32[3]` in a schema | unsupported as a separate fixed-size type |
 | Composite | STRUCT | per-field defaults | `address STRUCT(city STRING, zip INT64)` in a schema | `MAP` (variable; see [STRUCT](#struct)) |
-| Pattern | NODE | `{}` (empty node) | `{_ID: 0, _LABEL: Person, id: 1, name: marko, age: 29}` | `(:Person {name: 'Alice', age: 30})` |
-| Pattern | REL | `{}` (empty edge) | `{_ID: 2, _LABEL: KNOWS, _SRC_LABEL: Person, _DST_LABEL: Person, _SRC_ID: 0, _DST_ID: 2, weight: 1.0}` | `[:KNOWS {weight: 1.0}]` |
-| Pattern | REPEATED PATH | `[]` (empty path) | `{_ID: 0, _LABEL: Person}, {_ID: 4294967298, _LABEL: CREATED, _SRC_LABEL: Person, _DST_LABEL: Person, _SRC_ID: 0, _DST_ID: 2}, {_ID: 2, _LABEL: Person}, {_ID: 4297064449, _LABEL: CREATED, _SRC_LABEL: Person, _DST_LABEL: Software, _SRC_ID: 2, _DST_ID: 72057594037927937}, {_ID: 72057594037927937, _LABEL: Software}` | `(:Person {name: "Kiefer", id: 4, age: 1992})-[:FOLLOWS]->(:Person {name: "Jack", id: 3, age: 1979})-[:FOLLOWS]->(:Person {name: "Kevin", id: 5, age: 1997})` |
+| Pattern | NODE | — | `{_ID: 0, _LABEL: Person, id: 1, name: marko, age: 29}` | `(:Person {name: 'Alice', age: 30})` |
+| Pattern | REL | — | `{_ID: 2, _LABEL: KNOWS, _SRC_LABEL: Person, _DST_LABEL: Person, _SRC_ID: 0, _DST_ID: 2, weight: 1.0}` | `[:KNOWS {weight: 1.0}]` |
+| Pattern | PATH | — | `{_ID: 0, _LABEL: Person}, {_ID: 4294967298, _LABEL: CREATED, _SRC_LABEL: Person, _DST_LABEL: Person, _SRC_ID: 0, _DST_ID: 2}, {_ID: 2, _LABEL: Person}, {_ID: 4297064449, _LABEL: CREATED, _SRC_LABEL: Person, _DST_LABEL: Software, _SRC_ID: 2, _DST_ID: 72057594037927937}, {_ID: 72057594037927937, _LABEL: Software}` | `(:Person {name: "Kiefer", id: 4, age: 1992})-[:FOLLOWS]->(:Person {name: "Jack", id: 3, age: 1979})-[:FOLLOWS]->(:Person {name: "Kevin", id: 5, age: 1997})` |
 
 ## Detailed Introduction
 
@@ -33,7 +33,7 @@ The following table showcases all data types supported by NeuG and their differe
 
 #### INT32
 - **Description**: 32-bit signed integer type
-- **Range**: [2,147,483,648, 2,147,483,647]
+- **Range**: [-2,147,483,648, 2,147,483,647]
 - **Query Example**: `RETURN CAST(42, 'INT32') AS int32_value;`
 
 #### UINT32
@@ -42,13 +42,14 @@ The following table showcases all data types supported by NeuG and their differe
 - **Query Example**: `RETURN CAST(42, 'UINT32') AS uint32_value;`
 
 #### INT64
-- **Description**: 64-bit signed integer type, default type of integer values
+- **Description**: 64-bit signed integer type. Integer literals use INT64 when they fit its range
 - **Range**: [-9,223,372,036,854,775,808, 9,223,372,036,854,775,807]
 - **Query Example**: `RETURN 9223372036854775807 AS int64_value;`
 
 #### UINT64
 - **Description**: 64-bit unsigned integer type
 - **Range**: [0, 18,446,744,073,709,551,615]
+- Positive integer literals above INT64_MAX use UINT64 up to UINT64_MAX. Larger positive literals and negative literals below INT64_MIN are rejected
 - **Query Example**: `RETURN CAST(18446744073709551615, 'UINT64') AS uint64_value;`
 
 #### FLOAT
@@ -72,13 +73,14 @@ The following table showcases all data types supported by NeuG and their differe
 
 ### String Types
 
-We currently support only the VARCHAR type for strings. You can specify a maximum character length using the `VARCHAR(max_length)` syntax. The valid range of `max_length` is from 1 to 65535, and the default value is 256.
-Alternatively, you can use STRING to specify the character type directly; STRING is equivalent to VARCHAR(256), i.e., a varchar type with a default maximum length of 256 characters.
+Use `VARCHAR(max_length)` to declare a string property with a maximum byte
+length from 1 to 65535. `STRING` is equivalent to `VARCHAR(256)`. The width
+applies to stored properties.
 
 #### VARCHAR
 - **Description**: Variable-length character string with UTF-8 encoding
 - **Query Example**: `RETURN 'Hello World' AS string_value;`
-- **Length**: Variable, limited by system constraints, default is `256`
+- **Length**: Variable. String properties default to a maximum of 256 bytes
 
 ### Temporal Types
 
@@ -89,8 +91,25 @@ Alternatively, you can use STRING to specify the character type directly; STRING
 
 #### DATETIME
 - **Description**: Combination of date and time type
-- **Format**: YYYY-MM-DD HH:MM:SS
-- **Query Example**: `RETURN timestamp('2022-06-06 12:00:00') AS datetime_value;`
+- **Format**: `YYYY-MM-DD HH:MM:SS` with optional fractional seconds, stored with millisecond precision
+- **Schema type**: `DATETIME`; `TIMESTAMP` and `TIMESTAMP_MS` are compatible type names
+- **Query Example**: `RETURN datetime('2022-06-06 12:00:00') AS datetime_value;`
+
+Use `DATETIME` in schemas and casts, and `datetime(...)` to construct a value
+from a string. `timestamp(...)` remains available. These names use the same
+millisecond timestamp representation internally. An explicit UTC offset such
+as `+08:00` is normalized to UTC; the original zone is not stored. Trailing
+non-whitespace text is rejected. Choosing `DATETIME` does not change timestamp
+precision.
+
+Higher-precision fractional input is accepted and floored to milliseconds,
+including values before the Unix epoch. Scalar values and DATETIME fields
+inside lists, arrays and structs follow the same parsing and precision rules.
+
+```cypher
+CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);
+RETURN CAST('2022-06-06 12:00:00.123', 'DATETIME');
+```
 
 #### INTERVAL
 - **Description**: The INTERVAL type represents a duration or time interval and consists of the following fields: `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, and `microsecond` . The INTERVAL type supports two primary formats for specifying values: 
@@ -128,24 +147,28 @@ RETURN date('2024-02-01') + interval('1 month'),
 ### Composite Types
 
 #### LIST
-- **Description**: Ordered collection of values with heterogeneous types
+- **Description**: Ordered, variable-length collection whose elements share a child type
 - **Query Example**: `RETURN [1, 2, 3] AS list_value;`
 
-The following table shows all Component Types that LIST can support:
+Examples of LIST element types follow.
 
 | Category | Type | Example |
 |----------|------|---------|
 | Numeric | INT32, INT64, UINT32, UINT64, DOUBLE, FLOAT | `RETURN [1, 2, 3.0];` |
 | String | VARCHAR | `RETURN ['marko', 'josh'];` |
-| Date | DATE, DATETIME | `RETURN [date('2011-01-25'), timestamp('2011-01-25 11:20:33')];` |
+| Temporal | DATE, DATETIME, INTERVAL | `RETURN [datetime('2011-01-25 11:20:33'), datetime('2011-01-26 11:20:33')];` |
 | BOOL | BOOL | `RETURN [true, false];` |
-| Composite | LIST | `RETURN [[1, 2], [4, 5]];` |
+| Composite | LIST, ARRAY, STRUCT | `RETURN [[1, 2], [4, 5]];` |
 
 **Important Note on LIST Component Types**: 
 
+A persisted list property can contain up to 65,535 elements. Use an explicit
+cast when writing a list literal as a property value, for example
+`CAST([1, 2, 3], 'INT64[]')`.
+
 Bracket literals containing compatible numeric types automatically convert their elements to a common numeric type. For example, `RETURN [1, 2.5]` returns `[1.0, 2.5]`. NULL elements in a numeric literal inherit that common type, so `RETURN [1.0, NULL]` preserves the NULL without requiring an explicit cast.
 
-Other heterogeneous literals are supported through tuple data types. Here are some examples:
+When the elements have no common type, the bracket expression produces a tuple. Each tuple position has its own type.
 
 Mixing different primitive types in a single list:
 ```cypher
@@ -163,7 +186,6 @@ MATCH (n:Person) RETURN [["name", n.name], ["age", n.age]];
 ```
 
 **Key Technical Details:**
-- Lists in NeuG can contain elements of different data types (heterogeneous lists)
 - Compatible numeric elements use a common numeric type; other heterogeneous elements use internal tuple data type support
 - Type conversion is handled automatically when possible, including typing NULL elements from the numeric elements in the same literal
 - Nested lists are fully supported for complex data structures
@@ -174,7 +196,7 @@ MATCH (n:Person) RETURN [["name", n.name], ["age", n.age]];
 - **Syntax**: Use `T[N]`, where `T` is the child type and `N` is a positive fixed length
 - **Query Example**: `CREATE NODE TABLE Sensor(id INT64, readings INT64[3], PRIMARY KEY(id));`
 
-`ARRAY` is NeuG's fixed-size counterpart to `LIST`. `T[]` declares a variable-length list, while `T[N]` declares an array with exactly `N` elements. Array literals use the same bracket syntax as lists; the declared schema or another typed context determines whether the value is stored as a `LIST` or an `ARRAY`. `CAST` is not a general `LIST`/`ARRAY` compatibility mechanism.
+`ARRAY` is NeuG's fixed-size counterpart to `LIST`. `T[]` declares a variable-length list, while `T[N]` declares an array with exactly `N` elements. Array literals use the same bracket syntax as lists; the declared schema or another typed context determines whether the value is stored as a `LIST` or an `ARRAY`. An explicit `CAST` can convert between them when the elements are compatible.
 
 ```cypher
 CREATE NODE TABLE Sensor(
@@ -213,7 +235,7 @@ CREATE (m:Matrix {id: 1, grid: [[1, 2], [3, 4], [5, 6]]});
 - Missing or `NULL` array properties during `CREATE` use the child type's default value for each element
 - Explicit array default literals in DDL, such as `prop INT32[3] DEFAULT [1, 2, 3]`, are supported
 - `RETURN`, equality filters, zero-based indexing, `SET`, `MERGE`, `collect()`, and `UNWIND` support array-valued properties
-- `CAST` does not convert between `LIST` and `ARRAY`; array property values are typed by schema-aware compiler contexts
+- An explicit cast to `T[N]` requires exactly `N` elements
 - Setting an existing array property to `NULL` is not supported yet
 
 #### STRUCT

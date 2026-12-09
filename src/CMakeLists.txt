@@ -25,6 +25,10 @@ endif()
 # on the dllimport consumer side.
 add_compile_definitions(NEUG_EXPORTS)
 
+# Include every core OBJECT library: defining macros only on the final shared
+# library does not affect the translation units contributed by TARGET_OBJECTS.
+add_compile_definitions(${NEUG_COMPILE_DEFINITIONS} ${NEUG_PUBLIC_COMPILE_DEFINITIONS})
+
 add_subdirectory(utils)
 add_subdirectory(storages)
 add_subdirectory(transaction)
@@ -44,6 +48,12 @@ add_library(neug SHARED ${ALL_OBJECT_FILES})
 # for symbols we want to export, while all other symbols remain hidden
 # due to CMAKE_CXX_VISIBILITY_PRESET=hidden.
 target_compile_definitions(neug PRIVATE NEUG_EXPORTS)
+# Build-tree tools/bindings/extensions retain their version and protocol macros.
+# Allocator types and test declarations also occur in installed public headers,
+# so their definitions must match the core for installed consumers as well.
+target_compile_definitions(neug INTERFACE
+    "$<BUILD_INTERFACE:${NEUG_COMPILE_DEFINITIONS}>"
+    ${NEUG_PUBLIC_COMPILE_DEFINITIONS})
 if (ENABLE_GCOV)
     target_link_options(neug PRIVATE --coverage)
 endif()
