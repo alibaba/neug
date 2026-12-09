@@ -90,6 +90,7 @@ void RangeIndex::Dump(Checkpoint& ckp, CheckpointManifest& manifest,
 
 void RangeIndex::Detach(Checkpoint& ckp, MemoryLevel level) {
   index_id_accessor_->Detach(ckp, level);
+  tree_->Detach(ckp, level);
 }
 
 std::unique_ptr<Module> RangeIndex::Clone() const {

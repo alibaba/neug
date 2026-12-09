@@ -17,7 +17,7 @@ NeuG currently supports:
 
 NeuG plans to support the following index type and capabilities in the future:
 
-- `BTree` indexes for equality, range, and ordered queries over scalar properties.
+- Equality, range, and ordered indexes over string and date properties.
 - Composite indexes that index multiple properties together.
 - Result reranking for reordering index candidates using additional scoring criteria.
 
@@ -66,6 +66,15 @@ inequalities. Otherwise, it combines inequalities on one indexed property into
 a range. Other predicates still filter the results. `OR` expressions are not
 split into separate index searches, but can filter results from a search chosen
 using another `AND` clause.
+
+Range indexes are best suited to equality, `IN`, and highly selective range
+queries. NeuG currently selects an eligible range index without estimating how
+many rows will match, and there is no query-level switch to disable it. Queries
+that match a large portion of the table can be slower than a full table scan.
+
+Missing numeric properties use NeuG's default value of zero and are indexed as
+zero. For example, `person.age = 0` also matches nodes created without an `age`
+value.
 
 ## Drop an Index
 

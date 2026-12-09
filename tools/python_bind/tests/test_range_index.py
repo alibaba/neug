@@ -60,9 +60,11 @@ def test_range_index_queries_and_reopen(tmp_path):
     db.close()
 
 
-@pytest.mark.parametrize("type_name", ["INT32", "UINT32", "UINT64", "FLOAT", "DOUBLE"])
+@pytest.mark.parametrize(
+    "type_name", ["INT32", "INT64", "UINT32", "UINT64", "FLOAT", "DOUBLE"]
+)
 def test_range_index_numeric_properties(tmp_path, type_name):
-    db = Database(db_path=str(tmp_path), mode="w", checkpoint_on_close=False)
+    db = Database(db_path=str(tmp_path), mode="w")
     conn = db.connect()
     conn.execute(
         f"CREATE NODE TABLE Person(id INT64, age {type_name}, PRIMARY KEY(id))"
@@ -81,6 +83,14 @@ def test_range_index_numeric_properties(tmp_path, type_name):
         assert_query(
             conn, "n.age IN CAST([25, 30], 'DOUBLE[]')", [[2], [3]], indexed=False
         )
+    conn.close()
+    db.close()
+
+    db = Database(db_path=str(tmp_path), mode="w")
+    conn = db.connect()
+    assert_query(conn, "n.age > 20 AND n.age <= 25", [[2]])
+    assert_query(conn, "n.age = 25", [[2]])
+    assert_query(conn, f"n.age IN CAST([25, 30, 25], '{type_name}[]')", [[2], [3]])
     conn.close()
     db.close()
 
