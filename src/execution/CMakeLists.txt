@@ -6,6 +6,12 @@ file(GLOB_RECURSE EXECUTION_SRC_FILES "${CMAKE_CURRENT_SOURCE_DIR}/common/*.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/extension/*.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/expression/*.cc")
 
+foreach(ext IN LISTS NEUG_LINKED_EXTENSIONS)
+    string(TOUPPER "${ext}" ext_upper)
+    set_property(SOURCE extension/extension.cc APPEND PROPERTY COMPILE_DEFINITIONS "NEUG_BUILTIN_${ext_upper}")
+    set_property(SOURCE extension/extension.cc APPEND PROPERTY INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/extension/${ext}/include")
+endforeach()
+
 add_library(neug_execution OBJECT ${EXECUTION_SRC_FILES})
 target_compile_definitions(neug_execution PRIVATE
     NEUG_LITE=$<BOOL:${NEUG_LITE}>)

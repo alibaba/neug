@@ -68,10 +68,18 @@ file(MAKE_DIRECTORY "${NEUG_SQLITE_BUILD_DIR}")
 set(NEUG_SQLITE_AMALGAMATION "${NEUG_SQLITE_BUILD_DIR}/sqlite3.c")
 set(NEUG_SQLITE_HEADER "${NEUG_SQLITE_BUILD_DIR}/sqlite3.h")
 
+# SQLite runs its C source generators on the build host. sqlite3.c itself
+# is compiled by the target toolchain through neug_sqlite3 below.
+if(CMAKE_CROSSCOMPILING)
+    find_program(NEUG_SQLITE_HOST_CC NAMES cc clang gcc NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    set(_neug_sqlite_build_cc "B.cc=${NEUG_SQLITE_HOST_CC}")
+endif()
+
 add_custom_command(
     OUTPUT "${NEUG_SQLITE_AMALGAMATION}" "${NEUG_SQLITE_HEADER}"
     COMMAND "${NEUG_SQLITE_MAKE_EXECUTABLE}"
         -f "${NEUG_SQLITE_SOURCE_DIR}/Makefile.linux-generic"
+        ${_neug_sqlite_build_cc}
         "TOP=${NEUG_SQLITE_SOURCE_DIR}"
         sqlite3.c
     WORKING_DIRECTORY "${NEUG_SQLITE_BUILD_DIR}"
