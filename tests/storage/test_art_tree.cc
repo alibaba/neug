@@ -379,6 +379,14 @@ TEST_F(ARTTreeTest, NeuGDispatchAndOrdering) {
            {Value::DOUBLE(-std::numeric_limits<double>::infinity()),
             Value::DOUBLE(-1), Value::DOUBLE(0), Value::DOUBLE(1),
             Value::DOUBLE(std::numeric_limits<double>::infinity())},
+           {Value::DATE(Date("1969-12-31")), Value::DATE(Date(int64_t(0))),
+            Value::DATE(Date(int64_t(43200000))),
+            Value::DATE(Date(int64_t(46800000))),
+            Value::DATE(Date("1970-01-02"))},
+           {Value::TIMESTAMPMS(DateTime(-1001)),
+            Value::TIMESTAMPMS(DateTime(-1)), Value::TIMESTAMPMS(DateTime(0)),
+            Value::TIMESTAMPMS(DateTime(1)),
+            Value::TIMESTAMPMS(DateTime(1001))},
            {Value::STRING(""), Value::STRING(std::string(1, '\0')),
             Value::STRING(std::string(1, '\1')), Value::STRING("a"),
             Value::STRING("aa"), Value::STRING("b")}}) {
@@ -413,13 +421,12 @@ TEST_F(ARTTreeTest, NeuGDispatchAndOrdering) {
   ARTKey::CreateARTKey<int32_t>(arena, target, Value::INT32(-1));
   EXPECT_TRUE(target == key(Value::INT32(-1)));
 }
-TEST_F(ARTTreeTest, RejectTemporalAndCompositeValues) {
+TEST_F(ARTTreeTest, RejectIntervalAndCompositeValues) {
   ARTArenaAllocator arena;
-  for (const auto& value : std::vector<Value>{
-           Value::DATE(Date("2026-10-09")), Value::TIMESTAMPMS(DateTime(0)),
-           Value::INTERVAL(Interval(std::string("1 day"))),
-           Value::LIST(DataType::INT32, {}),
-           Value::STRUCT(std::vector<Value>{Value::INT32(1)})}) {
+  for (const auto& value :
+       std::vector<Value>{Value::INTERVAL(Interval(std::string("1 day"))),
+                          Value::LIST(DataType::INT32, {}),
+                          Value::STRUCT(std::vector<Value>{Value::INT32(1)})}) {
     EXPECT_THROW(ARTKey::CreateKey(arena, value), std::exception);
   }
 }
@@ -447,11 +454,11 @@ TEST_F(ARTTreeTest, TreeNullAndUnsupportedInputs) {
   EXPECT_EQ(tree.Range(std::nullopt, std::nullopt),
             (std::vector<index_id_t>{2}));
   ArtTree empty(*checkpoint_);
-  auto date = Value::DATE(Date("2026-10-09"));
-  EXPECT_THROW(empty.Insert(date, 0), std::exception);
-  EXPECT_THROW(empty.Contains(date, 0), std::exception);
-  EXPECT_THROW(empty.Lookup(date), std::exception);
-  EXPECT_THROW(empty.Range(date, std::nullopt), std::exception);
+  auto interval = Value::INTERVAL(Interval(std::string("1 day")));
+  EXPECT_THROW(empty.Insert(interval, 0), std::exception);
+  EXPECT_THROW(empty.Contains(interval, 0), std::exception);
+  EXPECT_THROW(empty.Lookup(interval), std::exception);
+  EXPECT_THROW(empty.Range(interval, std::nullopt), std::exception);
 }
 
 TEST_F(ARTTreeTest, BatchMatchesSingleInsertAndPersistence) {
@@ -504,7 +511,7 @@ TEST_F(ARTTreeTest, BatchValidatesInputsBeforeInsertion) {
   EXPECT_THROW(tree.Insert(values, ids), std::exception);
   EXPECT_TRUE(tree.Range({}, {}).empty());
   ids.back() = 2;
-  values.back() = Value::DATE(Date("2026-10-09"));
+  values.back() = Value::INTERVAL(Interval(std::string("1 day")));
   EXPECT_THROW(tree.Insert(values, ids), std::exception);
   EXPECT_TRUE(tree.Range({}, {}).empty());
   values.back() = Value::INT32(2);

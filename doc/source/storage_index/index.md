@@ -43,8 +43,10 @@ and deletes maintain the index together with the underlying graph data.
 
 ## Range Indexes
 
-`RANGE` is a built-in ART index for one numeric or string node property (`INT32`,
-`INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE`, or `STRING`). It takes no options.
+`RANGE` is a built-in ART index for one numeric, string, or date/time node
+property (`INT32`, `INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE`, `STRING`,
+`DATE`, or `DATETIME`). `TIMESTAMP` and `TIMESTAMP_MS` are aliases for
+`DATETIME`, with millisecond precision. It takes no options.
 
 ```cypher
 CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
@@ -57,6 +59,10 @@ CREATE INDEX doc_uri ON Doc USING RANGE (uri);
 MATCH (n:Doc) WHERE n.uri = '/path/sub1/sub2/file' RETURN n;
 MATCH (n:Doc) WHERE n.uri >= '/path/a/' AND n.uri < '/path/b/' RETURN n;
 MATCH (n:Doc) WHERE n.uri STARTS WITH '/path/a/' RETURN n;
+
+CREATE INDEX event_time ON Event USING RANGE (at);
+MATCH (e:Event) WHERE e.at >= DATETIME('2024-01-01 00:00:00')
+  AND e.at < DATETIME('2024-02-01 00:00:00') RETURN e;
 ```
 
 For a single-label scan, NeuG prefers an indexed `=` or `IN` predicate over

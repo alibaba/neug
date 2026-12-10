@@ -29,6 +29,7 @@
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
 #include "neug/compiler/common/enums/expression_type.h"
 #include "neug/compiler/common/types/types.h"
+#include "neug/compiler/function/cast/vector_cast_functions.h"
 #include "neug/compiler/function/list/functions/list_function_utils.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
 #include "neug/compiler/function/string/vector_string_functions.h"
@@ -239,6 +240,31 @@ static bool tryRewriteNodePKIn(PredicateSet& predicates,
   return false;
 }
 
+static bool isRangeConstantExpression(const std::shared_ptr<Expression>& expr) {
+  if (isConstantExpression(expr)) {
+    return true;
+  }
+  if (expr->expressionType != ExpressionType::FUNCTION ||
+      expr->getNumChildren() == 0) {
+    return false;
+  }
+  const auto& name =
+      expr->constCast<ScalarFunctionExpression>().getFunction().name;
+  if (name != function::CastAnyFunction::name &&
+      name != function::DateFunction::name &&
+      name != function::CastToDateFunction::name &&
+      name != function::DateTimeFunction::name &&
+      name != function::CastToTimestampFunction::name) {
+    return false;
+  }
+  for (const auto& child : expr->getChildren()) {
+    if (!isRangeConstantExpression(child)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Extract n.age from a lossless CAST(n.age, 'INT64') added by the binder.
 static const PropertyExpression* getRangeIndexProperty(const Expression& expr) {
   if (expr.expressionType == ExpressionType::PROPERTY) {
@@ -307,8 +333,8 @@ static bool tryRewriteRangeEqual(const GraphStats& stats, label_t label,
   for (const auto& predicate : predicates.equalityPredicates) {
     auto left = predicate->getChild(0);
     auto right = predicate->getChild(1);
-    const bool leftIsConstant = isConstantExpression(left);
-    if (!leftIsConstant && !isConstantExpression(right)) {
+    const bool leftIsConstant = isRangeConstantExpression(left);
+    if (!leftIsConstant && !isRangeConstantExpression(right)) {
       continue;
     }
     const auto* property =
@@ -365,8 +391,8 @@ static bool tryRewriteRangeCompare(const GraphStats& stats, label_t label,
     }
     auto left = predicate->getChild(0);
     auto right = predicate->getChild(1);
-    const bool leftIsConstant = isConstantExpression(left);
-    if (!leftIsConstant && !isConstantExpression(right)) {
+    const bool leftIsConstant = isRangeConstantExpression(left);
+    if (!leftIsConstant && !isRangeConstantExpression(right)) {
       continue;
     }
     const auto* property =
