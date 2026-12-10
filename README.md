@@ -37,23 +37,13 @@ Built on this data foundation, NeuG is **the one data index for your agentic app
 
 The packages support Linux, macOS, and Windows on x86_64 and ARM64. For more detailed instructions (including C++ from source), see the [installation guide](https://neug.io/docs/installation/installation/).
 
-<details open>
-<summary><b>Python</b> &nbsp;·&nbsp; requires Python 3.8+</summary>
+## Quick Example
+
+Install the Python package:
 
 ```bash
 pip install neug
 ```
-</details>
-
-<details>
-<summary><b>Node.js</b> &nbsp;·&nbsp; requires Node.js 20+ &nbsp;(since v0.1.3)</summary>
-
-```bash
-npm install @neug-ai/neug
-```
-</details>
-
-## Quick Example
 
 The same data can be queried by graph structure, vector similarity, or exact keywords. With the extensions installed and `Service` and `Runbook` data already loaded:
 
