@@ -253,18 +253,27 @@ class RangeIndexScanOpr : public IOperator {
 
   static bool PropertyOnLeft(const ::common::Expression& predicate) {
     const auto& left = predicate.operators(0);
-    return predicate.operators(1).logical() == ::common::WITHIN ||
-           left.has_var() ||
+    return left.has_var() ||
            (left.has_scalar_func() &&
+            left.scalar_func().parameters_size() > 0 &&
             left.scalar_func().parameters(0).operators(0).has_var());
   }
 
   static IndexPredicate PreparePredicate(
       const ::common::Expression& predicate) {
-    const auto compare = predicate.operators(1).logical();
     const bool property_on_left = PropertyOnLeft(predicate);
+    // The indexed property occupies one operator (a variable or lossless
+    // cast). Preserve every operator on the other side, including arithmetic
+    // involving parameters, rather than dropping all but its first operand.
+    const int comparison =
+        property_on_left ? 1 : predicate.operators_size() - 2;
+    const auto compare = predicate.operators(comparison).logical();
     ::common::Expression bound_expr;
-    *bound_expr.add_operators() = predicate.operators(property_on_left ? 2 : 0);
+    const int begin = property_on_left ? comparison + 1 : 0;
+    const int end = property_on_left ? predicate.operators_size() : comparison;
+    for (int i = begin; i < end; ++i) {
+      *bound_expr.add_operators() = predicate.operators(i);
+    }
     return {compare, property_on_left,
             parse_expression(bound_expr, ContextMeta{}, VarType::kRecord)};
   }
@@ -281,8 +290,8 @@ class RangeIndexScanOpr : public IOperator {
 
   static DataTypeId GetKeyType(const Schema& schema, label_t label,
                                const ::common::Expression& predicate) {
-    const auto& operand =
-        predicate.operators(PropertyOnLeft(predicate) ? 0 : 2);
+    const auto& operand = predicate.operators(
+        PropertyOnLeft(predicate) ? 0 : predicate.operators_size() - 1);
     const auto& property =
         operand.has_var()
             ? operand.var()

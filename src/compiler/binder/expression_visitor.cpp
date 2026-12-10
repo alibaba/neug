@@ -308,21 +308,27 @@ bool ConstantExpressionVisitor::needFold(const Expression& expr) {
 }
 
 bool ConstantExpressionVisitor::isConstant(const Expression& expr) {
+  return isConstant(expr, false);
+}
+
+bool ConstantExpressionVisitor::isConstant(const Expression& expr,
+                                           bool allowParameters) {
   switch (expr.expressionType) {
   case ExpressionType::LITERAL:
     return true;
+  case ExpressionType::PARAMETER:
+    return allowParameters;
   case ExpressionType::AGGREGATE_FUNCTION:
   case ExpressionType::PROPERTY:
   case ExpressionType::VARIABLE:
   case ExpressionType::PATH:
   case ExpressionType::PATTERN:
-  case ExpressionType::PARAMETER:
   case ExpressionType::SUBQUERY:
   case ExpressionType::GRAPH:
   case ExpressionType::LAMBDA:
     return false;
   case ExpressionType::FUNCTION:
-    return visitFunction(expr);
+    return visitFunction(expr, allowParameters);
   case ExpressionType::CASE_ELSE:
     // The constant evaluator does not support CASE yet.
     return false;
@@ -332,14 +338,14 @@ bool ConstantExpressionVisitor::isConstant(const Expression& expr) {
   case ExpressionType::NOT:
   case ExpressionType::IS_NULL:
   case ExpressionType::IS_NOT_NULL:
-    return visitBoolean(expr);
+    return visitBoolean(expr, allowParameters);
   case ExpressionType::EQUALS:
   case ExpressionType::NOT_EQUALS:
   case ExpressionType::GREATER_THAN:
   case ExpressionType::GREATER_THAN_EQUALS:
   case ExpressionType::LESS_THAN:
   case ExpressionType::LESS_THAN_EQUALS:
-    return visitChildren(expr);
+    return visitChildren(expr, allowParameters);
     // LCOV_EXCL_START
   default:
     THROW_NOT_IMPLEMENTED_EXCEPTION("ConstantExpressionVisitor::isConstant");
@@ -347,15 +353,17 @@ bool ConstantExpressionVisitor::isConstant(const Expression& expr) {
   }
 }
 
-bool ConstantExpressionVisitor::visitBoolean(const Expression& expr) {
+bool ConstantExpressionVisitor::visitBoolean(const Expression& expr,
+                                             bool allowParameters) {
   auto& funcExpr = expr.constCast<ScalarFunctionExpression>();
   if (!funcExpr.getFunction().execFunc) {
     return false;
   }
-  return visitChildren(expr);
+  return visitChildren(expr, allowParameters);
 }
 
-bool ConstantExpressionVisitor::visitFunction(const Expression& expr) {
+bool ConstantExpressionVisitor::visitFunction(const Expression& expr,
+                                              bool allowParameters) {
   auto& funcExpr = expr.constCast<ScalarFunctionExpression>();
 
   auto& function = funcExpr.getFunction();
@@ -364,9 +372,7 @@ bool ConstantExpressionVisitor::visitFunction(const Expression& expr) {
   }
 
   std::string funcName = funcExpr.getFunction().name;
-  if (funcName == function::CastToDateFunction::name ||
-      funcName == function::CastToTimestampFunction::name ||
-      funcName == function::CastToIntervalFunction::name ||
+  if (funcName == function::CastToIntervalFunction::name ||
       funcName == function::DatePartFunction::name) {
     return false;
   }
@@ -379,26 +385,28 @@ bool ConstantExpressionVisitor::visitFunction(const Expression& expr) {
     }
   }
 
-  return visitChildren(expr);
+  return visitChildren(expr, allowParameters);
 }
 
-bool ConstantExpressionVisitor::visitCase(const Expression& expr) {
+bool ConstantExpressionVisitor::visitCase(const Expression& expr,
+                                          bool allowParameters) {
   auto& caseExpr = expr.constCast<CaseExpression>();
   for (auto i = 0u; i < caseExpr.getNumCaseAlternatives(); ++i) {
     auto caseAlternative = caseExpr.getCaseAlternative(i);
-    if (!isConstant(*caseAlternative->whenExpression)) {
+    if (!isConstant(*caseAlternative->whenExpression, allowParameters)) {
       return false;
     }
-    if (!isConstant(*caseAlternative->thenExpression)) {
+    if (!isConstant(*caseAlternative->thenExpression, allowParameters)) {
       return false;
     }
   }
-  return isConstant(*caseExpr.getElseExpression());
+  return isConstant(*caseExpr.getElseExpression(), allowParameters);
 }
 
-bool ConstantExpressionVisitor::visitChildren(const Expression& expr) {
+bool ConstantExpressionVisitor::visitChildren(const Expression& expr,
+                                              bool allowParameters) {
   for (auto& child : expr.getChildren()) {
-    if (!isConstant(*child)) {
+    if (!isConstant(*child, allowParameters)) {
       return false;
     }
   }

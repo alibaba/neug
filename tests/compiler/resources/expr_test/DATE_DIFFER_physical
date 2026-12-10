@@ -18,38 +18,12 @@
           "node_type": {
            "data_type": {
             "temporal": {
-             "date": {
-              "date_format": "DF_YYYY_MM_DD"
-             }
-            }
-           }
-          },
-          "to_date": {
-           "date_str": "2011-02-01"
-          }
-         },
-         {
-          "arith": "SUB",
-          "node_type": {
-           "data_type": {
-            "temporal": {
              "interval": {}
             }
            }
-          }
-         },
-         {
-          "node_type": {
-           "data_type": {
-            "temporal": {
-             "date": {
-              "date_format": "DF_YYYY_MM_DD"
-             }
-            }
-           }
           },
-          "to_date": {
-           "date_str": "2011-01-01"
+          "to_interval": {
+           "interval_str": "31 days"
           }
          }
         ]

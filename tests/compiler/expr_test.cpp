@@ -17,6 +17,7 @@
 #include "gopt_test.h"
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
+#include "neug/compiler/binder/expression_visitor.h"
 #include "neug/compiler/common/types/date_t.h"
 #include "neug/compiler/planner/operator/logical_projection.h"
 
@@ -146,6 +147,10 @@ TEST_F(ExprTest, DATE_PART_DATE32) {
 TEST_F(ExprTest, RETURN_DATE) {
   std::string query = "Return DATE('1995-11-02');";
   auto logical = planLogical(query, schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  ASSERT_EQ(projection.getExpressionsToProject().front()->expressionType,
+            common::ExpressionType::LITERAL);
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(*physical,
                                       getExprResource("RETURN_DATE_physical"));
@@ -154,9 +159,25 @@ TEST_F(ExprTest, RETURN_DATE) {
 TEST_F(ExprTest, RETURN_DATETIME) {
   std::string query = "Return TIMESTAMP('1995-11-02 12:00:00');";
   auto logical = planLogical(query, schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  ASSERT_EQ(projection.getExpressionsToProject().front()->expressionType,
+            common::ExpressionType::LITERAL);
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(
       *physical, getExprResource("RETURN_DATETIME_physical"));
+}
+
+TEST_F(ExprTest, TEMPORAL_PARAMETERS_ARE_NOT_FOLDED) {
+  auto logical =
+      planLogical("RETURN DATE($value);", schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  auto expression = projection.getExpressionsToProject().front();
+  EXPECT_NE(expression->expressionType, common::ExpressionType::LITERAL);
+  EXPECT_FALSE(binder::ConstantExpressionVisitor::isConstant(*expression));
+  EXPECT_FALSE(binder::ConstantExpressionVisitor::needFold(*expression));
+  EXPECT_TRUE(binder::ConstantExpressionVisitor::isConstant(*expression, true));
 }
 
 TEST_F(ExprTest, RETURN_INTERVAL) {

@@ -806,6 +806,14 @@ std::unique_ptr<::common::Expression> GExprConverter::convertScalarFunc(
   } else if (scalarType.getType() == CAST && !expr.getChildren().empty()) {
     return convertCast(expr, schemaAlias);
   } else if (scalarType.isTemporal()) {
+    // Literal dates/timestamps are folded by the binder. Dynamic constructors
+    // must evaluate their argument at runtime, rather than stringify an AST.
+    const auto& scalarFunction =
+        expr.constCast<binder::ScalarFunctionExpression>();
+    if (dynamic_cast<const function::NeugScalarFunction*>(
+            &scalarFunction.getFunction())) {
+      return convertExtensionFunc(scalarFunction, schemaAlias);
+    }
     return convertTemporalFunc(expr);
   } else if (scalarType.getType() == DATE_PART) {
     return convertExtractFunc(expr);

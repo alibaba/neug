@@ -644,15 +644,31 @@ std::unique_ptr<ScalarFunction> CastFunction::bindCastFunction(
 
 function_set CastToDateFunction::getFunctionSet() {
   function_set result;
-  result.push_back(CastFunction::bindCastFunction(name, DataType::Varchar(),
-                                                  DataType(DataTypeId::kDate)));
+  auto func = std::make_unique<NeugScalarFunction>(
+      name, std::vector<DataTypeId>{DataTypeId::kVarchar}, DataTypeId::kDate,
+      [](const std::vector<Value>& args) {
+        return args[0].IsNull() ? Value(DataType::DATE)
+                                : performCast<Date>(args[0]);
+      });
+  func->execFunc = CastFunction::bindCastFunction(name, DataType::Varchar(),
+                                                  DataType(DataTypeId::kDate))
+                       ->execFunc;
+  result.push_back(std::move(func));
   return result;
 }
 
 function_set CastToTimestampFunction::getFunctionSet() {
   function_set result;
-  result.push_back(CastFunction::bindCastFunction(
-      name, DataType::Varchar(), DataType(DataTypeId::kTimestampMs)));
+  auto func = std::make_unique<NeugScalarFunction>(
+      name, std::vector<DataTypeId>{DataTypeId::kVarchar},
+      DataTypeId::kTimestampMs, [](const std::vector<Value>& args) {
+        return args[0].IsNull() ? Value(DataType::TIMESTAMP_MS)
+                                : performCast<DateTime>(args[0]);
+      });
+  func->execFunc = CastFunction::bindCastFunction(name, DataType::Varchar(),
+                                                  DataType::TIMESTAMP_MS)
+                       ->execFunc;
+  result.push_back(std::move(func));
   return result;
 }
 
