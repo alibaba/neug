@@ -71,8 +71,9 @@ def run(rows, repeats):
                 "RETURN n.id ORDER BY n.id"
             ),
             "range_broad": "MATCH (n:Doc) WHERE n.uri >= '/root/' RETURN count(n)",
+            "prefix_selective": "MATCH (n:Doc) WHERE n.uri STARTS WITH '/root/0001/' RETURN n.id ORDER BY n.id",
             "filtered_vector_top10": (
-                "MATCH (n:Doc) WHERE n.uri >= '/root/0001/' AND n.uri < '/root/0002/' "
+                "MATCH (n:Doc) WHERE n.uri STARTS WITH '/root/0001/' "
                 f"RETURN n.id, {distance} AS score ORDER BY score, n.id LIMIT 10"
             ),
         }

@@ -5,7 +5,7 @@ from neug.database import Database
 
 def query(conn, predicate, parameters=None, *, indexed=None):
     if indexed is None:
-        indexed = "STARTS WITH" not in predicate
+        indexed = "STARTS WITH" not in predicate or "$" not in predicate
     text = f"MATCH (n:Doc) WHERE {predicate} RETURN n.id ORDER BY n.id"
     result = conn.execute("PROFILE " + text, parameters=parameters)
     rows = list(result)
@@ -37,7 +37,15 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
         assert query(conn, predicate, {"value": value}, indexed=False) == expected
     conn.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
     for predicate, value, expected in cases:
-        assert query(conn, predicate, {"value": value}) == expected
+        assert (
+            query(
+                conn,
+                predicate,
+                {"value": value},
+                indexed="STARTS WITH" not in predicate,
+            )
+            == expected
+        )
     assert query(conn, "n.uri STARTS WITH '/path/a' AND n.id <> 2") == [[1], [3]]
     assert query(
         conn, "n.uri STARTS WITH '/path/a' OR n.uri = '/path/b'", indexed=False
@@ -85,7 +93,7 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
     db.close()
 
 
-def test_string_bytes_and_prefix_scan_fallback(tmp_path):
+def test_string_bytes_and_parameter_prefix_scan_fallback(tmp_path):
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()
     conn.execute("CREATE NODE TABLE Doc(id INT64, uri STRING, PRIMARY KEY(id))")
@@ -111,11 +119,19 @@ def test_string_bytes_and_prefix_scan_fallback(tmp_path):
         assert actual == expected
     conn.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
     for (predicate, probe), expected in baseline.items():
-        assert query(conn, predicate, {"value": probe}) == expected
+        assert (
+            query(
+                conn,
+                predicate,
+                {"value": probe},
+                indexed="STARTS WITH" not in predicate,
+            )
+            == expected
+        )
     # Explicit EXPLAIN coverage supplements PROFILE assertions in query().
     plan = conn.execute("EXPLAIN MATCH (n:Doc) WHERE n.uri STARTS WITH 'a' RETURN n")
     list(plan)
-    assert "RangeIndexScanOpr" not in plan.get_profile_text()
+    assert "RangeIndexScanOpr" in plan.get_profile_text()
     conn.close()
     db.close()
 
@@ -131,4 +147,63 @@ def test_string_index_default_and_parameter_list(tmp_path):
     assert query(writer, "n.uri = ''") == [[0]]
     assert query(writer, "n.uri IN $values", values) == [[0], [1]]
     writer.close()
+    db.close()
+
+
+def test_literal_prefix_range_bounds(tmp_path):
+    db = Database(str(tmp_path), mode="w")
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Doc(id INT64, uri STRING, PRIMARY KEY(id))")
+    probes = [
+        "abc",
+        "",
+        "missing",
+        "a\x00",
+        "a\x01",
+        "a.*[x]/",
+        "文",
+        "é",
+        "\x7f",
+        "\u07ff",
+        "\ud7ff",
+        "\uffff",
+        "\U0010ffff",
+        "a\U0010ffff",
+    ]
+    paths = ["abb", "abd", "ABC", "ab", "z"]
+    for prefix in probes:
+        paths.extend([prefix, prefix + "file", prefix + "\x00", prefix + "文"])
+    for key, path in enumerate(paths):
+        conn.execute(
+            "CREATE (:Doc {id: $id, uri: $uri})", parameters={"id": key, "uri": path}
+        )
+
+    def predicate(prefix):
+        literal = prefix.replace("\\", "\\\\").replace("'", "\\'")
+        return f"n.uri STARTS WITH '{literal}'"
+
+    for prefix in probes:
+        expected = [[i] for i, path in enumerate(paths) if path.startswith(prefix)]
+        assert query(conn, predicate(prefix), indexed=False) == expected
+    conn.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
+    for prefix in probes:
+        expected = [[i] for i, path in enumerate(paths) if path.startswith(prefix)]
+        assert query(conn, predicate(prefix), indexed=bool(prefix)) == expected
+    assert query(conn, "starts_with(n.uri, 'abc')") == [
+        [i] for i, path in enumerate(paths) if path.startswith("abc")
+    ]
+    assert query(conn, "n.uri STARTS WITH NULL", indexed=False) == []
+    # Dynamic prefixes must not freeze the first parameter in the cached plan.
+    for prefix in ["abc", "abd", "文", "", "missing"]:
+        expected = [[i] for i, path in enumerate(paths) if path.startswith(prefix)]
+        assert (
+            query(conn, "n.uri STARTS WITH $prefix", {"prefix": prefix}, indexed=False)
+            == expected
+        )
+    assert query(conn, "n.uri STARTS WITH 'abc' AND n.uri < 'abcfile'") == [
+        [i]
+        for i, path in enumerate(paths)
+        if path.startswith("abc") and path < "abcfile"
+    ]
+    conn.close()
     db.close()

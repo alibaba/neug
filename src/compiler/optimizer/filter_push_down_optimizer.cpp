@@ -23,6 +23,7 @@
 #include "neug/compiler/optimizer/filter_push_down_optimizer.h"
 #include <vector>
 
+#include "neug/compiler/binder/binder.h"
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/property_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
@@ -30,6 +31,7 @@
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/list/functions/list_function_utils.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
+#include "neug/compiler/function/string/vector_string_functions.h"
 #include "neug/compiler/main/client_context.h"
 #include "neug/compiler/planner/operator/extend/logical_extend.h"
 #include "neug/compiler/planner/operator/logical_filter.h"
@@ -38,6 +40,7 @@
 #include "neug/compiler/planner/operator/scan/logical_scan_node_table.h"
 #include "neug/storages/graph/graph_stats.h"
 #include "neug/storages/index/range_index.h"
+#include "utf8proc_wrapper.h"
 
 using namespace neug::binder;
 using namespace neug::common;
@@ -407,6 +410,66 @@ static bool tryRewriteRangeIndex(main::ClientContext& context,
     }
   }
   const auto tableID = tableIDs.front();
+  // Derive ordinary ordered bounds from literal prefixes. Keep the original
+  // STARTS WITH as a residual predicate; no prefix-specific storage path is
+  // needed. Parameters cannot be captured here: plans are cached by query text.
+  Binder binder(&context);
+  const auto originalPredicates = scanPredicates.nonEqualityPredicates;
+  for (const auto& predicate : originalPredicates) {
+    if (predicate->expressionType != ExpressionType::FUNCTION ||
+        predicate->getNumChildren() != 2 ||
+        predicate->constCast<ScalarFunctionExpression>().getFunction().name !=
+            function::StartsWithFunction::name ||
+        predicate->getChild(1)->expressionType != ExpressionType::LITERAL) {
+      continue;
+    }
+    const auto property = predicate->getChild(0);
+    const auto prefix = predicate->getChild(1);
+    const auto value = prefix->constCast<LiteralExpression>().getValue();
+    if (!getRangeIndexProperty(*property) || value.IsNull() ||
+        value.type().id() != DataTypeId::kVarchar) {
+      continue;
+    }
+    auto upper = StringValue::Get(value);
+    if (upper.empty() ||
+        !utf8proc::Utf8Proc::isValid(upper.data(), upper.size())) {
+      continue;
+    }
+    scanPredicates.addPredicate(
+        binder.getExpressionBinder()->bindComparisonExpression(
+            ExpressionType::GREATER_THAN_EQUALS, {property, prefix}));
+    // Increment the last Unicode scalar, carrying over U+10FFFF. This keeps
+    // the bound valid UTF-8 for the physical plan's protobuf string fields.
+    // It may include extra invalid-byte keys, which the residual rejects.
+    while (!upper.empty()) {
+      auto pos = upper.size() - 1;
+      while ((static_cast<unsigned char>(upper[pos]) & 0xc0) == 0x80) {
+        --pos;
+      }
+      int size;
+      auto codepoint =
+          utf8proc::Utf8Proc::utf8ToCodepoint(upper.data() + pos, size);
+      upper.resize(pos);
+      if (codepoint == 0x10ffff) {
+        continue;
+      }
+      ++codepoint;
+      if (codepoint == 0xd800) {
+        codepoint = 0xe000;
+      }
+      char bytes[4];
+      utf8proc::Utf8Proc::codepointToUtf8(codepoint, size, bytes);
+      upper.append(bytes, size);
+      auto bound = std::make_shared<LiteralExpression>(
+          Value::STRING(upper),
+          "prefix_upper(" + prefix->getUniqueName() + ")");
+      scanPredicates.addPredicate(
+          binder.getExpressionBinder()->bindComparisonExpression(
+              ExpressionType::LESS_THAN, {property, bound}));
+      break;
+    }
+    // An all-U+10FFFF prefix has no finite UTF-8 successor: use only >=.
+  }
   return tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
          tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
          tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan);
