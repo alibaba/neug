@@ -11,6 +11,7 @@ endif()
 add_neug_test(storage_test ${storage_test_src})
 
 add_neug_test(art_index test_art_allocator.cc test_art_tree.cc)
+add_neug_test(range_index_test test_range_index.cc)
 
 add_neug_test(ap_index_test test_ap_index.cc)
 

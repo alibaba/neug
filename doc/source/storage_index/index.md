@@ -13,10 +13,11 @@ NeuG currently supports:
 | ---------- | -------- | ------------- |
 | `HNSW` | Approximate nearest-neighbor search over vector properties | [Vector Search](../extensions/vector_search.md) |
 | `FTS` | BM25-ranked full-text search over string properties | [Full-Text Search](../extensions/fts_search.md) |
+| `RANGE` | Equality, membership, and range comparisons on one numeric node property | [Range Indexes](#range-indexes) |
 
 NeuG plans to support the following index type and capabilities in the future:
 
-- `BTree` indexes for equality, range, and ordered queries over scalar properties.
+- Equality, range, and ordered indexes over string and date properties.
 - Composite indexes that index multiple properties together.
 - Result reranking for reordering index candidates using additional scoring criteria.
 
@@ -46,6 +47,34 @@ USING <index_type> (<property>)
 
 Existing values are indexed when the index is created. Later inserts, updates,
 and deletes maintain the index together with the underlying graph data.
+
+## Range Indexes
+
+`RANGE` is a built-in index for one numeric node property (`INT32`, `INT64`,
+`UINT32`, `UINT64`, `FLOAT`, or `DOUBLE`). It takes no options.
+
+```cypher
+CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
+
+MATCH (person:Person) WHERE person.age = 20 RETURN person;
+MATCH (person:Person) WHERE person.age IN [20, 25, 30] RETURN person;
+MATCH (person:Person) WHERE person.age >= 20 AND person.age < 30 RETURN person;
+```
+
+For a single-label scan, NeuG prefers an indexed `=` or `IN` predicate over
+inequalities. Otherwise, it combines inequalities on one indexed property into
+a range. Other predicates still filter the results. `OR` expressions are not
+split into separate index searches, but can filter results from a search chosen
+using another `AND` clause.
+
+Range indexes are best suited to equality, `IN`, and highly selective range
+queries. NeuG currently selects an eligible range index without estimating how
+many rows will match, and there is no query-level switch to disable it. Queries
+that match a large portion of the table can be slower than a full table scan.
+
+Missing numeric properties use NeuG's default value of zero and are indexed as
+zero. For example, `person.age = 0` also matches nodes created without an `age`
+value.
 
 ## Drop an Index
 

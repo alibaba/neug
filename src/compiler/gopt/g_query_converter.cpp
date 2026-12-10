@@ -407,6 +407,13 @@ void GQueryConvertor::convertScan(const planner::LogicalScanNodeTable& scan,
             ->convertPrimaryKey(pkOpt->key, *pkOpt->value->key,
                                 pkOpt->value->compare)
             .release());
+  } else if (auto range = scan.getRangeIndexScanInfo()) {
+    auto* rangePB = scanPB->mutable_range_index();
+    rangePB->set_index_name(range->indexName);
+    for (const auto& predicate : range->predicates) {
+      rangePB->mutable_predicates()->AddAllocated(
+          exprConvertor->convert(*predicate, {}).release());
+    }
   }
 
   auto metaData = std::make_unique<::physical::PhysicalOpr_MetaData>();
