@@ -430,43 +430,21 @@ static bool tryRewriteRangeIndex(main::ClientContext& context,
         value.type().id() != DataTypeId::kVarchar) {
       continue;
     }
-    auto upper = StringValue::Get(value);
-    if (upper.empty() ||
-        !utf8proc::Utf8Proc::isValid(upper.data(), upper.size())) {
+    const auto& text = StringValue::Get(value);
+    if (text.empty() ||
+        !utf8proc::Utf8Proc::isValid(text.data(), text.size())) {
       continue;
     }
     scanPredicates.addPredicate(
         binder.getExpressionBinder()->bindComparisonExpression(
             ExpressionType::GREATER_THAN_EQUALS, {property, prefix}));
-    // Increment the last Unicode scalar, carrying over U+10FFFF. This keeps
-    // the bound valid UTF-8 for the physical plan's protobuf string fields.
-    // It may include extra invalid-byte keys, which the residual rejects.
-    while (!upper.empty()) {
-      auto pos = upper.size() - 1;
-      while ((static_cast<unsigned char>(upper[pos]) & 0xc0) == 0x80) {
-        --pos;
-      }
-      int size;
-      auto codepoint =
-          utf8proc::Utf8Proc::utf8ToCodepoint(upper.data() + pos, size);
-      upper.resize(pos);
-      if (codepoint == 0x10ffff) {
-        continue;
-      }
-      ++codepoint;
-      if (codepoint == 0xd800) {
-        codepoint = 0xe000;
-      }
-      char bytes[4];
-      utf8proc::Utf8Proc::codepointToUtf8(codepoint, size, bytes);
-      upper.append(bytes, size);
+    if (auto upper = utf8proc::Utf8Proc::findNextLegalUtf8(text)) {
       auto bound = std::make_shared<LiteralExpression>(
-          Value::STRING(upper),
+          Value::STRING(*upper),
           "prefix_upper(" + prefix->getUniqueName() + ")");
       scanPredicates.addPredicate(
           binder.getExpressionBinder()->bindComparisonExpression(
               ExpressionType::LESS_THAN, {property, bound}));
-      break;
     }
     // An all-U+10FFFF prefix has no finite UTF-8 successor: use only >=.
   }
