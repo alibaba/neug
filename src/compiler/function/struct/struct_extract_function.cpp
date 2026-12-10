@@ -44,7 +44,7 @@ std::unique_ptr<FunctionBindData> StructExtractFunctions::bindFunc(
   auto key = input.arguments[1]
                  ->constPtrCast<LiteralExpression>()
                  ->getValue()
-                 .getValue<std::string>();
+                 .GetValue<std::string>();
   auto fieldIdx = StructType::GetFieldIdx(structType, key);
   if (fieldIdx == INVALID_STRUCT_FIELD_IDX) {
     THROW_BINDER_EXCEPTION(stringFormat("Invalid struct field name: {}.", key));

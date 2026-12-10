@@ -15,14 +15,8 @@
 
 #include "node_query_result.h"
 
-#include <cstdint>
-#include <memory>
-#include <vector>
+#include <utility>
 
-#include "neug/storages/graph/schema.h"
-#include "neug/utils/bolt_utils.h"
-#include "neug/utils/exception/exception.h"
-#include "neug/utils/property/types.h"
 #include "node_database.h"
 
 namespace neug {
@@ -51,365 +45,202 @@ Napi::Object NodeQueryResult::Init(Napi::Env env, Napi::Object exports) {
 }
 
 NodeQueryResult::NodeQueryResult(const Napi::CallbackInfo& info)
-    : Napi::ObjectWrap<NodeQueryResult>(info),
-      status_(Status::OK()),
-      query_result_() {}
+    : Napi::ObjectWrap<NodeQueryResult>(info) {}
 
-NodeQueryResult::~NodeQueryResult() {}
-
-Napi::Object NodeQueryResult::NewInstance(Napi::Env env, QueryResult&& result) {
-  Napi::Object obj =
-      env.GetInstanceData<AddonData>()->query_result_constructor.New({});
-  NodeQueryResult* wrapped = Napi::ObjectWrap<NodeQueryResult>::Unwrap(obj);
-  wrapped->status_ = Status::OK();
-  // QueryResult has no move assignment operator, use Swap instead
-  QueryResult tmp(std::move(result));
-  wrapped->query_result_.Swap(tmp);
-  wrapped->index_ = 0;
-  return obj;
-}
-
-Napi::Object NodeQueryResult::NewInstanceFromStatus(Napi::Env env,
-                                                    const Status& status) {
-  Napi::Object obj =
-      env.GetInstanceData<AddonData>()->query_result_constructor.New({});
-  NodeQueryResult* wrapped = Napi::ObjectWrap<NodeQueryResult>::Unwrap(obj);
+Napi::Object NodeQueryResult::NewInstance(Napi::Env env, ResultHandle result,
+                                          neug_status status,
+                                          std::string message) {
+  auto obj = env.GetInstanceData<AddonData>()->query_result_constructor.New({});
+  auto* wrapped = Napi::ObjectWrap<NodeQueryResult>::Unwrap(obj);
+  wrapped->result_ = std::move(result);
   wrapped->status_ = status;
-  wrapped->index_ = 0;
+  wrapped->message_ = std::move(message);
   return obj;
-}
-
-Napi::Object NodeQueryResult::NewInstanceFromString(Napi::Env env,
-                                                    std::string&& result_str) {
-  Napi::Object obj =
-      env.GetInstanceData<AddonData>()->query_result_constructor.New({});
-  NodeQueryResult* wrapped = Napi::ObjectWrap<NodeQueryResult>::Unwrap(obj);
-  wrapped->status_ = Status::OK();
-  wrapped->query_result_.Swap(QueryResult::From(std::move(result_str)));
-  wrapped->index_ = 0;
-  return obj;
-}
-
-bool NodeQueryResult::hasNext() { return index_ < query_result_.length(); }
-
-int32_t NodeQueryResult::length() const { return query_result_.length(); }
-
-std::vector<std::string> NodeQueryResult::column_names() const {
-  const auto& schema = query_result_.result_schema();
-  std::vector<std::string> names(schema.name_size());
-  for (int i = 0; i < schema.name_size(); ++i) {
-    names[i] = schema.name(i);
-  }
-  return names;
-}
-
-int32_t NodeQueryResult::status_code() const { return status_.error_code(); }
-
-const std::string& NodeQueryResult::status_message() const {
-  return status_.error_message();
 }
 
 namespace {
 
-inline bool is_valid(const std::string& map, size_t i) {
-  return map.empty() || (static_cast<uint8_t>(map[i >> 3]) >> (i & 7)) & 1;
+Napi::Value ParseJson(Napi::Env env, Napi::String text) {
+  auto json = env.Global().Get("JSON").As<Napi::Object>();
+  return json.Get("parse").As<Napi::Function>().Call(json, {text});
 }
 
-Napi::Value ParseJsonToJsObject(Napi::Env env, const std::string& json_str) {
-  Napi::Object global = env.Global();
-  Napi::Object json_obj = global.Get("JSON").As<Napi::Object>();
-  Napi::Function parse_fn = json_obj.Get("parse").As<Napi::Function>();
-  try {
-    return parse_fn.Call(json_obj, {Napi::String::New(env, json_str)});
-  } catch (const Napi::Error& e) {
-    // Fall back to returning the raw string on parse failure
-    return Napi::String::New(env, json_str);
+Napi::Value ToJs(Napi::Env env, const neug_value_view& value) {
+  if (ReadC<uint8_t>(env, neug_value_is_null, &value)) {
+    return env.Null();
   }
-}
-
-Napi::Value FetchValueFromColumn(Napi::Env env, const neug::Array& column,
-                                 size_t index) {
-  if (column.has_bool_array()) {
-    const auto& col = column.bool_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::Boolean::New(env, col.values(index));
-    } else {
-      return env.Null();
+  switch (ReadC<neug_type>(env, neug_value_type, &value)) {
+  case NEUG_TYPE_BOOL:
+    return Napi::Boolean::New(env,
+                              ReadC<uint8_t>(env, neug_value_get_bool, &value));
+  case NEUG_TYPE_INT32:
+  case NEUG_TYPE_UINT32:
+  case NEUG_TYPE_FLOAT:
+  case NEUG_TYPE_DOUBLE:
+    return Napi::Number::New(env,
+                             ReadC<double>(env, neug_value_get_double, &value));
+  case NEUG_TYPE_INT64:
+    return Napi::BigInt::New(env,
+                             ReadC<int64_t>(env, neug_value_get_int64, &value));
+  case NEUG_TYPE_UINT64:
+    return Napi::BigInt::New(
+        env, ReadC<uint64_t>(env, neug_value_get_uint64, &value));
+  case NEUG_TYPE_STRING:
+  case NEUG_TYPE_INTERVAL:
+    return JsString(
+        env, ReadC<neug_string_view>(env, neug_value_get_string, &value));
+  case NEUG_TYPE_DATE:
+    return ReadString(env, neug_value_format_date, &value);
+  case NEUG_TYPE_TIMESTAMP:
+    return Napi::Date::New(env, static_cast<double>(ReadC<int64_t>(
+                                    env, neug_value_get_int64, &value)));
+  case NEUG_TYPE_LIST:
+  case NEUG_TYPE_STRUCT:
+  case NEUG_TYPE_TUPLE: {
+    const auto size = ReadC<uint64_t>(env, neug_value_size, &value);
+    auto array = Napi::Array::New(env, size);
+    for (uint32_t i = 0; i < size; ++i) {
+      array.Set(i, ToJs(env, ReadC<neug_value_view>(env, neug_value_child,
+                                                    &value, i)));
     }
-  } else if (column.has_int32_array()) {
-    const auto& col = column.int32_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::Number::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_uint32_array()) {
-    const auto& col = column.uint32_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::Number::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_int64_array()) {
-    const auto& col = column.int64_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::BigInt::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_uint64_array()) {
-    const auto& col = column.uint64_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::BigInt::New(env, static_cast<uint64_t>(col.values(index)));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_float_array()) {
-    const auto& col = column.float_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::Number::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_double_array()) {
-    const auto& col = column.double_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::Number::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_string_array()) {
-    const auto& col = column.string_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::String::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_date_array()) {
-    const auto& col = column.date_array();
-    if (is_valid(col.validity(), index)) {
-      Date day;
-      day.from_timestamp(col.values(index));
-      // Return ISO date string (YYYY-MM-DD with leading zeros)
-      return Napi::String::New(env, day.to_string());
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_timestamp_array()) {
-    const auto& col = column.timestamp_array();
-    if (is_valid(col.validity(), index)) {
-      int64_t ms = col.values(index);
-      // Return as JS Date object
-      Napi::Object global = env.Global();
-      Napi::Function date_ctor = global.Get("Date").As<Napi::Function>();
-      return date_ctor.New({Napi::Number::New(env, static_cast<double>(ms))});
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_interval_array()) {
-    const auto& col = column.interval_array();
-    if (is_valid(col.validity(), index)) {
-      return Napi::String::New(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_list_array()) {
-    const auto& col = column.list_array();
-    if (is_valid(col.validity(), index)) {
-      uint32_t list_size = col.offsets(index + 1) - col.offsets(index);
-      size_t offset = col.offsets(index);
-      Napi::Array arr = Napi::Array::New(env, list_size);
-      for (uint32_t i = 0; i < list_size; ++i) {
-        arr.Set(i, FetchValueFromColumn(env, col.elements(), offset + i));
-      }
-      return arr;
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_struct_array()) {
-    const auto& col = column.struct_array();
-    if (is_valid(col.validity(), index)) {
-      Napi::Array arr = Napi::Array::New(env, col.fields_size());
-      for (int i = 0; i < col.fields_size(); ++i) {
-        arr.Set(i, FetchValueFromColumn(env, col.fields(i), index));
-      }
-      return arr;
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_vertex_array()) {
-    const auto& col = column.vertex_array();
-    if (is_valid(col.validity(), index)) {
-      return ParseJsonToJsObject(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_edge_array()) {
-    const auto& col = column.edge_array();
-    if (is_valid(col.validity(), index)) {
-      return ParseJsonToJsObject(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else if (column.has_path_array()) {
-    const auto& col = column.path_array();
-    if (is_valid(col.validity(), index)) {
-      return ParseJsonToJsObject(env, col.values(index));
-    } else {
-      return env.Null();
-    }
-  } else {
+    return array;
+  }
+  case NEUG_TYPE_NODE:
+  case NEUG_TYPE_RELATIONSHIP:
+  case NEUG_TYPE_PATH: {
+    auto text = JsString(
+        env, ReadC<neug_string_view>(env, neug_value_get_graph_json, &value));
+    try {
+      return ParseJson(env, text);
+    } catch (const Napi::Error&) { return text; }
+  }
+  default:
     return env.Null();
   }
 }
 
 }  // namespace
 
+uint64_t NodeQueryResult::RowCount(Napi::Env env) const {
+  return result_ ? ReadC<uint64_t>(env, neug_result_row_count, result_.get())
+                 : 0;
+}
+
+Napi::Array NodeQueryResult::RowAt(Napi::Env env, uint64_t row) const {
+  const auto count =
+      ReadC<uint64_t>(env, neug_result_column_count, result_.get());
+  auto array = Napi::Array::New(env, count);
+  for (uint32_t column = 0; column < count; ++column) {
+    const auto value = ReadC<neug_value_view>(env, neug_result_get_value,
+                                              result_.get(), row, column);
+    array.Set(column, ToJs(env, value));
+  }
+  return array;
+}
+
 Napi::Value NodeQueryResult::HasNext(const Napi::CallbackInfo& info) {
-  return Napi::Boolean::New(info.Env(), hasNext());
+  auto env = info.Env();
+  return Napi::Boolean::New(env, index_ < RowCount(env));
 }
 
 Napi::Value NodeQueryResult::GetNext(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
-  if (!hasNext()) {
-    Napi::Error::New(env, "No more results").ThrowAsJavaScriptException();
-    return env.Null();
+  auto env = info.Env();
+  if (index_ >= RowCount(env)) {
+    throw Napi::Error::New(env, "No more results");
   }
-  const auto& response = query_result_.response();
-  int num_columns = response.arrays_size();
-  Napi::Array arr = Napi::Array::New(env, num_columns);
-  for (int i = 0; i < num_columns; ++i) {
-    arr.Set(i, FetchValueFromColumn(env, response.arrays(i), index_));
-  }
+  auto row = RowAt(env, index_);
   ++index_;
-  return arr;
+  return row;
 }
 
 Napi::Value NodeQueryResult::GetAt(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
+  auto env = info.Env();
   if (info.Length() < 1) {
-    Napi::TypeError::New(env, "Index argument required")
-        .ThrowAsJavaScriptException();
-    return env.Null();
+    throw Napi::TypeError::New(env, "Index argument required");
   }
-  int32_t idx = info[0].As<Napi::Number>().Int32Value();
-  int32_t total = query_result_.length();
-  if (idx < 0) {
-    idx += total;
+  auto index = static_cast<int64_t>(info[0].As<Napi::Number>().Int32Value());
+  const auto count = RowCount(env);
+  if (index < 0) {
+    index += static_cast<int64_t>(count);
   }
-  if (idx < 0 || idx >= total) {
-    Napi::RangeError::New(env, "Index out of range")
-        .ThrowAsJavaScriptException();
-    return env.Null();
+  if (index < 0 || static_cast<uint64_t>(index) >= count) {
+    throw Napi::RangeError::New(env, "Index out of range");
   }
-  const auto& response = query_result_.response();
-  int num_columns = response.arrays_size();
-  Napi::Array arr = Napi::Array::New(env, num_columns);
-  for (int i = 0; i < num_columns; ++i) {
-    arr.Set(i, FetchValueFromColumn(env, response.arrays(i), idx));
-  }
-  return arr;
+  return RowAt(env, index);
 }
 
 Napi::Value NodeQueryResult::Length(const Napi::CallbackInfo& info) {
-  return Napi::Number::New(info.Env(), length());
+  auto env = info.Env();
+  return Napi::Number::New(env, RowCount(env));
 }
 
 Napi::Value NodeQueryResult::ColumnNames(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
-  auto names = column_names();
-  Napi::Array arr = Napi::Array::New(env, names.size());
-  for (size_t i = 0; i < names.size(); ++i) {
-    arr.Set(i, Napi::String::New(env, names[i]));
+  auto env = info.Env();
+  auto names = Napi::Array::New(env);
+  if (result_) {
+    // EXPLAIN has schema names even when the result has no data columns.
+    for (uint32_t i = 0;; ++i) {
+      neug_string_view name{};
+      CError error;
+      const auto status =
+          neug_result_column_name(result_.get(), i, &name, error.Out());
+      if (status == NEUG_ERROR_INDEX) {
+        break;
+      }
+      error.Check(env, status);
+      names.Set(i, JsString(env, name));
+    }
   }
-  return arr;
+  return names;
 }
 
 Napi::Value NodeQueryResult::StatusCode(const Napi::CallbackInfo& info) {
-  return Napi::Number::New(info.Env(), status_code());
+  return Napi::Number::New(info.Env(), status_);
 }
 
 Napi::Value NodeQueryResult::StatusMessage(const Napi::CallbackInfo& info) {
-  return Napi::String::New(info.Env(), status_message());
+  return Napi::String::New(info.Env(), message_);
 }
 
 Napi::Value NodeQueryResult::GetBoltResponse(const Napi::CallbackInfo& info) {
-  auto names = column_names();
-  return Napi::String::New(
-      info.Env(), results_to_bolt_response(query_result_.response(), names));
+  auto env = info.Env();
+  if (result_) {
+    return ReadString(env, neug_result_get_bolt_response, result_.get());
+  }
+  const ResultHandle empty(
+      ReadC<neug_result*>(env, neug_result_from_bytes, neug_string_view{}));
+  return ReadString(env, neug_result_get_bolt_response, empty.get());
 }
 
 Napi::Value NodeQueryResult::Close(const Napi::CallbackInfo& info) {
-  // Release the underlying query result resources early
-  QueryResult empty;
-  query_result_.Swap(empty);
+  result_.reset();
   return info.Env().Undefined();
 }
 
 Napi::Value NodeQueryResult::GetProfileMetrics(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
-  Napi::Object result = Napi::Object::New(env);
-
-  if (!query_result_.response().has_profile_result()) {
-    return result;
+  auto env = info.Env();
+  if (!result_) {
+    return Napi::Object::New(env);
   }
-
-  const auto& profile_result = query_result_.response().profile_result();
-
-  // Add aggregate metrics
-  result.Set("total_elapsed_ms",
-             Napi::Number::New(env, profile_result.total_elapsed_ms()));
-  result.Set("total_output_rows",
-             Napi::Number::New(
-                 env, static_cast<double>(profile_result.total_output_rows())));
-
-  // Convert operators to array of objects
-  Napi::Array operators_array =
-      Napi::Array::New(env, profile_result.operators_size());
-  for (int i = 0; i < profile_result.operators_size(); ++i) {
-    const auto& op = profile_result.operators(i);
-    Napi::Object op_obj = Napi::Object::New(env);
-
-    op_obj.Set("operator_id", Napi::Number::New(env, op.operator_id()));
-    op_obj.Set("parent_id", Napi::Number::New(env, op.parent_id()));
-    op_obj.Set("operator_name", Napi::String::New(env, op.operator_name()));
-    op_obj.Set("elapsed_ms", Napi::Number::New(env, op.elapsed_ms()));
-    op_obj.Set("output_rows",
-               Napi::Number::New(env, static_cast<double>(op.output_rows())));
-
-    // Convert child_ids repeated field to array
-    Napi::Array child_ids_array = Napi::Array::New(env, op.child_ids_size());
-    for (int j = 0; j < op.child_ids_size(); ++j) {
-      child_ids_array.Set(j, Napi::Number::New(env, op.child_ids(j)));
-    }
-    op_obj.Set("child_ids", child_ids_array);
-
-    operators_array.Set(i, op_obj);
-  }
-  result.Set("operators", operators_array);
-
-  return result;
+  return ParseJson(
+      env, ReadString(env, neug_result_get_profile_metrics, result_.get()));
 }
 
 Napi::Value NodeQueryResult::FromString(const Napi::CallbackInfo& info) {
-  Napi::Env env = info.Env();
-  if (info.Length() < 1) {
-    Napi::TypeError::New(env, "String or Buffer argument required")
-        .ThrowAsJavaScriptException();
-    return env.Null();
-  }
-  std::string result_str;
+  auto env = info.Env();
+  neug_result* result = nullptr;
   if (info[0].IsBuffer()) {
-    auto buf = info[0].As<Napi::Buffer<char>>();
-    result_str.assign(buf.Data(), buf.Length());
+    const auto buffer = info[0].As<Napi::Buffer<char>>();
+    result =
+        ReadC<neug_result*>(env, neug_result_from_bytes,
+                            neug_string_view{buffer.Data(), buffer.Length()});
   } else if (info[0].IsString()) {
-    result_str = info[0].As<Napi::String>().Utf8Value();
+    const auto text = info[0].As<Napi::String>().Utf8Value();
+    result = ReadC<neug_result*>(env, neug_result_from_bytes, View(text));
   } else {
-    Napi::TypeError::New(env, "String or Buffer argument required")
-        .ThrowAsJavaScriptException();
-    return env.Null();
+    throw Napi::TypeError::New(env, "String or Buffer argument required");
   }
-  return NewInstanceFromString(env, std::move(result_str));
+  return NewInstance(env, ResultHandle(result));
 }
 
 }  // namespace neug

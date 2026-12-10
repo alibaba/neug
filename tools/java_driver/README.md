@@ -14,7 +14,7 @@ mvn clean install -DskipTests
 <dependency>
     <groupId>com.alibaba.neug</groupId>
     <artifactId>neug-java-driver</artifactId>
-    <version>0.3.1-SNAPSHOT</version>
+    <version>0.4.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -119,6 +119,22 @@ try (Session session = driver.session();
 ```
 
 Each session owns at most one explicit transaction and is not thread-safe. Closing an active session performs best-effort rollback. A lost commit response is not retried because its durable outcome may already be committed.
+
+`txn.getExpiresAt()` returns an `Optional<Instant>` containing the server's `expires_at`
+timestamp; it is empty when the server omits the field or returns `null` (no advertised
+deadline). Applications can display it or estimate remaining time with
+`Duration.between(Instant.now(), deadline)`. This metadata is advisory: client/server clock
+skew and wall-clock adjustments can invalidate such estimates. The server remains
+authoritative, and the driver never rejects a request or closes a transaction based on
+the local clock. `isOpen()` describes local state, not a guarantee of server availability.
+
+Query, commit, and rollback operations throw `TransactionExpiredException` on HTTP 410
+and close the transaction locally, allowing the session to be reused. Catch this
+`RuntimeException` subtype to distinguish an unavailable transaction from other query or
+service failures. The server maps both `ERR_TX_TIMEOUT` and `ERR_TX_NOT_FOUND` to 410,
+so the exception can also mean the transaction already ended or is unknown; its message
+preserves the HTTP status and server response body. Once closed, `close()` does not
+send another rollback request. Other HTTP failures retain their existing behavior.
 
 ### Retry and Failure Semantics
 

@@ -20,8 +20,7 @@ void LogicalDummyScan::computeFlatSchema() {
 
 std::shared_ptr<binder::Expression> LogicalDummyScan::getDummyExpression() {
   return std::make_shared<binder::LiteralExpression>(
-      compiler_impl::Value::createNullValue(DataType::Varchar()),
-      InternalKeyword::PLACE_HOLDER);
+      ::neug::Value(DataType::Varchar()), InternalKeyword::PLACE_HOLDER);
 }
 
 }  // namespace planner

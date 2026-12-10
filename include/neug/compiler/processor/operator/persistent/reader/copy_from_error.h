@@ -26,10 +26,10 @@
 #include <variant>
 #include <vector>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/constants.h"
 #include "neug/compiler/common/type_utils.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/utils/api.h"
 
 namespace neug {

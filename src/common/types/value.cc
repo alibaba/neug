@@ -278,6 +278,14 @@ Value Value::ARRAY(const DataType& array_type, std::vector<Value>&& values) {
   return result;
 }
 
+Value Value::MAP(const DataType& map_type, std::vector<Value>&& entries) {
+  assert(map_type.id() == DataTypeId::kMap);
+  Value result(map_type);
+  result.value_info_ = std::make_shared<NestedValueInfo>(std::move(entries));
+  result.is_null_ = false;
+  return result;
+}
+
 Value Value::STRUCT(const DataType& type, std::vector<Value>&& struct_values) {
   Value result(type);
   result.value_info_ =
@@ -330,6 +338,13 @@ Value Value::PATH(const Path& path) {
   return result;
 }
 
+Value Value::INTERNAL_ID(internalID_t id) {
+  Value result(DataTypeId::kInternalId);
+  result.value_.internal_id = id;
+  result.is_null_ = false;
+  return result;
+}
+
 const std::string& StringValue::Get(const Value& value) {
   if (value.IsNull()) {
     throw std::runtime_error("Cannot get string of null StringValue");
@@ -338,20 +353,21 @@ const std::string& StringValue::Get(const Value& value) {
   return value.value_info_->Get<StringValueInfo>().GetString();
 }
 
-const std::vector<Value>& ListValue::GetChildren(const Value& value) {
+const std::vector<Value>& NestedValue::GetChildren(const Value& value) {
   if (value.IsNull()) {
-    throw std::runtime_error("Cannot get children of null ListValue");
+    throw std::runtime_error("Cannot get children of a NULL value");
   }
-  assert(value.type().id() == DataTypeId::kList);
   return value.value_info_->Get<NestedValueInfo>().GetValues();
 }
 
+const std::vector<Value>& ListValue::GetChildren(const Value& value) {
+  assert(value.type().id() == DataTypeId::kList);
+  return NestedValue::GetChildren(value);
+}
+
 const std::vector<Value>& ArrayValue::GetChildren(const Value& value) {
-  if (value.IsNull()) {
-    throw std::runtime_error("Cannot get children of null ArrayValue");
-  }
   assert(value.type().id() == DataTypeId::kArray);
-  return value.value_info_->Get<NestedValueInfo>().GetValues();
+  return NestedValue::GetChildren(value);
 }
 
 uint64_t ArrayValue::GetSize(const Value& value) {
@@ -360,11 +376,8 @@ uint64_t ArrayValue::GetSize(const Value& value) {
 }
 
 const std::vector<Value>& StructValue::GetChildren(const Value& value) {
-  if (value.IsNull()) {
-    throw std::runtime_error("Cannot get children of null StructValue");
-  }
   assert(value.type().id() == DataTypeId::kStruct);
-  return value.value_info_->Get<NestedValueInfo>().GetValues();
+  return NestedValue::GetChildren(value);
 }
 
 const Path& PathValue::Get(const Value& value) {
@@ -375,14 +388,30 @@ const Path& PathValue::Get(const Value& value) {
   return value.value_info_->Get<PathValueInfo>().GetPath();
 }
 
+void Value::ValidateType(DataTypeId type) const {
+  if (type_.id() != type) {
+    THROW_BINDER_EXCEPTION(to_string() + " has data type " + type_.ToString() +
+                           " but " + DataType(type).ToString() +
+                           " was expected.");
+  }
+}
+
 bool Value::operator==(const Value& other) const {
   if (type_ != other.type_ || is_null_ != other.is_null_) {
     return false;
   }
-  if (is_null_ || other.is_null_) {
-    return false;
+  if (is_null_) {
+    return true;
   }
-  return ApplyComparisonOp<EqOp>(*this, other);
+  switch (type_.id()) {
+  case DataTypeId::kList:
+  case DataTypeId::kArray:
+  case DataTypeId::kStruct:
+  case DataTypeId::kMap:
+    return NestedValue::GetChildren(*this) == NestedValue::GetChildren(other);
+  default:
+    return ApplyComparisonOp<EqOp>(*this, other);
+  }
 }
 
 bool Value::operator<(const Value& other) const {
@@ -401,6 +430,24 @@ template <>
 Value Value::CreateValue(bool value) {
   return Value::BOOLEAN(value);
 }
+
+#define SMALL_INT_VALUE(cpp_type, type_id, field) \
+  template <>                                     \
+  Value Value::CreateValue(cpp_type value) {      \
+    Value result(DataTypeId::type_id);            \
+    result.value_.field = value;                  \
+    result.is_null_ = false;                      \
+    return result;                                \
+  }                                               \
+  template <>                                     \
+  cpp_type Value::GetValue() const {              \
+    return value_.field;                          \
+  }
+SMALL_INT_VALUE(int8_t, kInt8, tinyint)
+SMALL_INT_VALUE(int16_t, kInt16, smallint)
+SMALL_INT_VALUE(uint8_t, kUInt8, utinyint)
+SMALL_INT_VALUE(uint16_t, kUInt16, usmallint)
+#undef SMALL_INT_VALUE
 
 template <>
 Value Value::CreateValue(int32_t value) {
@@ -505,12 +552,12 @@ uint64_t Value::GetValue() const {
 
 template <>
 std::string Value::GetValue() const {
-  return value_info_->Get<StringValueInfo>().GetString();
+  return StringValue::Get(*this);
 }
 
 template <>
 std::string_view Value::GetValue() const {
-  return value_info_->Get<StringValueInfo>().GetString();
+  return StringValue::Get(*this);
 }
 
 template <>
@@ -551,6 +598,11 @@ vertex_t Value::GetValue() const {
 template <>
 edge_t Value::GetValue() const {
   return value_.edge;
+}
+
+template <>
+internalID_t Value::GetValue() const {
+  return value_.internal_id;
 }
 
 template <>
@@ -652,6 +704,35 @@ Value Value::operator%(const Value& rhs) const {
 std::string Value::to_string() const {
   if (IsNull()) {
     return "NULL";
+  }
+  switch (type_.id()) {
+  case DataTypeId::kBoolean:
+    return GetValue<bool>() ? "True" : "False";
+  case DataTypeId::kInt8:
+    return std::to_string(GetValue<int8_t>());
+  case DataTypeId::kInt16:
+    return std::to_string(GetValue<int16_t>());
+  case DataTypeId::kUInt8:
+    return std::to_string(GetValue<uint8_t>());
+  case DataTypeId::kUInt16:
+    return std::to_string(GetValue<uint16_t>());
+  case DataTypeId::kInternalId: {
+    const auto id = GetValue<internalID_t>();
+    return std::to_string(id.tableID) + ":" + std::to_string(id.offset);
+  }
+  case DataTypeId::kMap: {
+    std::string result = "{";
+    for (const auto& entry : NestedValue::GetChildren(*this)) {
+      if (result.size() > 1) {
+        result += ", ";
+      }
+      const auto& pair = StructValue::GetChildren(entry);
+      result += pair[0].to_string() + "=" + pair[1].to_string();
+    }
+    return result + "}";
+  }
+  default:
+    break;
   }
   if (type_.id() == DataTypeId::kList) {
     const auto& children = ListValue::GetChildren(*this);

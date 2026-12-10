@@ -41,7 +41,7 @@ static std::unique_ptr<FunctionBindData> bindFunc(
                      PropertiesFunction::name));
   }
   auto literalExpr = input.arguments[1]->constPtrCast<LiteralExpression>();
-  auto key = literalExpr->getValue().getValue<std::string>();
+  auto key = literalExpr->getValue().GetValue<std::string>();
   const auto& listType = input.arguments[0]->getDataType();
   const auto& childType = ListType::GetChildType(listType);
   struct_field_idx_t fieldIdx = 0;

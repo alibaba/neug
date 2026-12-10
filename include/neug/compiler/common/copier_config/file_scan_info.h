@@ -25,9 +25,10 @@
 #include <string>
 #include <vector>
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/copy_constructors.h"
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/compiler/common/types/types.h"
 
 namespace neug {
 namespace common {
@@ -55,7 +56,7 @@ struct FileScanInfo {
 
   FileTypeInfo fileTypeInfo;
   std::vector<std::string> filePaths;
-  case_insensitive_map_t<compiler_impl::Value> options;
+  case_insensitive_map_t<::neug::Value> options;
 
   FileScanInfo() : fileTypeInfo{FileType::UNKNOWN, ""} {}
   FileScanInfo(FileTypeInfo fileTypeInfo, std::vector<std::string> filePaths)
@@ -73,7 +74,7 @@ struct FileScanInfo {
   T getOption(std::string optionName, T defaultValue) const {
     const auto optionIt = options.find(optionName);
     if (optionIt != options.end()) {
-      return optionIt->second.getValue<T>();
+      return optionIt->second.GetValue<T>();
     } else {
       return defaultValue;
     }

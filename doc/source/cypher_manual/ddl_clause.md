@@ -12,12 +12,17 @@ The following table lists the recommended syntax for defining default values for
 | `UINT64`          | `prop UINT64 DEFAULT 0`                   | `0`                                |
 | `DOUBLE`          | `prop DOUBLE DEFAULT 0.0`                 | `0.0`                              |
 | `FLOAT`           | `prop FLOAT DEFAULT 0.0`                  | `0.0`                              |
+| `BOOL`            | `prop BOOL DEFAULT false`                 | `false`                            |
 | `STRING`          | `prop STRING DEFAULT ''`                  | `''` (empty string)                |
 | `DATE`            | `prop DATE DEFAULT DATE('1970-01-01')`    | `DATE('1970-01-01')`               |
 | `TIMESTAMP`       | `prop TIMESTAMP DEFAULT TIMESTAMP('1970-01-01')` | `TIMESTAMP('1970-01-01')`    |
 | `INTERVAL`        | `prop INTERVAL DEFAULT INTERVAL('0 year 0 month 0 day')` | `INTERVAL('0 year 0 month 0 day')`         |
 | `ARRAY`           | `prop INT32[3] DEFAULT [1, 2, 3]` | child defaults repeated to the fixed length, for example `[0, 0, 0]` for `INT32[3]` |
 | `LIST`             | `prop INT64[] DEFAULT CAST([1, 2, 3], 'INT64[]')` | `[]` (empty list)                  |
+| `STRUCT`          | `prop STRUCT(city STRING, zip INT32) DEFAULT {city: 'Hangzhou', zip: 310000}` | Default value of each field |
+
+The [Data Types](data_types.md) reference describes property types and
+[CAST](expression/cast_func.md) covers explicit conversions.
 
 Please refer to the following examples for more usages.
 

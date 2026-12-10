@@ -407,6 +407,13 @@ void GQueryConvertor::convertScan(const planner::LogicalScanNodeTable& scan,
             ->convertPrimaryKey(pkOpt->key, *pkOpt->value->key,
                                 pkOpt->value->compare)
             .release());
+  } else if (auto range = scan.getRangeIndexScanInfo()) {
+    auto* rangePB = scanPB->mutable_range_index();
+    rangePB->set_index_name(range->indexName);
+    for (const auto& predicate : range->predicates) {
+      rangePB->mutable_predicates()->AddAllocated(
+          exprConvertor->convert(*predicate, {}).release());
+    }
   }
 
   auto metaData = std::make_unique<::physical::PhysicalOpr_MetaData>();
@@ -1223,7 +1230,7 @@ std::unique_ptr<Options> GQueryConvertor::convertDataSourceOptions(
     const common::FileScanInfo& fileInfo) {
   auto options = std::make_unique<Options>();
   for (auto& option : fileInfo.options) {
-    options->insert({option.first, option.second.toString()});
+    options->insert({option.first, option.second.to_string()});
   }
   return options;
 }
@@ -1232,7 +1239,7 @@ std::unique_ptr<Options> GQueryConvertor::convertExportOptions(
     const function::ExportFuncBindData* bindData) {
   auto options = std::make_unique<Options>();
   for (auto& option : bindData->options) {
-    options->insert({option.first, option.second.toString()});
+    options->insert({option.first, option.second.to_string()});
   }
   return options;
 }
@@ -1375,19 +1382,18 @@ void GQueryConvertor::convertProcedureCall(
       if (param->expressionType == common::ExpressionType::LITERAL) {
         const auto& value =
             param->constCast<binder::LiteralExpression>().getValue();
-        if (value.getDataType().id() == common::DataTypeId::kList ||
-            value.getDataType().id() == common::DataTypeId::kArray) {
+        if (value.type().id() == common::DataTypeId::kList ||
+            value.type().id() == common::DataTypeId::kArray) {
           auto valuePB = std::make_unique<::common::Value>();
           auto* strings = valuePB->mutable_str_array();
-          for (auto i = 0u; i < value.getChildrenSize(); ++i) {
-            const auto& child = *value.children[i];
-            if (child.isNull() ||
-                child.getDataType().id() != common::DataTypeId::kVarchar) {
+          for (const auto& child : NestedValue::GetChildren(value)) {
+            if (child.IsNull() ||
+                child.type().id() != common::DataTypeId::kVarchar) {
               THROW_EXCEPTION_WITH_FILE_LINE(
                   "Only constant string lists are supported as CALL "
                   "parameters");
             }
-            strings->add_item(child.getValue<std::string>());
+            strings->add_item(child.GetValue<std::string>());
           }
           queryArgPB->set_allocated_const_(valuePB.release());
           queryPB->mutable_arguments()->AddAllocated(queryArgPB.release());

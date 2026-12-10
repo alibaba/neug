@@ -1,175 +1,359 @@
-# Installation
+# Install NeuG
 
-NeuG runs on modern Linux, macOS, and Windows systems with support for both x86 and ARM architectures.
+Choose a language and operating system. If separate packages are listed, use the command for your CPU architecture.
 
-NeuG supports multiple language bindings. Choose your preferred language below to get started.
+<style>{`
+[data-install-controls] { display: none; }
 
-import { Tabs } from 'nextra/components'
+@supports selector(:has(*)) {
+  [data-install-matrix] {
+    --install-accent: var(--np-blue, #2563eb);
+    --install-border: var(--np-line, color-mix(in srgb, currentColor 16%, transparent));
+    --install-paper: var(--np-paper, Canvas);
+    --install-muted: var(--np-muted, currentColor);
+  }
 
-<Tabs items={['Python', 'Node.js', 'C++']}>
+  [data-install-controls] {
+    display: grid;
+    margin-block: 1.5rem 1.75rem;
+    border: 1px solid var(--install-border);
+    border-radius: 0.875rem;
+    background: var(--install-paper);
+  }
 
-<Tab>
+  [data-install-group] {
+    padding: 1.05rem 1.15rem;
+  }
 
-**Requirements**: Python 3.8 or later
+  [data-install-group] + [data-install-group] {
+    border-top: 1px solid var(--install-border);
+  }
 
-### Install
+  [data-install-controls] fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
 
-```bash
-pip install neug
+  [data-install-controls] legend {
+    margin-bottom: 0.65rem;
+    padding: 0;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+
+  [data-install-options] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  [data-install-options] label {
+    position: relative;
+    cursor: pointer;
+  }
+
+  [data-install-options] input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+
+  [data-install-option] {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.75rem;
+    padding: 0.25rem 0.65rem 0.25rem 0.35rem;
+    border: 1px solid transparent;
+    border-radius: 0.625rem;
+    font-size: 0.875rem;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+
+  [data-option-icon] {
+    display: grid;
+    flex: 0 0 1.9rem;
+    width: 1.9rem;
+    height: 1.9rem;
+    place-items: center;
+    border: 1px solid var(--install-border);
+    border-radius: 0.48rem;
+    background: var(--install-paper);
+  }
+
+  [data-install-matrix] [data-option-icon] img {
+    display: block;
+    width: 1.12rem;
+    height: 1.12rem;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    object-fit: contain;
+  }
+
+  :is(.dark, [data-theme="dark"]) :is([data-option-icon="macos"], [data-option-icon="linux"]) img {
+    filter: invert(1);
+  }
+
+  [data-install-options] label:hover [data-install-option] {
+    background: color-mix(in srgb, var(--install-accent) 5%, transparent);
+  }
+
+  [data-install-options] input:checked + [data-install-option] {
+    border-color: color-mix(in srgb, var(--install-accent) 56%, var(--install-border));
+    background: color-mix(in srgb, var(--install-accent) 10%, var(--install-paper));
+    color: var(--install-accent);
+    font-weight: 650;
+  }
+
+  [data-install-options] input:focus-visible + [data-install-option] {
+    outline: 2px solid var(--install-accent);
+    outline-offset: 2px;
+  }
+
+  [data-install-matrix] pre > div:has(> button[title="Copy code"]) {
+    opacity: 1;
+  }
+
+  [data-install-matrix] :is(#installation-commands, #after-installing) {
+    margin-top: 1.6rem;
+    font-size: 1.35rem;
+  }
+
+  [data-install-matrix] [data-install-arch] {
+    margin-block: 1rem 0.4rem;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+
+  [data-install-matrix] [data-install-arch] + .nextra-code {
+    margin-top: 0;
+  }
+
+  [data-install-matrix] [data-install-note] {
+    margin-top: 0.75rem;
+    color: var(--install-muted);
+    font-size: 0.875rem;
+  }
+
+  [data-install-matrix] [data-command], [data-command-label] { display: none; }
+  [data-install-matrix]:has([name="language"][value="python"]:checked):has([name="platform"][data-shell="posix"]:checked) [data-command="python-posix"],
+  [data-install-matrix]:has([name="language"][value="python"]:checked):has([name="platform"][value="windows"]:checked) [data-command="python-windows"],
+  [data-install-matrix]:has([name="language"][value="node"]:checked) [data-command="node"],
+  [data-install-matrix]:has([name="language"][value="rust"]:checked) [data-command="rust"],
+  [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="macos"]:checked) [data-command="c-macos"],
+  [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="linux"]:checked) [data-command="c-linux"],
+  [data-install-matrix]:has([name="language"][value="c"]:checked):has([name="platform"][value="windows"]:checked) [data-command="c-windows"],
+  [data-install-matrix]:has([name="language"][value="cpp"]:checked):has([name="platform"][data-shell="posix"]:checked) [data-command="cpp-posix"],
+  [data-install-matrix]:has([name="language"][value="cpp"]:checked):has([name="platform"][value="windows"]:checked) [data-command="cpp-windows"],
+  [data-install-matrix]:has([name="language"][value="java"]:checked) [data-command="java"] {
+    display: block;
+  }
+}
+`}</style>
+
+<section data-install-matrix="">
+<div data-install-controls="">
+  <div data-install-group="">
+    <fieldset>
+      <legend>Language</legend>
+      <div data-install-options="">
+        <label>
+          <input type="radio" name="language" value="python" defaultChecked />
+          <span data-install-option=""><span data-option-icon="python" aria-hidden="true"><img src="../images/install-icons.svg#python" alt="" /></span>Python</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="node" />
+          <span data-install-option=""><span data-option-icon="node" aria-hidden="true"><img src="../images/install-icons.svg#node" alt="" /></span>Node.js</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="rust" />
+          <span data-install-option="">Rust</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="c" />
+          <span data-install-option=""><span data-option-icon="c" aria-hidden="true"><img src="../images/install-icons.svg#c" alt="" /></span>C / FFI</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="cpp" />
+          <span data-install-option=""><span data-option-icon="cpp" aria-hidden="true"><img src="../images/install-icons.svg#cpp" alt="" /></span>C++</span>
+        </label>
+        <label>
+          <input type="radio" name="language" value="java" />
+          <span data-install-option=""><span data-option-icon="java" aria-hidden="true"><img src="../images/install-icons.svg#java" alt="" /></span>Java</span>
+        </label>
+      </div>
+    </fieldset>
+  </div>
+  <div data-install-group="">
+    <fieldset>
+      <legend>Platform</legend>
+      <div data-install-options="">
+        <label>
+          <input type="radio" name="platform" value="macos" data-shell="posix" defaultChecked />
+          <span data-install-option=""><span data-option-icon="macos" aria-hidden="true"><img src="../images/install-icons.svg#macos" alt="" /></span>macOS</span>
+        </label>
+        <label>
+          <input type="radio" name="platform" value="linux" data-shell="posix" />
+          <span data-install-option=""><span data-option-icon="linux" aria-hidden="true"><img src="../images/install-icons.svg#linux" alt="" /></span>Linux</span>
+        </label>
+        <label>
+          <input type="radio" name="platform" value="windows" data-shell="windows" />
+          <span data-install-option=""><span data-option-icon="windows" aria-hidden="true"><img src="../images/install-icons.svg#windows" alt="" /></span>Windows</span>
+        </label>
+      </div>
+    </fieldset>
+  </div>
+</div>
+
+## Installation commands
+
+<div aria-live="polite">
+<div data-command="python-posix">
+<p data-command-label="">Python · macOS and Linux</p>
+
+```sh copy
+python3 -m pip install neug
 ```
 
-Using a virtual environment (recommended):
+</div>
 
-```bash
-python3 -m venv neug-env
-source neug-env/bin/activate
-pip install neug
+<div data-command="python-windows">
+<p data-command-label="">Python · Windows</p>
+
+```powershell copy
+python -m pip install neug
 ```
 
-Alternative sources (e.g. Alibaba mirror):
+<p data-install-note="">Prebuilt Windows ARM64 packages require ARM64 Python 3.11 or newer.</p>
 
-```bash
-pip install neug -i https://mirrors.aliyun.com/pypi/simple/
-```
+</div>
 
-### Verify Installation
+<div data-command="node">
+<p data-command-label="">Node.js</p>
 
-```python
-import neug
-
-# Test with in-memory database
-db = neug.Database("")
-conn = db.connect()
-print("✅ NeuG is ready!")
-```
-
-### Command Line Interface
-
-The CLI tool is automatically included with the Python installation:
-
-```bash
-neug-cli --version
-
-# Quick start with in-memory database
-neug-cli
-```
-
-See [CLI Documentation](../../user_clients/cli) for more details.
-
-### Troubleshooting
-
-**Permission errors?**
-```bash
-pip install --user neug
-```
-
-**Import errors?**
-```bash
-pip install --upgrade neug
-```
-
-</Tab>
-
-<Tab>
-
-**Requirements**: Node.js 20.0.0 or later
-
-### Install
-
-```bash
+```sh copy
 npm install @neug-ai/neug
 ```
 
-Or install from a local tarball:
+<p data-install-note="">Requires Node.js 20 or later. npm selects the package for your operating system and CPU.</p>
 
-```bash
-npm install /path/to/neug-<release>.tgz
+</div>
+
+<div data-command="rust">
+<p data-command-label="">Rust · Linux, macOS, and Windows</p>
+
+```sh copy
+cargo add neug
 ```
 
-### Verify Installation
+Requires Rust 1.85 or later. The first Cargo build downloads the matching NeuG Lite C SDK for your target. See [Rust SDK installation](../reference/rust_api/index.md) for supported platforms, offline builds, and deployment.
 
-```javascript
-const { Database } = require('@neug-ai/neug');
+</div>
 
-// Test with in-memory database
-const db = new Database({ databasePath: '', mode: 'w' });
-const conn = db.connect();
-console.log("✅ NeuG is ready!");
-conn.close();
-db.close();
+<div data-command="c-macos">
+<p data-command-label="">C / FFI · macOS</p>
+
+<p data-install-arch="">Apple silicon (ARM64)</p>
+
+```sh copy
+archive=neug-c-api-0.4.0-lite-osx-arm64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
 ```
 
-</Tab>
+</div>
 
-<Tab>
+<div data-command="c-linux">
+<p data-command-label="">C / FFI · Linux</p>
 
-### Build from Source
+<p data-install-arch="">x86_64</p>
 
-See the [Developer Guide](../../development/dev_guide) for detailed build instructions. Quick overview:
+```sh copy
+archive=neug-c-api-0.4.0-lite-linux-x86_64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
+```
 
-```bash
-git clone https://github.com/alibaba/neug.git
+<p data-install-arch="">ARM64</p>
+
+```sh copy
+archive=neug-c-api-0.4.0-lite-linux-arm64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
+```
+
+</div>
+
+<div data-command="c-windows">
+<p data-command-label="">C / FFI · Windows</p>
+
+<p data-install-arch="">x86_64</p>
+
+```powershell copy
+$archive = 'neug-c-api-0.4.0-lite-windows-x86_64.tar.gz'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" -OutFile $archive
+tar -xzf $archive
+```
+
+<p data-install-arch="">ARM64</p>
+
+```powershell copy
+$archive = 'neug-c-api-0.4.0-lite-windows-arm64.tar.gz'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" -OutFile $archive
+tar -xzf $archive
+```
+
+</div>
+
+<div data-command="cpp-posix">
+<p data-command-label="">C++ · macOS and Linux</p>
+
+Install the prerequisites in the [Developer Guide](../../development/dev_guide/), then build from source.
+
+```sh copy
+git clone --recurse-submodules https://github.com/alibaba/neug.git
 cd neug
-mkdir build && cd build
-cmake .. -DCMAKE_INSTALL_PREFIX=/opt/neug # see CMakeLists.txt for more cmake options.
-make -j$(proc)
-make install
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF
+cmake --build build --config Release
+cmake --install build --config Release --prefix "$PWD/install"
 ```
 
-### Verify Installation
+</div>
 
-In your cmake project, find and link NeuG libraries with the following command:
+<div data-command="cpp-windows">
+<p data-command-label="">C++ · Windows</p>
 
-```cmake
-cmake_minimum_required (VERSION 3.16)
-project (
-  NeuGTest
-  VERSION 0.1
-  LANGUAGES C CXX)
+Run these commands from a NeuG checkout in a Visual Studio developer shell with the [vcpkg environment](../../development/dev_guide/) loaded.
 
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
-
-
-find_package(neug REQUIRED)
-add_executable(test test.cc)
-include_directories(${NEUG_INCLUDE_DIRS})
-target_link_libraries(test ${NEUG_LIBRARIES})
+```powershell copy
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON=OFF `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TARGET_TRIPLET"
+cmake --build build --config Release --parallel 1
+cmake --install build --config Release --prefix "$PWD/install"
 ```
 
-A sample test.cc looks like:
+</div>
 
-```cpp
-#include <neug/main/neug_db.h>
-#include <iostream>
+<div data-command="java">
+<p data-command-label="">Java</p>
 
-int main() {
-  neug::NeugDB db;
-  db.Open("test_db");
-  auto conn = db.Connect();
-  std::cout << "NeuG C++ client installation successful!" << std::endl;
-  return 0;
-}
+Add the dependency to `pom.xml` to connect to a running NeuG server.
+
+```xml copy
+<dependency>
+  <groupId>com.alibaba.neug</groupId>
+  <artifactId>neug-java-driver</artifactId>
+  <version>0.4.0</version>
+</dependency>
 ```
 
-Build and run the test:
+</div>
+</div>
+## After installing
 
-```bash
-mkdir build && cd build
-cmake .. -DCMAKE_PREFIX_PATH=/opt/neug
-./test
-```
+Follow [Getting Started](../../getting_started/getting_started/) to run your first Cypher query. For NeuG Lite, use the [C API Quick Start](../../reference/c_api/) or the [Rust quick start](../reference/rust_api/index.md).
 
-</Tab>
-
-</Tabs>
-
-## Troubleshooting
-
-**Need help?** Visit our [GitHub issues](https://github.com/graphscope/neug/issues) or check the language-specific reference docs: [Python](../../reference/python_api), [Node.js](../../reference/nodejs_api), [Java](../../reference/java_api), [C++](../../reference/cpp_api).
-
-## Next Steps
-
-🚀 **[Getting Started Guide](../../getting_started/getting_started)** - Your first graph database
-
-📚 **[TinySnb Tutorial](../../tutorials/tinysnb_tutorial)** - Hands-on examples
+</section>

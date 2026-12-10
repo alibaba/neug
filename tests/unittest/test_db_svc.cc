@@ -46,8 +46,10 @@
 #include "neug/server/service_transport.h"
 #include "neug/server/tp_execution_slot_pool.h"
 #include "neug/server/tp_operations.h"
+#include "neug/storages/checkpoint_manifest.h"
 #include "neug/storages/graph/graph_interface.h"
 #include "neug/utils/exception/exception.h"
+#include "neug/version.h"
 #include "utils.h"
 
 namespace neug {
@@ -298,6 +300,41 @@ class NeugDBServiceTest : public ::testing::Test {
   neug::ServiceConfig config_;
   std::filesystem::path test_dir_;
 };
+
+TEST(NeugDBServiceVersionTest, ReportsDbVersionOverHttp) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  ServiceConfig config;
+  config.host_str = "127.0.0.1";
+  config.query_port = 0;
+  config.auto_compaction = false;
+  NeugDBService service(db, config);
+  const auto uri = service.Start();
+
+  brpc::ChannelOptions options;
+  options.protocol = "http";
+  options.timeout_ms = 5000;
+  options.max_retry = 0;
+  brpc::Channel channel;
+  ASSERT_EQ(channel.Init(uri.c_str(), "", &options), 0);
+
+  brpc::Controller controller;
+  PostHttp(channel, uri, "/cypher",
+           RequestSerializer::SerializeRequest("CALL DB_VERSION() RETURN *;",
+                                               "read", {}),
+           controller);
+  ASSERT_FALSE(controller.Failed()) << controller.ErrorText();
+  const auto response = ReadHttpQueryResponse(controller);
+  ASSERT_EQ(response.row_count(), 1);
+  ASSERT_EQ(response.schema().name_size(), 2);
+  EXPECT_EQ(response.schema().name(0), "engine_version");
+  EXPECT_EQ(response.schema().name(1), "max_data_version");
+  ASSERT_EQ(response.arrays_size(), 2);
+  EXPECT_EQ(response.arrays(0).string_array().values(0), NEUG_VERSION_STRING);
+  EXPECT_EQ(response.arrays(1).int64_array().values(0),
+            CheckpointManifest::kFormatVersion);
+  service.Stop();
+}
 
 TEST_F(NeugDBServiceTest, TransportStopsAcceptingBeforeTransactionDrain) {
   TransportProbe probe;

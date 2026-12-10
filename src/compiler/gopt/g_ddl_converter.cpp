@@ -280,7 +280,7 @@ GDDLConverter::convertToCreateEdgeGroupSchema(
       static_cast<::physical::ConflictAction>(info->onConflict));
 
   for (const auto& [k, v] : firstRelInfo->options) {
-    (*create_edge->mutable_options())[k] = v.toString();
+    (*create_edge->mutable_options())[k] = v.to_string();
   }
 
   return physical_opr;
@@ -329,7 +329,7 @@ GDDLConverter::convertToCreateEdgeSchema(
       static_cast<::physical::ConflictAction>(info->onConflict));
 
   for (const auto& [k, v] : relInfo->options) {
-    (*create_edge->mutable_options())[k] = v.toString();
+    (*create_edge->mutable_options())[k] = v.to_string();
   }
 
   // Set temporary flag for LOAD AS

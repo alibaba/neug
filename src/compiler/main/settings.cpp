@@ -29,7 +29,7 @@ namespace neug {
 namespace main {
 
 void SpillToDiskSetting::setContext(ClientContext* context,
-                                    const compiler_impl::Value& parameter) {}
+                                    const ::neug::Value& parameter) {}
 
 }  // namespace main
 }  // namespace neug

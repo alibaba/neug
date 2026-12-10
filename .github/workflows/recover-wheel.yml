@@ -1,0 +1,91 @@
+name: Recover Published Wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing public release tag to recover.
+        required: true
+        default: v0.4.0
+      dry_run_id:
+        description: Successful package.yml dry-run on that release commit.
+        required: true
+        default: '46376430604'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: recover-wheel-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'alibaba/neug'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    outputs:
+      plan: ${{ steps.prepare.outputs.plan }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+    - name: Validate release and source run
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ inputs.version }}
+        SOURCE_RUN: ${{ inputs.dry_run_id }}
+      run: |
+        set -euo pipefail
+        gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json
+        gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha > release-sha.txt
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > source-run.json
+        python - <<'PY'
+        import json
+        from pathlib import Path
+        release = json.loads(Path('release.json').read_text())
+        run = json.loads(Path('source-run.json').read_text())
+        assert not release['isDraft'], 'Release must already be public'
+        assert run['path'] == '.github/workflows/package.yml', 'Expected package.yml'
+        assert run['event'] == 'workflow_dispatch', 'Expected a dry-run'
+        assert run['status'] == 'completed' and run['conclusion'] == 'success'
+        assert run['head_sha'] == Path('release-sha.txt').read_text().strip()
+        PY
+    - name: Download original verified wheels and plan
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        SOURCE_RUN: ${{ inputs.dry_run_id }}
+      run: |
+        gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" \
+          --pattern 'wheels-*' --pattern "reuse-manifest-$SOURCE_RUN" --dir artifacts
+    - name: Check published hashes and stage only missing wheels
+      id: prepare
+      env:
+        VERSION: ${{ inputs.version }}
+      run: python scripts/recover_wheels.py artifacts "$VERSION" --output missing
+    - name: Publish missing wheels
+      env:
+        TWINE_USERNAME: __token__
+        TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        wheels=(missing/*.whl)
+        if ((${#wheels[@]})); then
+          python -m pip install twine
+          python -m twine check "${wheels[@]}"
+          python -m twine upload --skip-existing --verbose "${wheels[@]}"
+        fi
+    - name: Confirm every original wheel is published with the same hash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: python scripts/recover_wheels.py artifacts "$VERSION" --require-complete
+
+  verify_published:
+    needs: publish
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ inputs.version }}
+      plan: ${{ needs.publish.outputs.plan }}

@@ -14,6 +14,12 @@ runs:
   using: composite
   steps:
 
+  - name: Check compile definition scope
+    shell: bash
+    run: |
+      set -euo pipefail
+      ctest --test-dir "${GITHUB_WORKSPACE}/build" --output-on-failure --no-tests=error -R '^compile_definitions_scope$'
+
   - name: Run C++ Test
     shell: bash
     env:
@@ -27,6 +33,7 @@ runs:
       cd ${GITHUB_WORKSPACE}/build
       ctest --output-on-failure -R storage_test -V
       ctest --output-on-failure --no-tests=error -R '^art_index$' -V
+      ctest --output-on-failure --no-tests=error -R '^range_index_test$' -V
       ctest --output-on-failure -R transaction_test -V
       ctest --output-on-failure --no-tests=error -R '^read_view_publication_test$' -V
       ctest --output-on-failure --no-tests=error -R '^insert_visibility_test$' -V

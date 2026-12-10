@@ -26,6 +26,7 @@
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/property_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
+#include "neug/compiler/common/enums/expression_type.h"
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/list/functions/list_function_utils.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
@@ -35,6 +36,8 @@
 #include "neug/compiler/planner/operator/logical_hash_join.h"
 #include "neug/compiler/planner/operator/logical_table_function_call.h"
 #include "neug/compiler/planner/operator/scan/logical_scan_node_table.h"
+#include "neug/storages/graph/graph_stats.h"
+#include "neug/storages/index/range_index.h"
 
 using namespace neug::binder;
 using namespace neug::common;
@@ -88,7 +91,7 @@ std::shared_ptr<LogicalOperator> FilterPushDownOptimizer::visitFilterReplace(
   auto predicate = filter.getPredicate();
   if (predicate->expressionType == ExpressionType::LITERAL) {
     auto& literalExpr = predicate->constCast<LiteralExpression>();
-    if (literalExpr.isNull() || !literalExpr.getValue().getValue<bool>()) {
+    if (literalExpr.isNull() || !literalExpr.getValue().GetValue<bool>()) {
       // Keep the filter so parent operators still execute on its empty result.
       return visitChildren(op);
     }
@@ -233,6 +236,182 @@ static bool tryRewriteNodePKIn(PredicateSet& predicates,
   return false;
 }
 
+// Extract n.age from a lossless CAST(n.age, 'INT64') added by the binder.
+static const PropertyExpression* getRangeIndexProperty(const Expression& expr) {
+  if (expr.expressionType == ExpressionType::PROPERTY) {
+    return &expr.constCast<PropertyExpression>();
+  }
+  if (expr.expressionType != ExpressionType::FUNCTION ||
+      expr.constCast<ScalarFunctionExpression>().getFunction().name != "CAST" ||
+      expr.getNumChildren() == 0 ||
+      expr.getChild(0)->expressionType != ExpressionType::PROPERTY) {
+    return nullptr;
+  }
+  const auto& property = expr.getChild(0)->constCast<PropertyExpression>();
+  const auto source = property.getDataType().id();
+  const auto target = expr.getDataType().id();
+  if ((source == DataTypeId::kInt32 && target == DataTypeId::kInt64) ||
+      (source == DataTypeId::kUInt32 &&
+       (target == DataTypeId::kInt64 || target == DataTypeId::kUInt64))) {
+    return &property;
+  }
+  return nullptr;
+}
+
+static const RangeIndex* findRangeIndex(const GraphStats& stats, label_t label,
+                                        const std::string& variable,
+                                        const PropertyExpression& property) {
+  if (!property.isSingleLabel() || property.getVariableName() != variable ||
+      property.getSingleTableID() != label) {
+    return nullptr;
+  }
+  const auto indexes =
+      stats.GetIndexesContainingProperty(label, property.getPropertyName());
+  if (!indexes) {
+    return nullptr;
+  }
+  const RangeIndex* match = nullptr;
+  for (const auto* index : *indexes) {
+    const auto* range = dynamic_cast<const RangeIndex*>(index);
+    if (range && (!match || range->GetMeta().name < match->GetMeta().name)) {
+      match = range;
+    }
+  }
+  return match;
+}
+
+static std::unique_ptr<RangeIndexScanInfo> makeRangeIndexScanInfo(
+    const RangeIndex& index) {
+  auto info = std::make_unique<RangeIndexScanInfo>();
+  info->indexName = index.GetMeta().name;
+  return info;
+}
+
+static bool rewriteRangeIndexScan(LogicalScanNodeTable& scan,
+                                  std::unique_ptr<RangeIndexScanInfo> info) {
+  if (!info) {
+    return false;
+  }
+  scan.setScanType(LogicalScanNodeTableType::RANGE_INDEX_SCAN);
+  scan.setExtraInfo(std::move(info));
+  return true;
+}
+
+static bool tryRewriteRangeEqual(const GraphStats& stats, label_t label,
+                                 const PredicateSet& predicates,
+                                 LogicalScanNodeTable& scan) {
+  const auto variable = scan.getAliasName();
+  for (const auto& predicate : predicates.equalityPredicates) {
+    auto left = predicate->getChild(0);
+    auto right = predicate->getChild(1);
+    const bool leftIsConstant = isConstantExpression(left);
+    if (!leftIsConstant && !isConstantExpression(right)) {
+      continue;
+    }
+    const auto* property =
+        getRangeIndexProperty(*(leftIsConstant ? right : left));
+    if (!property) {
+      continue;
+    }
+    if (const auto* index = findRangeIndex(stats, label, variable, *property)) {
+      auto info = makeRangeIndexScanInfo(*index);
+      info->predicates.push_back(predicate);
+      return rewriteRangeIndexScan(scan, std::move(info));
+    }
+  }
+  return false;
+}
+
+static bool tryRewriteRangeIn(const GraphStats& stats, label_t label,
+                              const PredicateSet& predicates,
+                              LogicalScanNodeTable& scan) {
+  const auto variable = scan.getAliasName();
+  for (const auto& predicate : predicates.nonEqualityPredicates) {
+    if (predicate->expressionType != ExpressionType::FUNCTION ||
+        predicate->getNumChildren() != 2 ||
+        predicate->constCast<ScalarFunctionExpression>().getFunction().name !=
+            function::ListContainsFunction::name) {
+      continue;
+    }
+    const auto* property = getRangeIndexProperty(*predicate->getChild(1));
+    auto collection = predicate->getChild(0);
+    if (!property || !(isConstantExpression(collection) ||
+                       ExpressionUtil::isLiteralLike(*collection))) {
+      continue;
+    }
+    if (const auto* index = findRangeIndex(stats, label, variable, *property)) {
+      auto info = makeRangeIndexScanInfo(*index);
+      info->predicates.push_back(predicate);
+      return rewriteRangeIndexScan(scan, std::move(info));
+    }
+  }
+  return false;
+}
+
+static bool tryRewriteRangeCompare(const GraphStats& stats, label_t label,
+                                   const PredicateSet& predicates,
+                                   LogicalScanNodeTable& scan) {
+  const auto variable = scan.getAliasName();
+  const Expression* selectedProperty = nullptr;
+  std::unique_ptr<RangeIndexScanInfo> info;
+  for (const auto& predicate : predicates.nonEqualityPredicates) {
+    const auto type = predicate->expressionType;
+    if (!ExpressionTypeUtil::isComparison(type) ||
+        type == ExpressionType::NOT_EQUALS) {
+      continue;
+    }
+    auto left = predicate->getChild(0);
+    auto right = predicate->getChild(1);
+    const bool leftIsConstant = isConstantExpression(left);
+    if (!leftIsConstant && !isConstantExpression(right)) {
+      continue;
+    }
+    const auto* property =
+        getRangeIndexProperty(*(leftIsConstant ? right : left));
+    if (!property) {
+      continue;
+    }
+    if (!selectedProperty) {
+      const auto* index = findRangeIndex(stats, label, variable, *property);
+      if (!index) {
+        continue;
+      }
+      selectedProperty = property;
+      info = makeRangeIndexScanInfo(*index);
+    } else if (*property != *selectedProperty) {
+      continue;
+    }
+    info->predicates.push_back(predicate);
+  }
+  return rewriteRangeIndexScan(scan, std::move(info));
+}
+
+static bool tryRewriteRangeIndex(main::ClientContext& context,
+                                 const PredicateSet& predicates,
+                                 LogicalScanNodeTable& scan) {
+  const auto tableIDs = scan.getTableIDs();
+  if (tableIDs.size() != 1 || !context.getMetadataManager()) {
+    return false;
+  }
+  const auto stats = context.getGraphStats();
+  if (!stats) {
+    return false;
+  }
+  // Split conjunctions only for index selection at the scan. Predicates above
+  // projections may refer to a materialized AND expression through its alias.
+  PredicateSet scanPredicates;
+  scanPredicates.equalityPredicates = predicates.equalityPredicates;
+  for (const auto& predicate : predicates.nonEqualityPredicates) {
+    for (auto& conjunct : predicate->splitOnAND()) {
+      scanPredicates.addPredicate(std::move(conjunct));
+    }
+  }
+  const auto tableID = tableIDs.front();
+  return tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
+         tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
+         tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan);
+}
+
 std::shared_ptr<LogicalOperator>
 FilterPushDownOptimizer::visitScanNodeTableReplace(
     const std::shared_ptr<LogicalOperator>& op) {
@@ -255,6 +434,10 @@ FilterPushDownOptimizer::visitScanNodeTableReplace(
     }
   } else {
     tryRewriteNodePKIn(predicateSet, scan);
+  }
+  if (!predicateSet.isEmpty() &&
+      scan.getScanType() == LogicalScanNodeTableType::SCAN) {
+    tryRewriteRangeIndex(*context, predicateSet, scan);
   }
   return finishPushDown(op);
 }

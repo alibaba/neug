@@ -38,7 +38,7 @@ void ParameterExpression::cast(const DataType& type) {
     // LCOV_EXCL_STOP
   }
   dataType = type.copy();
-  value.setDataType(type);
+  value = Value(type);
 }
 
 }  // namespace binder

@@ -29,11 +29,233 @@
 
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
+#include "neug/storages/checkpoint_manifest.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/io/file/file_utils.h"
+#include "neug/version.h"
 
 namespace neug {
 namespace test {
+
+TEST(ExecutionSlotCoreTest, ReportsDbVersionOnNewDatabase) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto result = connection->Query("CALL DB_VERSION() RETURN *;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  ASSERT_EQ(result->result_schema().name_size(), 2);
+  EXPECT_EQ(result->GetString("engine_version"), NEUG_VERSION_STRING);
+  EXPECT_EQ(result->GetInt64("max_data_version"),
+            CheckpointManifest::kFormatVersion);
+}
+
+TEST(ExecutionSlotCoreTest, PreservesTemporalDefaultsAndFoldedCasts) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+
+  auto schema = connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, "
+      "at TIMESTAMP DEFAULT TIMESTAMP('1969-12-31 23:59:59.123'));");
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  auto insert = connection->Query("CREATE (:Event {id: 1});");
+  ASSERT_TRUE(insert) << insert.error().ToString();
+
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN event.at AS stored, "
+      "CAST('1969-12-31 23:59:59.123', 'TIMESTAMP') AS folded, "
+      "CAST(CAST('-1 second 3 milliseconds', 'INTERVAL'), 'INT64') AS delta, "
+      "18446744073709551615 AS upper;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  EXPECT_EQ(result->GetInt64("stored"), -877);
+  EXPECT_EQ(result->GetInt64("folded"), -877);
+  EXPECT_EQ(result->GetInt64("delta"), -997);
+  EXPECT_EQ(result->GetUInt64("upper"), UINT64_MAX);
+
+  auto overflow = connection->Query("RETURN 18446744073709551616;");
+  ASSERT_FALSE(overflow);
+  EXPECT_NE(overflow.error().ToString().find("Integer literal out of range"),
+            std::string::npos);
+}
+
+TEST(ExecutionSlotCoreTest, SupportsDatetimeSchemaConstructorAndCasts) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+
+  auto schema = connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+      "at DATETIME DEFAULT DATETIME('1969-12-31 23:59:59.123'));");
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  auto insert = connection->Query(
+      "CREATE (:Event {id: 1, raw: '1969-12-31 23:59:59.123'});");
+  ASSERT_TRUE(insert) << insert.error().ToString();
+
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN event.at AS stored, "
+      "datetime(event.raw) AS constructed, "
+      "CAST(event.raw, 'DATETIME') AS converted, "
+      "CAST('1969-12-31 23:59:59.123', 'datetime') AS folded, "
+      "DATETIME('1969-12-31 23:59:59.123') AS literal, "
+      "TIMESTAMP('1969-12-31 23:59:59.123') AS compatible;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(result->length(), 1u);
+  for (const auto& name : {"stored", "constructed", "converted", "folded",
+                           "literal", "compatible"}) {
+    SCOPED_TRACE(name);
+    EXPECT_EQ(result->GetInt64(name), -877);
+  }
+  // Omitted STRING properties default to empty strings; use a real NULL.
+  auto nullResult = connection->Query(
+      "OPTIONAL MATCH (event:Event) WHERE event.id = 2 "
+      "RETURN DATETIME(event.raw) IS NULL AS missing;");
+  ASSERT_TRUE(nullResult) << nullResult.error().ToString();
+  ASSERT_EQ(nullResult->length(), 1u);
+  EXPECT_TRUE(nullResult->GetBool("missing"));
+  EXPECT_FALSE(connection->Query("RETURN DATETIME('invalid');"));
+  EXPECT_FALSE(connection->Query("RETURN CAST('invalid', 'DATETIME');"));
+}
+
+TEST(ExecutionSlotCoreTest, FoldsDatetimeArithmeticInMilliseconds) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  ASSERT_TRUE(connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, at DATETIME);"));
+  ASSERT_TRUE(connection->Query(
+      "CREATE (:Event {id: 1, at: DATETIME('2024-01-31 23:59:59.123')});"));
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN "
+      "DATETIME('2024-01-31 23:59:59.123') + CAST('1 second', 'INTERVAL') AS "
+      "folded, "
+      "event.at + CAST('1 second', 'INTERVAL') AS runtime, "
+      "CAST('1 second', 'INTERVAL') + DATETIME('2024-01-31 23:59:59.123') AS "
+      "reverse, "
+      "DATETIME('2024-01-31 23:59:59.123') - CAST('1 second', 'INTERVAL') AS "
+      "back, "
+      "CAST(DATETIME('2024-02-01 00:00:00.123') - "
+      "DATETIME('2024-01-31 23:59:59.123'), 'INT64') AS delta, "
+      "DATETIME('2024-01-31 23:59:59.123') + CAST('1 month', 'INTERVAL') AS "
+      "month, "
+      "event.at + CAST('1 month', 'INTERVAL') AS runtime_month, "
+      "DATETIME('1969-12-31 12:00:00') + CAST('1 month', 'INTERVAL') AS "
+      "before_epoch;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  EXPECT_EQ(result->GetInt64("folded"),
+            DateTime("2024-02-01 00:00:00.123").milli_second);
+  EXPECT_EQ(result->GetInt64("folded"), result->GetInt64("runtime"));
+  EXPECT_EQ(result->GetInt64("folded"), result->GetInt64("reverse"));
+  EXPECT_EQ(result->GetInt64("back"),
+            DateTime("2024-01-31 23:59:58.123").milli_second);
+  EXPECT_EQ(result->GetInt64("delta"), 1000);
+  EXPECT_EQ(result->GetInt64("month"),
+            DateTime("2024-02-29 23:59:59.123").milli_second);
+  EXPECT_EQ(result->GetInt64("month"), result->GetInt64("runtime_month"));
+  EXPECT_EQ(result->GetInt64("before_epoch"),
+            DateTime("1970-01-31 12:00:00").milli_second);
+}
+
+TEST(ExecutionSlotCoreTest, SharesDatetimeParsingAcrossEvaluationPaths) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  ASSERT_TRUE(connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING, "
+      "at DATETIME DEFAULT DATETIME('2024-01-01 08:00:00+08:00'));"));
+  ASSERT_TRUE(connection->Query(
+      "CREATE (:Event {id: 1, raw: '2024-01-01 08:00:00+08:00'});"));
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN event.at AS stored, DATETIME(event.raw) AS "
+      "runtime, "
+      "DATETIME('2024-01-01 08:00:00+08:00') AS folded, "
+      "CAST(event.raw, 'DATETIME') AS runtime_cast, "
+      "CAST('2024-01-01 08:00:00+08:00', 'DATETIME') AS folded_cast;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  for (const auto* name :
+       {"stored", "runtime", "folded", "runtime_cast", "folded_cast"}) {
+    EXPECT_EQ(result->GetInt64(name),
+              DateTime("2024-01-01 00:00:00").milli_second);
+  }
+  EXPECT_FALSE(
+      connection->Query("RETURN DATETIME('2024-01-01 08:00:00junk');"));
+  EXPECT_FALSE(
+      connection->Query("RETURN CAST('2024-01-01 08:00:00junk', 'DATETIME');"));
+  ASSERT_TRUE(connection->Query(
+      "MATCH (event:Event) SET event.raw = '2024-01-01 08:00:00junk';"));
+  EXPECT_FALSE(
+      connection->Query("MATCH (event:Event) RETURN DATETIME(event.raw);"));
+  EXPECT_FALSE(connection->Query(
+      "MATCH (event:Event) RETURN CAST(event.raw, 'DATETIME');"));
+  EXPECT_FALSE(connection->Query(
+      "CREATE NODE TABLE Invalid(id INT64 PRIMARY KEY, "
+      "at DATETIME DEFAULT DATETIME('2024-01-01 08:00:00junk'));"));
+}
+
+TEST(ExecutionSlotCoreTest, PreservesIntervalColonTimesAndRejectsEmptyInput) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  ASSERT_TRUE(connection->Query(
+      "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw STRING);"));
+  ASSERT_TRUE(connection->Query("CREATE (:Event {id: 1, raw: '12:34:56'});"));
+  auto result = connection->Query(
+      "MATCH (event:Event) RETURN CAST(CAST('12:34:56', 'INTERVAL'), 'INT64') "
+      "AS folded, "
+      "CAST(CAST(event.raw, 'INTERVAL'), 'INT64') AS runtime;");
+  ASSERT_TRUE(result) << result.error().ToString();
+  EXPECT_EQ(result->GetInt64("folded"), 45296000);
+  EXPECT_EQ(result->GetInt64("runtime"), 45296000);
+  EXPECT_FALSE(connection->Query("RETURN CAST('', 'INTERVAL');"));
+  EXPECT_FALSE(connection->Query("RETURN INTERVAL('');"));
+  ASSERT_TRUE(connection->Query("MATCH (event:Event) SET event.raw = '';"));
+  EXPECT_FALSE(connection->Query(
+      "MATCH (event:Event) RETURN CAST(event.raw, 'INTERVAL');"));
+}
+
+TEST(ExecutionSlotCoreTest, RejectsNegativeIntegerLiteralOverflow) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto minimum = connection->Query("RETURN -9223372036854775808 AS minimum;");
+  ASSERT_TRUE(minimum) << minimum.error().ToString();
+  EXPECT_EQ(minimum->GetInt64("minimum"), INT64_MIN);
+
+  for (const auto& query : {
+           "RETURN -9223372036854775809;",
+           "RETURN -18446744073709551615;",
+           "RETURN CAST(CAST(-9223372036854775809, 'FLOAT'), 'INT64');",
+           "RETURN CAST(CAST(-9223372036854775809, 'DOUBLE'), 'INT64');",
+       }) {
+    SCOPED_TRACE(query);
+    auto result = connection->Query(query);
+    ASSERT_FALSE(result);
+    EXPECT_NE(result.error().ToString().find("Integer literal out of range: -"),
+              std::string::npos);
+  }
+}
+
+TEST(ExecutionSlotCoreTest, FoldsNestedCastsWithInt64Children) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto connection = db.Connect();
+  auto result = connection->Query(
+      "RETURN CAST(CAST([1, 2, 3], 'INT32[3]'), 'INT64[]'), "
+      "CAST(['1', '2', '3'], 'INT64[3]');");
+  ASSERT_TRUE(result) << result.error().ToString();
+  const auto& response = result->response();
+  ASSERT_EQ(response.row_count(), 1);
+  ASSERT_EQ(response.arrays_size(), 2);
+  for (const auto& column : response.arrays()) {
+    ASSERT_TRUE(column.has_list_array());
+    const auto& values = column.list_array().elements().int64_array().values();
+    ASSERT_EQ(values.size(), 3);
+    EXPECT_EQ(values[0], 1);
+    EXPECT_EQ(values[1], 2);
+    EXPECT_EQ(values[2], 3);
+  }
+}
 
 TEST(ExecutionSlotCoreTest, ExecutesWithoutServerRuntime) {
   const auto db_dir =

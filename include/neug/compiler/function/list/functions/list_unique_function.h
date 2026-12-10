@@ -22,28 +22,31 @@
 
 #pragma once
 
+#include <algorithm>
+
+#include "neug/common/types/value.h"
 #include "neug/compiler/common/type_utils.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/common/vector/value_vector.h"
 
 namespace neug {
 namespace function {
 
-struct ValueHashFunction {
-  uint64_t operator()(const compiler_impl::Value& value) const {
-    return (uint64_t) value.computeHash();
+// The legacy compiler hash mapped every value to the same bucket.
+class ValueSet {
+ public:
+  bool insert(Value value) {
+    if (std::find(values.begin(), values.end(), value) != values.end()) {
+      return false;
+    }
+    values.push_back(std::move(value));
+    return true;
   }
-};
 
-struct ValueEquality {
-  bool operator()(const compiler_impl::Value& a,
-                  const compiler_impl::Value& b) const {
-    return a == b;
-  }
-};
+  size_t size() const { return values.size(); }
 
-using ValueSet =
-    std::unordered_set<compiler_impl::Value, ValueHashFunction, ValueEquality>;
+ private:
+  std::vector<Value> values;
+};
 
 using duplicate_value_handler = std::function<void(const std::string&)>;
 using unique_value_handler =

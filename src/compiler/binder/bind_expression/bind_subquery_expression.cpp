@@ -20,12 +20,12 @@
  * Zhou Xiaoli in 2025 to support Neug-specific features.
  */
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/binder.h"
 #include "neug/compiler/binder/expression/aggregate_function_expression.h"
 #include "neug/compiler/binder/expression/subquery_expression.h"
 #include "neug/compiler/binder/expression_binder.h"
 #include "neug/compiler/catalog/catalog.h"
-#include "neug/compiler/common/types/value/value.h"
 #include "neug/compiler/function/aggregate/count_star.h"
 #include "neug/compiler/function/built_in_function_utils.h"
 #include "neug/compiler/main/client_context.h"
@@ -80,8 +80,8 @@ std::shared_ptr<Expression> ExpressionBinder::bindSubqueryExpression(
   } break;
   case SubqueryType::EXISTS: {
     // Rewrite EXISTS subquery as COUNT(*) > 0
-    auto literalExpr =
-        createLiteralExpression(compiler_impl::Value(static_cast<int64_t>(0)));
+    auto literalExpr = createLiteralExpression(
+        ::neug::Value::CreateValue(static_cast<int64_t>(0)));
     projectionExpr =
         bindComparisonExpression(ExpressionType::GREATER_THAN,
                                  expression_vector{countStarExpr, literalExpr});

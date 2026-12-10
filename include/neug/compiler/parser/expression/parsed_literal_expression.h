@@ -22,7 +22,11 @@
 
 #pragma once
 
-#include "neug/compiler/common/types/value/value.h"
+#include "neug/common/types/value.h"
+#include "neug/compiler/common/serializer/deserializer.h"
+#include "neug/compiler/common/serializer/serializer.h"
+#include "neug/utils/serialization/in_archive.h"
+#include "neug/utils/serialization/out_archive.h"
 #include "parsed_expression.h"
 
 namespace neug {
@@ -33,26 +37,32 @@ class ParsedLiteralExpression : public ParsedExpression {
       common::ExpressionType::LITERAL;
 
  public:
-  ParsedLiteralExpression(compiler_impl::Value value, std::string raw)
+  ParsedLiteralExpression(::neug::Value value, std::string raw)
       : ParsedExpression{expressionType, std::move(raw)},
         value{std::move(value)} {}
 
   ParsedLiteralExpression(std::string alias, std::string rawName,
-                          parsed_expr_vector children,
-                          compiler_impl::Value value)
+                          parsed_expr_vector children, ::neug::Value value)
       : ParsedExpression{expressionType, std::move(alias), std::move(rawName),
                          std::move(children)},
         value{std::move(value)} {}
 
-  explicit ParsedLiteralExpression(compiler_impl::Value value)
+  explicit ParsedLiteralExpression(::neug::Value value)
       : ParsedExpression{expressionType}, value{std::move(value)} {}
 
-  compiler_impl::Value getValue() const { return value; }
+  ::neug::Value getValue() const { return value; }
 
   static std::unique_ptr<ParsedLiteralExpression> deserialize(
       common::Deserializer& deserializer) {
+    std::string bytes;
+    deserializer.deserializeValue(bytes);
+    OutArchive archive(bytes.size());
+    std::memcpy(archive.GetBuffer(), bytes.data(), bytes.size());
+    DataType type;
+    Value value;
+    archive >> type >> value;
     return std::make_unique<ParsedLiteralExpression>(
-        *compiler_impl::Value::deserialize(deserializer));
+        value.IsNull() ? Value(std::move(type)) : std::move(value));
   }
 
   std::unique_ptr<ParsedExpression> copy() const override {
@@ -62,11 +72,14 @@ class ParsedLiteralExpression : public ParsedExpression {
 
  private:
   void serializeInternal(common::Serializer& serializer) const override {
-    value.serialize(serializer);
+    InArchive archive;
+    archive << value.type() << value;
+    serializer.serializeValue(
+        std::string(archive.GetBuffer(), archive.GetSize()));
   }
 
  private:
-  compiler_impl::Value value;
+  ::neug::Value value;
 };
 
 }  // namespace parser

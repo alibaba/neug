@@ -127,7 +127,25 @@ def _html_page_context(
     context["furo_navigation_tree"] = _compute_navigation_tree(app, pagename, context)
 
 
+def _read_installation_page(app, docname, source):
+    if docname == "installation/installation":
+        # MyST passes HTML through without evaluating the MDX CSS string.
+        source[0] = source[0].replace("<style>{`", "<style>", 1).replace(
+            "`}</style>", "</style>", 1
+        ).replace(" defaultChecked", " checked").replace(
+            "../images/install-icons.svg", "../_static/install-icons.svg"
+        )
+        source[0] = source[0].replace(
+            "../../getting_started/getting_started/", "../getting_started/getting_started.md"
+        ).replace(
+            "../../reference/c_api/", "../reference/c_api/index.md"
+        ).replace(
+            "../../development/dev_guide/", "../development/dev_guide.md"
+        )
+
+
 def setup(app: sphinx.application.Sphinx) -> Dict[str, Any]:
+    app.connect("source-read", _read_installation_page)
     app.connect("html-page-context", _html_page_context, priority=1000)
     return {
         "version": sphinx.__display_version__,

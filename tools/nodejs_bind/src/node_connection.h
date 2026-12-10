@@ -19,12 +19,7 @@
 #include <napi.h>
 
 #include <memory>
-#include <string>
-
-#include "neug/common/types/value.h"
-#include "neug/main/connection.h"
-#include "neug/main/neug_db.h"
-#include "node_query_result.h"
+#include "c_api.h"
 
 namespace neug {
 
@@ -34,18 +29,12 @@ class NodeConnection : public Napi::ObjectWrap<NodeConnection> {
  public:
   static Napi::Object Init(Napi::Env env, Napi::Object exports);
   static Napi::Object NewInstance(Napi::Env env,
-                                  std::shared_ptr<DatabaseState> state,
-                                  std::shared_ptr<Connection> conn);
+                                  std::shared_ptr<DatabaseState> state);
 
   NodeConnection(const Napi::CallbackInfo& info);
   ~NodeConnection();
 
-  void SetConnection(std::shared_ptr<DatabaseState> state,
-                     std::shared_ptr<Connection> conn);
-
  private:
-  void CloseConnection();
-
   Napi::Value Execute(const Napi::CallbackInfo& info);
   Napi::Value BeginTransaction(const Napi::CallbackInfo& info);
   Napi::Value Commit(const Napi::CallbackInfo& info);
@@ -55,7 +44,7 @@ class NodeConnection : public Napi::ObjectWrap<NodeConnection> {
   Napi::Value Close(const Napi::CallbackInfo& info);
 
   std::shared_ptr<DatabaseState> state_;
-  std::shared_ptr<Connection> conn_;
+  neug_connection* conn_{nullptr};
 };
 
 }  // namespace neug

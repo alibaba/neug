@@ -15,12 +15,15 @@ package com.alibaba.neug.driver.internal;
 
 import com.alibaba.neug.driver.ResultSet;
 import com.alibaba.neug.driver.Transaction;
+import com.alibaba.neug.driver.TransactionExpiredException;
 import com.alibaba.neug.driver.utils.Client;
 import com.alibaba.neug.driver.utils.QuerySerializer;
 import com.alibaba.neug.driver.utils.ResponseParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import okhttp3.HttpUrl;
 
 public class InternalTransaction implements Transaction {
@@ -36,15 +39,26 @@ public class InternalTransaction implements Transaction {
     private final HttpUrl queryEndpoint;
     private final HttpUrl commitEndpoint;
     private final HttpUrl rollbackEndpoint;
+    private final Instant expiresAt;
     private static final byte[] EMPTY_BODY = new byte[0];
     private State state;
 
     public InternalTransaction(Client client, String transactionId) {
+        this(client, transactionId, null);
+    }
+
+    public InternalTransaction(Client client, String transactionId, Instant expiresAt) {
         this.client = client;
+        this.expiresAt = expiresAt;
         this.queryEndpoint = client.endpoint("transactions", transactionId, "query");
         this.commitEndpoint = client.endpoint("transactions", transactionId, "commit");
         this.rollbackEndpoint = client.endpoint("transactions", transactionId, "rollback");
         this.state = State.ACTIVE;
+    }
+
+    @Override
+    public Optional<Instant> getExpiresAt() {
+        return Optional.ofNullable(expiresAt);
     }
 
     @Override
@@ -59,7 +73,7 @@ public class InternalTransaction implements Transaction {
             byte[] request = QuerySerializer.serialize(statement, parameters);
             Client.HttpResponse response = client.syncPost(queryEndpoint, request);
             if (!response.isSuccessful()) {
-                state = State.ROLLBACK_ONLY;
+                state = response.getStatusCode() == 410 ? State.CLOSED : State.ROLLBACK_ONLY;
                 throw httpFailure("execute transaction query", response);
             }
             try {
@@ -151,8 +165,12 @@ public class InternalTransaction implements Transaction {
 
     private RuntimeException httpFailure(String operation, Client.HttpResponse response) {
         String body = new String(response.getBody(), StandardCharsets.UTF_8);
-        return new RuntimeException(
-                "Failed to " + operation + ": HTTP " + response.getStatusCode() + " " + body);
+        String message =
+                "Failed to " + operation + ": HTTP " + response.getStatusCode() + " " + body;
+        if (response.getStatusCode() == 410) {
+            return new TransactionExpiredException(message);
+        }
+        return new RuntimeException(message);
     }
 
     private void updateStateAfterTerminalFailure(Client.HttpResponse response) {

@@ -111,6 +111,7 @@ class EdgeTableView {
   CsrBase* out_csr_{nullptr};
   CsrBase* in_csr_{nullptr};
   std::atomic<uint64_t>* table_idx_{nullptr};
+  std::atomic<bool>* csr_needs_compaction_{nullptr};
 
   TableView view_;
 };

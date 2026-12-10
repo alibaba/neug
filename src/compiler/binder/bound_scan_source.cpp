@@ -51,7 +51,7 @@ bool BoundTableScanSource::getIgnoreErrorsOption() const {
 bool BoundQueryScanSource::getIgnoreErrorsOption() const {
   return info.options.contains(CopyConstants::IGNORE_ERRORS_OPTION_NAME)
              ? info.options.at(CopyConstants::IGNORE_ERRORS_OPTION_NAME)
-                   .getValue<bool>()
+                   .GetValue<bool>()
              : CopyConstants::DEFAULT_IGNORE_ERRORS;
 }
 

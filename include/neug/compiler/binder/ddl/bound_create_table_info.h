@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "neug/common/types/value.h"
 #include "neug/compiler/binder/ddl/bound_property_definition.h"
 #include "neug/compiler/catalog/catalog_entry/catalog_entry_type.h"
 #include "neug/compiler/common/case_insensitive_map.h"
@@ -30,7 +31,6 @@
 #include "neug/compiler/common/enums/extend_direction.h"
 #include "neug/compiler/common/enums/rel_multiplicity.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/common/types/value/value.h"
 
 namespace neug {
 namespace common {
@@ -134,7 +134,7 @@ struct BoundExtraCreateRelTableInfo final : BoundExtraCreateTableInfo {
   common::table_id_t dstTableID;
   std::string srcLabelName;
   std::string dstTableName;
-  common::case_insensitive_map_t<compiler_impl::Value> options;
+  common::case_insensitive_map_t<::neug::Value> options;
 
   BoundExtraCreateRelTableInfo(
       common::table_id_t srcTableID, common::table_id_t dstTableID,

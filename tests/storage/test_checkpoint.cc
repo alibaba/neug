@@ -33,6 +33,7 @@
 #include "neug/main/query_request.h"
 #include "neug/server/neug_db_service.h"
 #include "neug/storages/checkpoint_manager.h"
+#include "neug/storages/checkpoint_manifest.h"
 #include "neug/storages/graph/graph_interface.h"
 #include "neug/storages/graph/schema.h"
 #include "neug/storages/graph/vertex_table.h"
@@ -390,6 +391,49 @@ TEST(CheckpointFormatTest, ReadOnlyOpenDoesNotMigrateLegacyCheckpoint) {
       std::filesystem::exists(std::filesystem::path(db_dir) / "checkpoint"));
   EXPECT_TRUE(
       std::filesystem::exists(std::filesystem::path(db_dir) / "checkpoint-7"));
+
+  std::filesystem::remove_all(db_dir);
+}
+
+TEST(CheckpointFormatTest, RejectsNewerCheckpointBeforeLoadingItsData) {
+  const auto db_dir = TestDir("newer_checkpoint");
+  const auto config = Config(db_dir);
+  neug::NeugDB db;
+  ASSERT_TRUE(db.Open(config));
+  const auto manifest_path = db.graph().checkpoint().manifest_path();
+  const auto current_id = ReadCurrentId(db_dir);
+  db.Close();
+
+  constexpr auto max_version = neug::CheckpointManifest::kFormatVersion;
+  constexpr auto data_version = max_version + 1;
+  const auto future_manifest = "{\"v\":" + std::to_string(data_version) + "}";
+  const auto version_error =
+      "Checkpoint data version " + std::to_string(data_version) +
+      " exceeds max_data_version " + std::to_string(max_version);
+  {
+    std::ofstream output(manifest_path);
+    output << future_manifest;
+    ASSERT_TRUE(output);
+  }
+
+  for (const auto mode : {neug::DBMode::READ_ONLY, neug::DBMode::READ_WRITE}) {
+    auto open_config = config;
+    open_config.mode = mode;
+    try {
+      db.Open(open_config);
+      FAIL() << "Expected the newer checkpoint to be rejected";
+    } catch (const neug::exception::NotSupportedException& e) {
+      const std::string message = e.what();
+      EXPECT_NE(message.find(version_error), std::string::npos) << message;
+      EXPECT_NE(message.find("Upgrade NeuG"), std::string::npos) << message;
+    }
+    EXPECT_TRUE(db.IsClosed());
+    EXPECT_EQ(ReadCurrentId(db_dir), current_id);
+    std::ifstream input(manifest_path);
+    std::string contents;
+    std::getline(input, contents);
+    EXPECT_EQ(contents, future_manifest);
+  }
 
   std::filesystem::remove_all(db_dir);
 }
@@ -1154,6 +1198,11 @@ TEST_P(CheckpointRoundtripTest, MigratesLegacyGraphAndReplaysItsWalEpoch) {
     auto result = connection->Query("MATCH (v:Item) RETURN v.id;");
     ASSERT_TRUE(result) << result.error().ToString();
     EXPECT_EQ(result.value().response().row_count(), 2);
+    auto version = connection->Query("CALL DB_VERSION() RETURN *;");
+    ASSERT_TRUE(version) << version.error().ToString();
+    ASSERT_EQ(version->length(), 1u);
+    EXPECT_EQ(version->GetInt64("max_data_version"),
+              neug::CheckpointManifest::kFormatVersion);
     connection->Close();
     EXPECT_FALSE(std::filesystem::exists(legacy_root));
     db.Close();

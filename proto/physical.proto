@@ -149,6 +149,12 @@ message Scan {
     // Scanning a relational table
     TABLE = 2;
   }
+
+  message RangeIndexScan {
+    string index_name = 1;
+    repeated common.Expression predicates = 2;
+  }
+
   ScanOpt scan_opt = 1;
   // The alias of the item if it is a vertex or edge
   google.protobuf.Int32Value alias = 2;
@@ -158,6 +164,8 @@ message Scan {
   algebra.IndexPredicate idx_predicate = 4;
   // The flag that indicates to SCAN + COUNT
   bool is_count_only = 5;
+  // Present when the scan uses a RANGE index.
+  RangeIndexScan range_index = 6;
 }
 
 // It is typical to use the operator when:

@@ -10,7 +10,8 @@ if (BUILD_HTTP_SERVER)
 endif()
 add_neug_test(storage_test ${storage_test_src})
 
-add_neug_test(art_index test_art_allocator.cc)
+add_neug_test(art_index test_art_allocator.cc test_art_tree.cc)
+add_neug_test(range_index_test test_range_index.cc)
 
 add_neug_test(ap_index_test test_ap_index.cc)
 
@@ -34,6 +35,7 @@ add_neug_test(csr_test test_csr_stream_ops.cc
 add_neug_test(test_vertex_table test_vertex_table.cc)
 
 add_neug_test(edge_table_test test_edge_table.cc)
+add_neug_test(edge_copy_checkpoint_test test_edge_copy_checkpoint.cc)
 
 add_neug_test(graph_view_test test_graph_view.cc)
 

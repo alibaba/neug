@@ -164,6 +164,16 @@ WHERE EXISTS { MATCH (t:Tag) WHERE t.note_id = mid }
 RETURN mid ORDER BY mid;
 ```
 
+A `WITH ... WHERE` filter can also combine an outer predicate with `EXISTS`
+or `NOT EXISTS` using `AND`, just like `MATCH ... WHERE`. This query returns
+`1` and `2`:
+
+```cypher
+MATCH (m:Note) WITH m.id AS mid
+WHERE mid > 0 AND NOT EXISTS { MATCH (t:Tag) WHERE t.note_id = mid }
+RETURN mid ORDER BY mid;
+```
+
 ### Current Subquery Limitations
 
 The supported equality forms above do not imply support for all Cypher
@@ -177,13 +187,12 @@ inner-predicate examples, `m` is an outer `Note` and `t` is an inner `Tag`.
 | Correlation through a string predicate | Inner `WHERE t.text STARTS WITH m.text` |
 | Correlated predicates combined with `OR` | Inner `WHERE t.note_id = m.id OR t.id = 13` |
 | An outer `OR` containing a subquery | Outer `WHERE m.id = 0 OR EXISTS { MATCH (t:Tag) WHERE t.note_id = m.id }` |
-| An additional predicate combined with a subquery after `WITH` | `WITH m.id AS mid WHERE mid > 0 AND EXISTS { MATCH (t:Tag) WHERE t.note_id = mid }` |
 
-The last two forms require a boolean subquery result (called a MARK join in
+The outer `OR` form requires a boolean subquery result (called a MARK join in
 the planner), which is not currently supported for execution. The restrictions
-also apply to the corresponding `NOT EXISTS` forms. A direct `MATCH ... WHERE`
-filter can combine an outer property predicate with `EXISTS` using `AND`, but
-the same combination immediately after `WITH` is not yet supported.
+also apply to the corresponding `NOT EXISTS` forms. An `AND` filter is split
+into separate predicates after either `MATCH` or `WITH`; it does not add
+support for the unsupported correlation expressions listed above.
 
 These are query-support limitations in both embedded and service modes;
 changing the client or mode does not enable the unsupported forms.

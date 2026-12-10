@@ -17,6 +17,8 @@ import com.alibaba.neug.driver.ResultSet;
 import com.alibaba.neug.driver.Results;
 import com.alibaba.neug.driver.internal.InternalResultSet;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Instant;
+import java.util.Optional;
 
 /**
  * Utility class for parsing database server responses.
@@ -25,6 +27,22 @@ import com.fasterxml.jackson.databind.JsonNode;
  * access query results.
  */
 public class ResponseParser {
+
+    /** Parses the optional ISO-8601 expiration instant returned by {@code POST /transactions}. */
+    public static Optional<Instant> parseTransactionExpiresAt(byte[] response) {
+        try {
+            JsonNode node = JsonUtil.getInstance().readTree(response).get("expires_at");
+            if (node == null || node.isNull()) {
+                return Optional.empty();
+            }
+            if (!node.isTextual()) {
+                throw new IllegalArgumentException("Transaction expires_at must be a timestamp");
+            }
+            return Optional.of(Instant.parse(node.textValue()));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to parse transaction expires_at", e);
+        }
+    }
 
     /** Parses the identifier returned by {@code POST /transactions}. */
     public static String parseTransactionId(byte[] response) {

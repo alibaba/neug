@@ -139,7 +139,7 @@ options_t Transformer::transformOptions(
     } else {
       // If no literal is provided, set the default value to true
       options.emplace(optionName, std::make_unique<ParsedLiteralExpression>(
-                                      compiler_impl::Value(true), "true"));
+                                      ::neug::Value::BOOLEAN(true), "true"));
     }
   }
   return options;
