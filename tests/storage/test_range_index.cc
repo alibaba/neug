@@ -102,5 +102,53 @@ TEST_F(RangeIndexTest, DetachMigratesBuffersAndReleasesSourceAllocator) {
   }
 }
 
+TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  meta->options["scan_threshold"] = "3";
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(8, 8);
+  for (vid_t vid = 0; vid < 6; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
+  }
+  SingleQueryParams point;
+  point.value = Value::INT64(0);
+  auto exact = index.Search(point);
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), 3);
+  point.collected_count = 1;
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  point.value = Value::INT64(10);
+  point.collected_count = 3;
+  auto empty = index.Search(point);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+
+  RangeQueryParams range;
+  range.lower = Value::INT64(0);
+  range.upper = Value::INT64(1);
+  auto broad = index.Search(range);
+  ASSERT_FALSE(broad);
+  EXPECT_EQ(broad.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  range.include_upper = false;
+  auto bounded = index.Search(range);
+  ASSERT_TRUE(bounded);
+  EXPECT_EQ(bounded->size(), 3);
+  range.lower.reset();
+  auto upper = index.Search(range);
+  ASSERT_TRUE(upper);
+  EXPECT_EQ(upper->size(), 3);
+  range.upper.reset();
+  EXPECT_FALSE(index.Search(range));
+}
+
 }  // namespace
 }  // namespace neug

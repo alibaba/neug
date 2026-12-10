@@ -51,10 +51,14 @@ and deletes maintain the index together with the underlying graph data.
 ## Range Indexes
 
 `RANGE` is a built-in index for one numeric node property (`INT32`, `INT64`,
-`UINT32`, `UINT64`, `FLOAT`, or `DOUBLE`). It takes no options.
+`UINT32`, `UINT64`, `FLOAT`, or `DOUBLE`). The optional `scan_threshold`
+sets the maximum candidate row count before execution falls back to the normal
+full scan (default: 10000).
 
 ```cypher
 CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
+// Or configure the candidate budget when creating the index:
+CREATE INDEX other_age ON OtherPerson USING RANGE (age) WITH (scan_threshold = 1000);
 
 MATCH (person:Person) WHERE person.age = 20 RETURN person;
 MATCH (person:Person) WHERE person.age IN [20, 25, 30] RETURN person;
@@ -68,9 +72,16 @@ split into separate index searches, but can filter results from a search chosen
 using another `AND` clause.
 
 Range indexes are best suited to equality, `IN`, and highly selective range
-queries. NeuG currently selects an eligible range index without estimating how
-many rows will match, and there is no query-level switch to disable it. Queries
-that match a large portion of the table can be slower than a full table scan.
+queries. Execution stops ART traversal after at most `scan_threshold + 1`
+candidates and discards partial results before running the original scan with
+the full predicate. Exactly `scan_threshold` candidates can still use the index.
+The budget applies to equality and ranges, and is shared across distinct `IN`
+keys. Candidates are counted before visibility and residual filtering, so stale
+index entries can cause an earlier, conservative fallback. A threshold of `0`
+forces a full scan for nonempty searches. It is an unsigned integer row count
+smaller than `SIZE_MAX`, persisted with the index; drop and recreate the index
+to change it. A fallback still pays for the bounded index probe; this is a
+candidate budget rather than a cost estimate.
 
 Missing numeric properties use NeuG's default value of zero and are indexed as
 zero. For example, `person.age = 0` also matches nodes created without an `age`

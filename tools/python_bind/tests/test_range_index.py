@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from neug.database import Database
@@ -73,7 +75,11 @@ def test_range_index_numeric_properties(tmp_path, type_name):
         "CREATE (:Person {id: 1, age: 20}), (:Person {id: 2, age: 25}), "
         "(:Person {id: 3, age: 30})"
     )
-    conn.execute("CREATE INDEX person_age ON Person USING RANGE (age)")
+    conn.execute(
+        "CREATE INDEX person_age ON Person USING RANGE (age) "
+        "WITH (scan_threshold = 2)"
+    )
+    assert_query(conn, "n.age >= 20", [[1], [2], [3]])
     assert_query(conn, "n.age > 20 AND n.age <= 25", [[2]])
     assert_query(conn, "n.age = 25", [[2]])
     assert_query(conn, f"n.age IN CAST([25, 30, 25], '{type_name}[]')", [[2], [3]])
@@ -88,6 +94,7 @@ def test_range_index_numeric_properties(tmp_path, type_name):
 
     db = Database(db_path=str(tmp_path), mode="w")
     conn = db.connect()
+    assert_query(conn, "n.age >= 20", [[1], [2], [3]])
     assert_query(conn, "n.age > 20 AND n.age <= 25", [[2]])
     assert_query(conn, "n.age = 25", [[2]])
     assert_query(conn, f"n.age IN CAST([25, 30, 25], '{type_name}[]')", [[2], [3]])
@@ -127,8 +134,70 @@ def test_range_index_rejects_invalid_schema_and_options(tmp_path):
     conn.execute(
         "CREATE NODE TABLE Person(id INT64, age INT64, name STRING, PRIMARY KEY(id))"
     )
-    for suffix in ("(name)", "(id, age)", "(age) WITH (unknown = 'value')"):
-        with pytest.raises(RuntimeError, match="one numeric property and no options"):
+    for suffix in ("(name)", "(id, age)"):
+        with pytest.raises(RuntimeError, match="one numeric property"):
             conn.execute(f"CREATE INDEX invalid ON Person USING RANGE {suffix}")
+    for options in (
+        "unknown = 'value'",
+        "scan_threshold = -1",
+        "scan_threshold = '1.5'",
+        "scan_threshold = ''",
+        "scan_threshold = '18446744073709551615'",
+        "scan_threshold = '18446744073709551616'",
+        "scan_threshold = '2junk'",
+    ):
+        with pytest.raises(RuntimeError, match="scan_threshold"):
+            conn.execute(
+                f"CREATE INDEX invalid ON Person USING RANGE (age) WITH ({options})"
+            )
+    conn.close()
+    db.close()
+
+
+@pytest.mark.parametrize("threshold", [0, 2, 3, 100])
+def test_range_index_threshold_results_and_reopen(tmp_path, threshold):
+    db = Database(db_path=str(tmp_path), mode="w")
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id))")
+    conn.execute("UNWIND [0,1,2,3,4,5] AS i CREATE (:Person {id:i, age:i % 2})")
+    predicates = [
+        "n.age = 0",  # duplicate keys: exactly/over the threshold
+        "n.age IN [0, 0, 1]",  # cumulative budget, duplicate IN keys
+        "n.age IN $ages",
+        "n.age >= 0",
+        "n.age >= 0 AND n.age < 1",
+        "n.age >= 0 AND n.id % 2 = 1",  # residual predicate on fallback
+        "n.age > 5",  # empty result even with threshold=0
+        "n.age < 0",
+    ]
+    parameters = {"ages": [0, 1]}
+    expected = [
+        list(
+            conn.execute(
+                f"MATCH (n:Person) WHERE {p} RETURN n.id ORDER BY n.id",
+                parameters=parameters,
+            )
+        )
+        for p in predicates
+    ]
+    conn.execute(
+        "CREATE INDEX person_age ON Person USING RANGE (age) "
+        f"WITH (scan_threshold = {threshold})"
+    )
+    for reopen in [False, True]:
+        if reopen:
+            conn.close()
+            db.close()
+            db = Database(db_path=str(tmp_path), mode="w")
+            conn = db.connect()
+        options = list(conn.execute("CALL show_indexes() RETURN options"))
+        assert json.loads(options[0][0])["scan_threshold"] == str(threshold)
+        for predicate, rows in zip(predicates, expected):
+            assert_query(conn, predicate, rows, parameters=parameters)
+    # Update-mode COW and a deletion preserve fallback results and metadata.
+    conn.execute("MATCH (n:Person) WHERE n.id = 0 SET n.age = 1")
+    conn.execute("MATCH (n:Person) WHERE n.id = 1 DELETE n")
+    assert_query(conn, "n.age >= 0", [[0], [2], [3], [4], [5]])
+    assert_query(conn, "n.age = 1", [[0], [3], [5]])
     conn.close()
     db.close()

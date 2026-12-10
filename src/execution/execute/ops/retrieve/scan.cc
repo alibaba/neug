@@ -196,12 +196,14 @@ class RangeIndexScanOpr : public IOperator {
       const Schema& schema, ScanParams params, std::string index_name,
       const google::protobuf::RepeatedPtrField<::common::Expression>&
           predicates,
-      std::unique_ptr<ExprBase> pred)
+      std::unique_ptr<ExprBase> pred,
+      std::optional<SpecialPredicateConfig> fallback_config)
       : params_(std::move(params)),
         index_name_(std::move(index_name)),
         key_type_(
             GetKeyType(schema, params_.tables.front(), predicates.Get(0))),
-        pred_(std::move(pred)) {
+        pred_(std::move(pred)),
+        fallback_config_(std::move(fallback_config)) {
     predicates_.reserve(predicates.size());
     for (const auto& expression : predicates) {
       predicates_.push_back(PreparePredicate(expression));
@@ -221,6 +223,12 @@ class RangeIndexScanOpr : public IOperator {
     if (!matches) {
       if (matches.error().error_code() != StatusCode::ERR_NOT_FOUND) {
         return tl::unexpected(matches.error());
+      }
+      if (fallback_config_) {
+        return ctx.apply_chunks([&](ContextChunk&& chunk) {
+          return Scan::scan_vertex_with_special_vertex_predicate(
+              std::move(chunk), graph, params_, *fallback_config_, params);
+        });
       }
       return ctx.apply_chunks([&](ContextChunk&& chunk) {
         return Scan::scan_vertex(std::move(chunk), graph, params_,
@@ -346,7 +354,8 @@ class RangeIndexScanOpr : public IOperator {
   result<std::set<vid_t>> Search(const StorageReadInterface& reader,
                                  const ParamsMap& params) const {
     std::set<vid_t> matches;
-    auto collect = [&](IndexQueryParams& query) {
+    auto collect = [&](RangeIndexQueryParams& query) {
+      query.collected_count = matches.size();
       auto rows = reader.IndexSearch(index_name_, query);
       if (!rows) {
         return rows.error();
@@ -435,6 +444,7 @@ class RangeIndexScanOpr : public IOperator {
   DataTypeId key_type_;
   std::vector<IndexPredicate> predicates_;
   std::unique_ptr<ExprBase> pred_;
+  std::optional<SpecialPredicateConfig> fallback_config_;
 };
 
 neug::result<OpBuildResultT> ScanOprBuilder::Build(
@@ -465,6 +475,13 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
 
   if (const auto& range_index = scan_opr.range_index();
       !range_index.index_name().empty() && !range_index.predicates().empty()) {
+    std::optional<SpecialPredicateConfig> fallback_config;
+    SpecialPredicateConfig config;
+    if (scan_opr.params().has_predicate() &&
+        is_special_vertex_predicate(schema, scan_params.tables,
+                                    scan_opr.params().predicate(), config)) {
+      fallback_config = std::move(config);
+    }
     auto pred = scan_opr.params().has_predicate()
                     ? parse_expression(scan_opr.params().predicate(), ctx_meta,
                                        VarType::kVertex)
@@ -472,7 +489,8 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
     return std::make_pair(
         std::make_unique<RangeIndexScanOpr>(
             schema, std::move(scan_params), range_index.index_name(),
-            range_index.predicates(), std::move(pred)),
+            range_index.predicates(), std::move(pred),
+            std::move(fallback_config)),
         ret_meta);
   }
 
