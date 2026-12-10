@@ -38,33 +38,13 @@ Built on this data foundation, NeuG is **the one data index for your agentic app
 
 NeuG packages are available for Linux, macOS, and Windows. See the [installation guide](https://neug.io/docs/installation/installation/) for language-specific requirements and C++ source builds.
 
-To embed NeuG through the C API, download **NeuG Lite** from [GitHub Releases](https://github.com/alibaba/neug/releases). The standalone package contains `neug/c/neug.h` and a native shared library for Linux x86_64/ARM64, macOS ARM64, or Windows x86_64/ARM64. Choose **C / FFI** on the [installation page](https://neug.io/docs/installation/installation/) to get the command for your platform.
+## Quick Example
 
-<details open>
-<summary><b>Python</b> &nbsp;·&nbsp; requires Python 3.8+</summary>
+Install the Python package:
 
 ```bash
 pip install neug
 ```
-</details>
-
-<details>
-<summary><b>Node.js</b> &nbsp;·&nbsp; requires Node.js 20+ &nbsp;(since v0.1.3)</summary>
-
-```bash
-npm install @neug-ai/neug
-```
-</details>
-
-<details>
-<summary><b>Rust</b> &nbsp;·&nbsp; requires Rust 1.85+</summary>
-
-The `neug` crate downloads the matching prebuilt NeuG Lite C SDK during the first build. See the
-[Rust SDK guide](doc/source/reference/rust_api/index.md) for installation and a runnable example.
-
-</details>
-
-## Quick Example
 
 The same data can be queried by graph structure, vector similarity, or exact keywords. With the extensions installed and `Service` and `Runbook` data already loaded:
 
