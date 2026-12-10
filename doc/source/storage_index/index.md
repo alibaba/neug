@@ -15,16 +15,8 @@ NeuG currently supports:
 | `FTS` | BM25-ranked full-text search over string properties | [Full-Text Search](../extensions/fts_search.md) |
 | `RANGE` | Equality, membership, ranges, and literal string prefixes on one node property | [Range Indexes](#range-indexes) |
 
-NeuG plans to support the following index type and capabilities in the future:
-
-- Equality and range indexes over date properties, and index-backed ordered retrieval.
-- A dedicated string index for suffix/substring lookup and richer prefix support ([#1295](https://github.com/alibaba/neug/issues/1295)).
-- Composite indexes that index multiple properties together.
-- Result reranking for reordering index candidates using additional scoring criteria.
-
-The common index syntax and guarantees below also apply to index types added in
-the future. See an index type's documentation for supported properties,
-options, and query expressions.
+See an index type's documentation for supported properties, options, and query
+expressions.
 
 ## Create an Index
 
@@ -72,12 +64,8 @@ inequalities. Otherwise, it combines inequalities on one indexed property into
 a range. String comparisons are case-sensitive and literal. A non-empty literal
 `STARTS WITH` prefix also uses this path: for example, `STARTS WITH 'abc'`
 derives `uri >= 'abc' AND uri < 'abd'`. The original predicate remains a filter.
-UTF-8 upper bounds advance the last Unicode scalar, carrying over U+10FFFF;
-when no finite successor exists, only the lower bound is used.
-
-Empty prefixes and dynamic prefix parameters retain scan plans. Parameter
-values are not captured in cached range bounds. `ENDS WITH` and `CONTAINS`
-remain ordinary filters; their index acceleration is future work in #1295.
+Empty prefixes and dynamic prefix parameters retain scan plans. `ENDS WITH`
+and `CONTAINS` remain ordinary filters.
 They can also filter candidates selected by another supported indexed predicate.
 Other predicates still filter the results.
 `OR` expressions are not split into separate index searches, but can filter
@@ -94,21 +82,6 @@ value.
 
 Missing string properties use the empty string, so they match `uri = ''` and
 `uri STARTS WITH ''`.
-
-The C++ `RangeIndex::CandidateCount` API derives the exact visible candidate
-cardinality using the same lookup and ID/visibility filtering as search. Callers
-must supply the query snapshot's `vertex_set` to exclude invisible inserts.
-It visits matching entries, including tombstones, rather than returning a
-constant-time statistic. Divide the count by the visible table cardinality to
-derive selectivity. Automatic cost-based selection remains tracked in
-[#1291](https://github.com/alibaba/neug/issues/1291).
-
-`tools/python_bind/benchmarks/string_range_index.py` compares full scans with
-indexed equality, selective/broad URI ranges, literal prefixes, and filtered 16-dimensional
-exact squared-L2 top-K retrieval. It also records build time, update cost, and
-process RSS before/after creation (including allocator overhead). This measures
-scalar candidate generation with exhaustive distance evaluation, not HNSW plan
-selection.
 
 ## Drop an Index
 
