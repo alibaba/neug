@@ -17,7 +17,6 @@
 #include "gopt_test.h"
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
-#include "neug/compiler/binder/expression_visitor.h"
 #include "neug/compiler/common/types/date_t.h"
 #include "neug/compiler/planner/operator/logical_projection.h"
 
@@ -166,18 +165,6 @@ TEST_F(ExprTest, RETURN_DATETIME) {
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(
       *physical, getExprResource("RETURN_DATETIME_physical"));
-}
-
-TEST_F(ExprTest, TEMPORAL_PARAMETERS_ARE_NOT_FOLDED) {
-  auto logical =
-      planLogical("RETURN DATE($value);", schemaData, statsData, rules);
-  const auto& projection =
-      logical->getLastOperator()->constCast<planner::LogicalProjection>();
-  auto expression = projection.getExpressionsToProject().front();
-  EXPECT_NE(expression->expressionType, common::ExpressionType::LITERAL);
-  EXPECT_FALSE(binder::ConstantExpressionVisitor::isConstant(*expression));
-  EXPECT_FALSE(binder::ConstantExpressionVisitor::needFold(*expression));
-  EXPECT_TRUE(binder::ConstantExpressionVisitor::isConstant(*expression, true));
 }
 
 TEST_F(ExprTest, RETURN_INTERVAL) {

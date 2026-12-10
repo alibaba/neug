@@ -27,7 +27,6 @@
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/property_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
-#include "neug/compiler/binder/expression_visitor.h"
 #include "neug/compiler/common/enums/expression_type.h"
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/list/functions/list_function_utils.h"
@@ -167,7 +166,22 @@ FilterPushDownOptimizer::visitCrossProductReplace(
 }
 
 static bool isConstantExpression(const std::shared_ptr<Expression> expression) {
-  return ConstantExpressionVisitor::isConstant(*expression, true);
+  switch (expression->expressionType) {
+  case ExpressionType::LITERAL:
+  case ExpressionType::PARAMETER: {
+    return true;
+  }
+  case ExpressionType::FUNCTION: {
+    auto& func = expression->constCast<ScalarFunctionExpression>();
+    if (func.getFunction().name == "CAST") {
+      return isConstantExpression(func.getChild(0));
+    } else {
+      return false;
+    }
+  }
+  default:
+    return false;
+  }
 }
 
 static bool isNodePrimaryKey(const Expression& expression,

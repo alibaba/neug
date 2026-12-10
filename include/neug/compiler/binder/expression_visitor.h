@@ -137,14 +137,12 @@ class ConstantExpressionVisitor {
  public:
   static bool needFold(const Expression& expr);
   static bool isConstant(const Expression& expr);
-  // Parameters are query-invariant for planning, but must never be folded.
-  static bool isConstant(const Expression& expr, bool allowParameters);
 
  private:
-  static bool visitBoolean(const Expression& expr, bool allowParameters);
-  static bool visitFunction(const Expression& expr, bool allowParameters);
-  static bool visitCase(const Expression& expr, bool allowParameters);
-  static bool visitChildren(const Expression& expr, bool allowParameters);
+  static bool visitBoolean(const Expression& expr);
+  static bool visitFunction(const Expression& expr);
+  static bool visitCase(const Expression& expr);
+  static bool visitChildren(const Expression& expr);
 };
 
 class EqualFilteringVisitor : public ExpressionVisitor {

@@ -24,9 +24,6 @@ def test_range_index_queries_and_reopen(tmp_path):
     conn.execute(ddl)
 
     assert_query(conn, "25 = n.age", [[3], [4]])
-    assert_query(conn, "n.age = $base + 5", [[3], [4]], parameters={"base": 20})
-    assert_query(conn, "$base + 5 = n.age", [[3], [4]], parameters={"base": 20})
-    assert_query(conn, "$base + 5 = n.age", [[1]], parameters={"base": 25})
     assert_query(conn, "n.age IN [25, NULL, 20, 25]", [[2], [3], [4]])
     assert_query(conn, "n.age IN $ages", [[1], [2]], parameters={"ages": [30, 20, 30]})
     assert_query(conn, "n.age > 20 AND (n.age >= 25 AND 30 > n.age)", [[3], [4]])
@@ -170,7 +167,6 @@ def test_range_index_temporal_properties(
         (f"n.age = CAST($value, '{type_name}')", {"value": middle}, [[1], [3]]),
         (f"n.age = {type_name}('{middle}')", {}, [[1], [3]]),
         (f"{type_name}('{middle}') = n.age", {}, [[1], [3]]),
-        (f"n.age = {type_name}($value)", {"value": middle}, [[1], [3]]),
         (f"n.age < CAST($value, '{type_name}')", {"value": middle}, [[0]]),
         (f"n.age > CAST($value, '{type_name}')", {"value": middle}, [[2]]),
         (
@@ -184,17 +180,11 @@ def test_range_index_temporal_properties(
             [[0], [2]],
         ),
     ]
-    if type_name == "DATETIME":
-        checks.append(("n.age = TIMESTAMP($value)", {"value": middle}, [[1], [3]]))
     for predicate, parameters, expected in checks:
         assert_query(conn, predicate, expected, parameters=parameters, indexed=False)
     conn.execute("CREATE INDEX person_time ON Person USING RANGE (age)")
     for predicate, parameters, expected in checks:
         assert_query(conn, predicate, expected, parameters=parameters)
-    for value, expected in [(late, [[2]]), (early, [[0]]), (middle, [[1], [3]])]:
-        assert_query(
-            conn, f"n.age = {type_name}($value)", expected, parameters={"value": value}
-        )
     conn.begin_transaction()
     conn.execute(
         f"MATCH (n:Person) WHERE n.id = 0 SET n.age = CAST($value, '{type_name}')",
