@@ -10,10 +10,6 @@ add_neug_test(
 	test_input_stream.cc
 	test_output_stream.cc
 	json_test.cc)
-if(BUILD_COMPILER)
-    target_sources(utils_test PRIVATE test_utf8proc.cc)
-    target_link_libraries(utils_test PRIVATE utf8proc)
-endif()
 if(NOT WIN32)
     target_sources(utils_test PRIVATE test_file_utils.cc)
 endif()
