@@ -12,10 +12,6 @@ struct SingleQueryParams final : IndexQueryParams {
   Value value;
 };
 
-struct PrefixQueryParams final : IndexQueryParams {
-  Value prefix;
-};
-
 struct RangeQueryParams final : IndexQueryParams {
   std::optional<Value> lower;
   bool include_lower = true;

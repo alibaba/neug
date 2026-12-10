@@ -168,27 +168,7 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     const IndexQueryParams& params) {
   const auto& type = meta_->schema.columns.front().property_type;
   std::vector<index_id_t> ids;
-  if (const auto* prefix = dynamic_cast<const PrefixQueryParams*>(&params)) {
-    if (prefix->prefix.IsNull()) {
-      return std::vector<SearchCandidate>{};
-    }
-    if (type.id() != DataTypeId::kVarchar || prefix->prefix.type() != type) {
-      RETURN_STATUS_ERROR(
-          StatusCode::ERR_INVALID_ARGUMENT,
-          "RANGE index prefix requires a STRING property and value");
-    }
-    art::ARTArenaAllocator arena;
-    auto key = art::ARTKey::CreateKey(arena, prefix->prefix);
-    // String keys escape embedded zero/one bytes and end in a terminator.
-    // Remove only the terminator so the cursor matches every extension.
-    --key.len;
-    auto session = tree_->OpenRead();
-    auto cursor = session.ScanPrefix(key);
-    while (auto entry = cursor.Next()) {
-      ids.push_back(entry->value);
-    }
-  } else if (const auto* single =
-                 dynamic_cast<const SingleQueryParams*>(&params)) {
+  if (const auto* single = dynamic_cast<const SingleQueryParams*>(&params)) {
     if (!IsOrdered(single->value)) {
       return std::vector<SearchCandidate>{};
     }

@@ -3,7 +3,9 @@ import pytest
 from neug.database import Database
 
 
-def query(conn, predicate, parameters=None, *, indexed=True):
+def query(conn, predicate, parameters=None, *, indexed=None):
+    if indexed is None:
+        indexed = "STARTS WITH" not in predicate
     text = f"MATCH (n:Doc) WHERE {predicate} RETURN n.id ORDER BY n.id"
     result = conn.execute("PROFILE " + text, parameters=parameters)
     rows = list(result)
@@ -42,6 +44,11 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
     ) == [[1], [2], [3], [4]]
     assert query(conn, "n.uri ENDS WITH '/file'", indexed=False) == [[2], [3]]
     assert query(conn, "n.uri CONTAINS 'path'", indexed=False) == [[1], [2], [3], [4]]
+    assert query(
+        conn,
+        "n.uri >= '/path/a' AND n.uri < '/path/b' AND n.uri STARTS WITH '/path/a/'",
+        indexed=True,
+    ) == [[2], [3]]
 
     conn.begin_transaction()
     conn.execute("MATCH (n:Doc) WHERE n.id = 1 SET n.uri = '/aborted'")
@@ -49,6 +56,9 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
     conn.execute("CREATE (:Doc {id: 6, uri: '/aborted/new'})")
     assert query(conn, "n.uri STARTS WITH '/aborted'") == [[1], [6]]
     conn.rollback()
+    assert query(conn, "n.uri = '/aborted'") == []
+    assert query(conn, "n.uri = '/aborted/new'") == []
+    assert query(conn, "n.uri = '/path/a/file'") == [[2], [3]]
     assert query(conn, "n.uri STARTS WITH '/aborted'") == []
     assert query(conn, "n.uri STARTS WITH '/path/a'") == [[1], [2], [3]]
 
@@ -56,14 +66,18 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
     conn.execute("MATCH (n:Doc) WHERE n.id = 2 DELETE n")
     conn.execute("CREATE (:Doc {id: 6, uri: '/path/a/new'})")
     assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6]]
+    assert query(conn, "n.uri = '/path/a/file'") == [[3]]
+    assert query(conn, "n.uri = '/path/a/new'") == [[6]]
     conn.close()
     db.close()
 
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()
     assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6]]
+    assert query(conn, "n.uri = '/path/a/file'") == [[3]]
     assert query(conn, "n.uri = '/path/b/moved'") == [[1]]
     conn.execute("CREATE (:Doc {id: 7, uri: '/path/a/reopened'})")
+    assert query(conn, "n.uri = '/path/a/reopened'") == [[7]]
     assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6], [7]]
     conn.execute("DROP INDEX doc_uri")
     assert query(conn, "n.uri STARTS WITH '/path/a'", indexed=False) == [[3], [6], [7]]
@@ -71,7 +85,7 @@ def test_string_index_lifecycle(tmp_path, checkpoint):
     db.close()
 
 
-def test_string_prefix_bytes_and_parameters(tmp_path):
+def test_string_bytes_and_prefix_scan_fallback(tmp_path):
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()
     conn.execute("CREATE NODE TABLE Doc(id INT64, uri STRING, PRIMARY KEY(id))")
@@ -101,7 +115,7 @@ def test_string_prefix_bytes_and_parameters(tmp_path):
     # Explicit EXPLAIN coverage supplements PROFILE assertions in query().
     plan = conn.execute("EXPLAIN MATCH (n:Doc) WHERE n.uri STARTS WITH 'a' RETURN n")
     list(plan)
-    assert "RangeIndexScanOpr" in plan.get_profile_text()
+    assert "RangeIndexScanOpr" not in plan.get_profile_text()
     conn.close()
     db.close()
 

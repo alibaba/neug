@@ -30,7 +30,6 @@
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/list/functions/list_function_utils.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
-#include "neug/compiler/function/string/vector_string_functions.h"
 #include "neug/compiler/main/client_context.h"
 #include "neug/compiler/planner/operator/extend/logical_extend.h"
 #include "neug/compiler/planner/operator/logical_filter.h"
@@ -387,32 +386,6 @@ static bool tryRewriteRangeCompare(const GraphStats& stats, label_t label,
   return rewriteRangeIndexScan(scan, std::move(info));
 }
 
-static bool tryRewriteRangePrefix(const GraphStats& stats, label_t label,
-                                  const PredicateSet& predicates,
-                                  LogicalScanNodeTable& scan) {
-  for (const auto& predicate : predicates.nonEqualityPredicates) {
-    if (predicate->expressionType != ExpressionType::FUNCTION ||
-        predicate->getNumChildren() != 2 ||
-        predicate->constCast<ScalarFunctionExpression>().getFunction().name !=
-            function::StartsWithFunction::name ||
-        !isConstantExpression(predicate->getChild(1))) {
-      continue;
-    }
-    const auto* property = getRangeIndexProperty(*predicate->getChild(0));
-    if (!property || property->getDataType().id() != DataTypeId::kVarchar) {
-      continue;
-    }
-    if (const auto* index =
-            findRangeIndex(stats, label, scan.getAliasName(), *property)) {
-      auto info = makeRangeIndexScanInfo(*index);
-      info->stringPrefix = true;
-      info->predicates.push_back(predicate);
-      return rewriteRangeIndexScan(scan, std::move(info));
-    }
-  }
-  return false;
-}
-
 static bool tryRewriteRangeIndex(main::ClientContext& context,
                                  const PredicateSet& predicates,
                                  LogicalScanNodeTable& scan) {
@@ -436,7 +409,6 @@ static bool tryRewriteRangeIndex(main::ClientContext& context,
   const auto tableID = tableIDs.front();
   return tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
          tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteRangePrefix(*stats, tableID, scanPredicates, scan) ||
          tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan);
 }
 

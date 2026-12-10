@@ -153,8 +153,6 @@ message Scan {
   message RangeIndexScan {
     string index_name = 1;
     repeated common.Expression predicates = 2;
-    // The single predicate carries property/value operands for STARTS WITH.
-    bool string_prefix = 3;
   }
 
   ScanOpt scan_opt = 1;

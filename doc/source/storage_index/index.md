@@ -13,11 +13,12 @@ NeuG currently supports:
 | ---------- | -------- | ------------- |
 | `HNSW` | Approximate nearest-neighbor search over vector properties | [Vector Search](../extensions/vector_search.md) |
 | `FTS` | BM25-ranked full-text search over string properties | [Full-Text Search](../extensions/fts_search.md) |
-| `RANGE` | Equality, membership, ranges, and string prefixes on one node property | [Range Indexes](#range-indexes) |
+| `RANGE` | Equality, membership, and ranges on one numeric or string node property | [Range Indexes](#range-indexes) |
 
 NeuG plans to support the following index type and capabilities in the future:
 
-- Equality, range, and ordered indexes over string and date properties.
+- Equality and range indexes over date properties, and index-backed ordered retrieval.
+- A dedicated string index for prefix, suffix, and substring lookup ([#1295](https://github.com/alibaba/neug/issues/1295)).
 - Composite indexes that index multiple properties together.
 - Result reranking for reordering index candidates using additional scoring criteria.
 
@@ -62,16 +63,16 @@ MATCH (person:Person) WHERE person.age >= 20 AND person.age < 30 RETURN person;
 
 CREATE INDEX doc_uri ON Doc USING RANGE (uri);
 MATCH (n:Doc) WHERE n.uri = '/path/sub1/sub2/file' RETURN n;
-MATCH (n:Doc) WHERE n.uri STARTS WITH '/path/sub1/sub2/' RETURN n;
+MATCH (n:Doc) WHERE n.uri >= '/path/a/' AND n.uri < '/path/b/' RETURN n;
 ```
 
 For a single-label scan, NeuG prefers an indexed `=` or `IN` predicate over
 inequalities. Otherwise, it combines inequalities on one indexed property into
-a range, or uses a string `STARTS WITH` predicate before inequalities. Prefixes
-may be literals or query parameters; matching is case-sensitive and literal
-(punctuation is not interpreted as a regular expression). An empty prefix
-matches every indexed string, including the empty string. `ENDS WITH` and
-`CONTAINS` do not select this index. Other predicates still filter the results.
+a range. String comparisons are case-sensitive and literal. `STARTS WITH`,
+`ENDS WITH`, and `CONTAINS` do not select this index; these predicates still
+execute correctly through ordinary filtering. They can also filter candidates
+selected using a supported equality or range predicate on an indexed property.
+Other predicates still filter the results.
 `OR` expressions are not split into separate index searches, but can filter
 results from a search chosen using another `AND` clause.
 
@@ -96,7 +97,7 @@ derive selectivity. Automatic cost-based selection remains tracked in
 [#1291](https://github.com/alibaba/neug/issues/1291).
 
 `tools/python_bind/benchmarks/string_range_index.py` compares full scans with
-indexed equality, selective/broad URI prefixes, and filtered 16-dimensional
+indexed equality, selective/broad URI ranges, and filtered 16-dimensional
 exact squared-L2 top-K retrieval. It also records build time, update cost, and
 process RSS before/after creation (including allocator overhead). This measures
 scalar candidate generation with exhaustive distance evaluation, not HNSW plan

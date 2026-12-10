@@ -125,9 +125,11 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
     ASSERT_TRUE(
         index.Upsert(vid, IndexValue{0, Value::STRING(values[vid])}).ok());
   }
-  PrefixQueryParams prefix;
-  prefix.prefix = Value::STRING("/path/a");
-  auto count = index.CandidateCount(prefix);
+  RangeQueryParams range;
+  range.lower = Value::STRING("/path/a");
+  range.upper = Value::STRING("/path/b");
+  range.include_upper = false;
+  auto count = index.CandidateCount(range);
   ASSERT_TRUE(count);
   EXPECT_EQ(*count, 5);
   auto snapshot_module = index.Clone();
@@ -135,10 +137,10 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   index.Detach(*checkpoint_, MemoryLevel::kInMemory);
   ASSERT_TRUE(index.Upsert(1, IndexValue{0, Value::STRING("/moved")}).ok());
   ASSERT_TRUE(index.Delete(2).ok());
-  count = index.CandidateCount(prefix);
+  count = index.CandidateCount(range);
   ASSERT_TRUE(count);
   EXPECT_EQ(*count, 3);
-  auto snapshot_count = snapshot.CandidateCount(prefix);
+  auto snapshot_count = snapshot.CandidateCount(range);
   ASSERT_TRUE(snapshot_count);
   EXPECT_EQ(*snapshot_count, 5);
   SingleQueryParams exact;
@@ -156,21 +158,22 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   visibility.InsertVertex(3, 1);
   visibility.InsertVertex(5, 2);
   visibility.InsertVertex(6, 3);
-  prefix.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
-  count = index.CandidateCount(prefix);
+  range.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
+  count = index.CandidateCount(range);
   ASSERT_TRUE(count);
   EXPECT_EQ(*count, 2);
-  prefix.vertex_set.reset();
-  prefix.prefix = Value::STRING(std::string("/path/a\0", 8));
-  count = index.CandidateCount(prefix);
+  range.vertex_set.reset();
+  exact.value = Value::STRING(std::string("/path/a\0file", 12));
+  count = index.CandidateCount(exact);
   ASSERT_TRUE(count);
   EXPECT_EQ(*count, 1);
-  prefix.prefix = Value::STRING("");
-  count = index.CandidateCount(prefix);
+  range.lower.reset();
+  range.upper.reset();
+  count = index.CandidateCount(range);
   ASSERT_TRUE(count);
   EXPECT_EQ(*count, values.size() - 1);
-  prefix.prefix = Value::INT64(1);
-  EXPECT_FALSE(index.Search(prefix));
+  exact.value = Value::INT64(1);
+  EXPECT_FALSE(index.Search(exact));
 }
 
 }  // namespace
