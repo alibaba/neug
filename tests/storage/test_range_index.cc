@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "neug/storages/graph/vertex_table.h"
 #include "neug/storages/index/range_index.h"
 #include "unittest/utils.h"
 
@@ -100,6 +101,76 @@ TEST_F(RangeIndexTest, DetachMigratesBuffersAndReleasesSourceAllocator) {
     ASSERT_EQ(matches->size(), 1);
     EXPECT_EQ(matches->front().vid, vid);
   }
+}
+
+TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "doc_uri";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"uri", Value::STRING("").type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(16, 32);
+  const std::vector<std::string> values = {"",
+                                           "/path/a",
+                                           "/path/a/file",
+                                           "/path/a/file",
+                                           "/path/b",
+                                           std::string("/path/a\0file", 12),
+                                           std::string("/path/a\1file", 12)};
+  for (vid_t vid = 0; vid < values.size(); ++vid) {
+    ASSERT_TRUE(
+        index.Upsert(vid, IndexValue{0, Value::STRING(values[vid])}).ok());
+  }
+  PrefixQueryParams prefix;
+  prefix.prefix = Value::STRING("/path/a");
+  auto count = index.CandidateCount(prefix);
+  ASSERT_TRUE(count);
+  EXPECT_EQ(*count, 5);
+  auto snapshot_module = index.Clone();
+  auto& snapshot = static_cast<RangeIndex&>(*snapshot_module);
+  index.Detach(*checkpoint_, MemoryLevel::kInMemory);
+  ASSERT_TRUE(index.Upsert(1, IndexValue{0, Value::STRING("/moved")}).ok());
+  ASSERT_TRUE(index.Delete(2).ok());
+  count = index.CandidateCount(prefix);
+  ASSERT_TRUE(count);
+  EXPECT_EQ(*count, 3);
+  auto snapshot_count = snapshot.CandidateCount(prefix);
+  ASSERT_TRUE(snapshot_count);
+  EXPECT_EQ(*snapshot_count, 5);
+  SingleQueryParams exact;
+  exact.value = Value::STRING("/path/a/file");
+  auto rows = index.Search(exact);
+  ASSERT_TRUE(rows);
+  ASSERT_EQ(rows->size(), 1);
+  EXPECT_EQ(rows->front().vid, 3);
+  auto exact_count = index.CandidateCount(exact);
+  ASSERT_TRUE(exact_count);
+  EXPECT_EQ(*exact_count, 1);
+  VertexTimestamp visibility;
+  visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  visibility.Init(0, 16);
+  visibility.InsertVertex(3, 1);
+  visibility.InsertVertex(5, 2);
+  visibility.InsertVertex(6, 3);
+  prefix.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
+  count = index.CandidateCount(prefix);
+  ASSERT_TRUE(count);
+  EXPECT_EQ(*count, 2);
+  prefix.vertex_set.reset();
+  prefix.prefix = Value::STRING(std::string("/path/a\0", 8));
+  count = index.CandidateCount(prefix);
+  ASSERT_TRUE(count);
+  EXPECT_EQ(*count, 1);
+  prefix.prefix = Value::STRING("");
+  count = index.CandidateCount(prefix);
+  ASSERT_TRUE(count);
+  EXPECT_EQ(*count, values.size() - 1);
+  prefix.prefix = Value::INT64(1);
+  EXPECT_FALSE(index.Search(prefix));
 }
 
 }  // namespace

@@ -12,6 +12,10 @@ struct SingleQueryParams final : IndexQueryParams {
   Value value;
 };
 
+struct PrefixQueryParams final : IndexQueryParams {
+  Value prefix;
+};
+
 struct RangeQueryParams final : IndexQueryParams {
   std::optional<Value> lower;
   bool include_lower = true;
@@ -38,6 +42,11 @@ class NEUG_API RangeIndex final : public StorageIndex {
   Status Rebind(const IndexBindContext& context) override;
   Status BulkBuild(const VertexSet& vertices) override;
   Status Upsert(vid_t vid, const IndexValue& new_value) override;
+
+  // Exact candidate count for cost-model consumers. Supply vertex_set for
+  // snapshot visibility, as for Search. Visits matching entries (including
+  // tombstones), rather than providing a constant-time estimate.
+  result<size_t> CandidateCount(const IndexQueryParams& params);
 
  protected:
   Status AppendImpl(index_id_t index_id, const IndexValues& values) override;

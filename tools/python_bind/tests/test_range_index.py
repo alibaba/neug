@@ -125,10 +125,12 @@ def test_range_index_rejects_invalid_schema_and_options(tmp_path):
     db = Database(db_path=str(tmp_path), mode="w", checkpoint_on_close=False)
     conn = db.connect()
     conn.execute(
-        "CREATE NODE TABLE Person(id INT64, age INT64, name STRING, PRIMARY KEY(id))"
+        "CREATE NODE TABLE Person(id INT64, age INT64, flag BOOL, PRIMARY KEY(id))"
     )
-    for suffix in ("(name)", "(id, age)", "(age) WITH (unknown = 'value')"):
-        with pytest.raises(RuntimeError, match="one numeric property and no options"):
+    for suffix in ("(flag)", "(id, age)", "(age) WITH (unknown = 'value')"):
+        with pytest.raises(
+            RuntimeError, match="one numeric or STRING property and no options"
+        ):
             conn.execute(f"CREATE INDEX invalid ON Person USING RANGE {suffix}")
     conn.close()
     db.close()

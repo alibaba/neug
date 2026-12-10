@@ -50,6 +50,7 @@ runs:
       python -m pytest -sv tests/test_alter_property.py
       python -m pytest -sv tests/test_ddl.py
       python -m pytest -sv tests/test_query.py
+      python -m pytest -sv tests/test_string_range_index.py
       # Temporarily skip TP service tests on Windows: concurrent updates to
       # the same vertex time out.
       if [[ "$RUNNER_OS" != Windows ]]; then

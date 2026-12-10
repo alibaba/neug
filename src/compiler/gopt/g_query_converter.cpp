@@ -410,7 +410,18 @@ void GQueryConvertor::convertScan(const planner::LogicalScanNodeTable& scan,
   } else if (auto range = scan.getRangeIndexScanInfo()) {
     auto* rangePB = scanPB->mutable_range_index();
     rangePB->set_index_name(range->indexName);
+    rangePB->set_string_prefix(range->stringPrefix);
     for (const auto& predicate : range->predicates) {
+      if (range->stringPrefix) {
+        // Preserve the raw prefix, including punctuation and parameter values.
+        // This descriptor is consumed only by the index scan; the original
+        // STARTS WITH remains as a residual filter.
+        auto* bound = rangePB->add_predicates();
+        bound->MergeFrom(*exprConvertor->convert(*predicate->getChild(0), {}));
+        bound->add_operators()->set_logical(::common::EQ);
+        bound->MergeFrom(*exprConvertor->convert(*predicate->getChild(1), {}));
+        continue;
+      }
       rangePB->mutable_predicates()->AddAllocated(
           exprConvertor->convert(*predicate, {}).release());
     }

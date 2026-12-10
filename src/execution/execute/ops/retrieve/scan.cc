@@ -194,11 +194,13 @@ class RangeIndexScanOpr : public IOperator {
  public:
   RangeIndexScanOpr(
       const Schema& schema, ScanParams params, std::string index_name,
+      bool string_prefix,
       const google::protobuf::RepeatedPtrField<::common::Expression>&
           predicates,
       std::unique_ptr<ExprBase> pred)
       : params_(std::move(params)),
         index_name_(std::move(index_name)),
+        string_prefix_(string_prefix),
         key_type_(
             GetKeyType(schema, params_.tables.front(), predicates.Get(0))),
         pred_(std::move(pred)) {
@@ -358,6 +360,13 @@ class RangeIndexScanOpr : public IOperator {
     };
 
     const auto& first = predicates_.front();
+    if (string_prefix_) {
+      GS_AUTO(value, EvalBound(first, params));
+      PrefixQueryParams prefix;
+      prefix.prefix = std::move(value);
+      RETURN_STATUS_ERROR_IF_NOT_OK(collect(prefix));
+      return matches;
+    }
     if (first.compare == ::common::EQ) {
       GS_AUTO(value, EvalBound(first, params));
       if (!RangeIndex::IsOrdered(value)) {
@@ -432,6 +441,7 @@ class RangeIndexScanOpr : public IOperator {
 
   ScanParams params_;
   std::string index_name_;
+  bool string_prefix_;
   DataTypeId key_type_;
   std::vector<IndexPredicate> predicates_;
   std::unique_ptr<ExprBase> pred_;
@@ -472,7 +482,8 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
     return std::make_pair(
         std::make_unique<RangeIndexScanOpr>(
             schema, std::move(scan_params), range_index.index_name(),
-            range_index.predicates(), std::move(pred)),
+            range_index.string_prefix(), range_index.predicates(),
+            std::move(pred)),
         ret_meta);
   }
 

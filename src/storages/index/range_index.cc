@@ -20,6 +20,7 @@ bool RangeIndex::SupportsType(DataTypeId type) {
 #define RANGE_NUMERIC_CASE(type_id, cpp_type) case DataTypeId::type_id:
     FOR_EACH_NUMERIC_DATA_TYPE(RANGE_NUMERIC_CASE)
 #undef RANGE_NUMERIC_CASE
+  case DataTypeId::kVarchar:
     return true;
   default:
     return false;
@@ -44,8 +45,9 @@ Status RangeIndex::Init(std::unique_ptr<IndexMeta> meta,
   if (!meta || meta->schema.columns.size() != 1 ||
       !SupportsType(meta->schema.columns.front().property_type.id()) ||
       !meta->options.empty()) {
-    return Status(StatusCode::ERR_INVALID_ARGUMENT,
-                  "RANGE index requires one numeric property and no options");
+    return Status(
+        StatusCode::ERR_INVALID_ARGUMENT,
+        "RANGE index requires one numeric or STRING property and no options");
   }
   return StorageIndex::Init(std::move(meta), std::move(accessor));
 }
@@ -166,7 +168,27 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     const IndexQueryParams& params) {
   const auto& type = meta_->schema.columns.front().property_type;
   std::vector<index_id_t> ids;
-  if (const auto* single = dynamic_cast<const SingleQueryParams*>(&params)) {
+  if (const auto* prefix = dynamic_cast<const PrefixQueryParams*>(&params)) {
+    if (prefix->prefix.IsNull()) {
+      return std::vector<SearchCandidate>{};
+    }
+    if (type.id() != DataTypeId::kVarchar || prefix->prefix.type() != type) {
+      RETURN_STATUS_ERROR(
+          StatusCode::ERR_INVALID_ARGUMENT,
+          "RANGE index prefix requires a STRING property and value");
+    }
+    art::ARTArenaAllocator arena;
+    auto key = art::ARTKey::CreateKey(arena, prefix->prefix);
+    // String keys escape embedded zero/one bytes and end in a terminator.
+    // Remove only the terminator so the cursor matches every extension.
+    --key.len;
+    auto session = tree_->OpenRead();
+    auto cursor = session.ScanPrefix(key);
+    while (auto entry = cursor.Next()) {
+      ids.push_back(entry->value);
+    }
+  } else if (const auto* single =
+                 dynamic_cast<const SingleQueryParams*>(&params)) {
     if (!IsOrdered(single->value)) {
       return std::vector<SearchCandidate>{};
     }
@@ -202,6 +224,11 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     }
   }
   return candidates;
+}
+
+result<size_t> RangeIndex::CandidateCount(const IndexQueryParams& params) {
+  GS_AUTO(matches, Search(params));
+  return matches.size();
 }
 
 NEUG_REGISTER_MODULE(RangeIndex);

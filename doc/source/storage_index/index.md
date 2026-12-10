@@ -13,7 +13,7 @@ NeuG currently supports:
 | ---------- | -------- | ------------- |
 | `HNSW` | Approximate nearest-neighbor search over vector properties | [Vector Search](../extensions/vector_search.md) |
 | `FTS` | BM25-ranked full-text search over string properties | [Full-Text Search](../extensions/fts_search.md) |
-| `RANGE` | Equality, membership, and range comparisons on one numeric node property | [Range Indexes](#range-indexes) |
+| `RANGE` | Equality, membership, ranges, and string prefixes on one node property | [Range Indexes](#range-indexes) |
 
 NeuG plans to support the following index type and capabilities in the future:
 
@@ -50,8 +50,8 @@ and deletes maintain the index together with the underlying graph data.
 
 ## Range Indexes
 
-`RANGE` is a built-in index for one numeric node property (`INT32`, `INT64`,
-`UINT32`, `UINT64`, `FLOAT`, or `DOUBLE`). It takes no options.
+`RANGE` is a built-in ART index for one numeric or string node property (`INT32`,
+`INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE`, or `STRING`). It takes no options.
 
 ```cypher
 CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
@@ -59,13 +59,21 @@ CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
 MATCH (person:Person) WHERE person.age = 20 RETURN person;
 MATCH (person:Person) WHERE person.age IN [20, 25, 30] RETURN person;
 MATCH (person:Person) WHERE person.age >= 20 AND person.age < 30 RETURN person;
+
+CREATE INDEX doc_uri ON Doc USING RANGE (uri);
+MATCH (n:Doc) WHERE n.uri = '/path/sub1/sub2/file' RETURN n;
+MATCH (n:Doc) WHERE n.uri STARTS WITH '/path/sub1/sub2/' RETURN n;
 ```
 
 For a single-label scan, NeuG prefers an indexed `=` or `IN` predicate over
 inequalities. Otherwise, it combines inequalities on one indexed property into
-a range. Other predicates still filter the results. `OR` expressions are not
-split into separate index searches, but can filter results from a search chosen
-using another `AND` clause.
+a range, or uses a string `STARTS WITH` predicate before inequalities. Prefixes
+may be literals or query parameters; matching is case-sensitive and literal
+(punctuation is not interpreted as a regular expression). An empty prefix
+matches every indexed string, including the empty string. `ENDS WITH` and
+`CONTAINS` do not select this index. Other predicates still filter the results.
+`OR` expressions are not split into separate index searches, but can filter
+results from a search chosen using another `AND` clause.
 
 Range indexes are best suited to equality, `IN`, and highly selective range
 queries. NeuG currently selects an eligible range index without estimating how
@@ -75,6 +83,24 @@ that match a large portion of the table can be slower than a full table scan.
 Missing numeric properties use NeuG's default value of zero and are indexed as
 zero. For example, `person.age = 0` also matches nodes created without an `age`
 value.
+
+Missing string properties use the empty string, so they match `uri = ''` and
+`uri STARTS WITH ''`.
+
+The C++ `RangeIndex::CandidateCount` API derives the exact visible candidate
+cardinality using the same lookup and ID/visibility filtering as search. Callers
+must supply the query snapshot's `vertex_set` to exclude invisible inserts.
+It visits matching entries, including tombstones, rather than returning a
+constant-time statistic. Divide the count by the visible table cardinality to
+derive selectivity. Automatic cost-based selection remains tracked in
+[#1291](https://github.com/alibaba/neug/issues/1291).
+
+`tools/python_bind/benchmarks/string_range_index.py` compares full scans with
+indexed equality, selective/broad URI prefixes, and filtered 16-dimensional
+exact squared-L2 top-K retrieval. It also records build time, update cost, and
+process RSS before/after creation (including allocator overhead). This measures
+scalar candidate generation with exhaustive distance evaluation, not HNSW plan
+selection.
 
 ## Drop an Index
 
