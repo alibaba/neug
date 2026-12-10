@@ -50,7 +50,7 @@ xcrun vtool -show-build "$library" | awk -v p="$platform" '$1 == "platform" && $
 xcrun nm -gjU "$library" > "$build/exported-symbols.txt"
 while read -r symbol; do
   grep -Fxq "_$symbol" "$build/exported-symbols.txt" || fail "iOS 库缺少 C 接口：$symbol"
-done < <(sed -n 's/^[[:space:]]*\(neug_[a-z0-9_]*\);$/\1/p' "$repo/src/c_api/android.exports.map")
+done < "$build/src/c_api.symbols"
 xcrun otool -L "$library" > "$build/dependencies.txt"
 awk 'NR > 2 && $1 !~ "^(/usr/lib/|/System/Library/)" { print "意外的动态库依赖：" $1; error = 1 } END { exit error }' "$build/dependencies.txt"
 python3 "$repo/tools/dart_bind/tool/stage_library.py" "ios_arm64_$target" "$library"

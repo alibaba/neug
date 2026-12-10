@@ -13,7 +13,7 @@ The default target is Android ARM64 with minimum API level 24. Set `ANDROID_ABI=
 
 Android 脚本保留查询编译器、C API、存储和事务，默认通过 `"-DBUILD_EXTENSIONS=gds;fts"` 把图算法 GDS 和全文检索 FTS 编入 `libneug.so`。打开数据库后可以直接调用图算法或创建全文索引，已有的 `LOAD gds` 和 `LOAD fts` 语句也可以继续使用。FTS 自带 SQLite FTS5 和结巴分词词典。中文字段可在建索引时选择 `WITH (tokenizer = 'jieba')`。桌面端仍按原方式构建动态扩展。Android 脚本关闭 Python 和 Node.js 绑定、HTTP 服务、mimalloc、示例和常规测试目标，保留 protobuf。
 
-The Android build uses `ANDROID_STL=c++_static` and exports only the C API functions listed in `src/c_api/android.exports.map`. Update the manifest when those declarations change.
+The Android build uses `ANDROID_STL=c++_static` and exports only the functions declared in `include/neug/c/neug.h`. CMake regenerates the export list when the header changes.
 
 If a host protoc matching the repository's protobuf version is already available, skip the first step:
 

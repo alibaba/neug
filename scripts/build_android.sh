@@ -82,7 +82,7 @@ library="$build_dir/src/libneug.so"
 "$toolchain/bin/llvm-nm" --dynamic --defined-only "$library" > "$build_dir/symbols.txt"
 # Exports must match the manifest exactly, with no missing C APIs or exposed C++ runtime symbols.
 diff -u \
-  <(sed -n 's/^[[:space:]]*\(neug_[a-z0-9_]*\);$/\1/p' "$repo_root/src/c_api/android.exports.map" | LC_ALL=C sort) \
+  <(LC_ALL=C sort "$build_dir/src/c_api.symbols") \
   <(awk '{print $NF}' "$build_dir/symbols.txt" | LC_ALL=C sort) \
   || fail "Exported symbols do not match the C API manifest; see $build_dir/symbols.txt"
 while IFS= read -r dependency; do

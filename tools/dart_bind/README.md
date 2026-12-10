@@ -1,20 +1,46 @@
-This directory contains the NeuG Dart SDK, the database interface for Dart and Flutter applications. Applications can open databases, execute queries, and read results without managing C pointers or native memory themselves.
+# NeuG mobile SDK for Flutter
 
-The call path is **application → Dart SDK → C API → NeuG database engine**. Flutter handles the UI, NeuG handles queries and storage, and this package connects them.
+Flutter apps use this Dart SDK to query NeuG through its public C API. The release archive includes native libraries for Android
+ARM64 and x86_64 (API 24+), and for ARM64 iPhones and iOS simulators (iOS 15+). The Flutter build hook selects the matching library. The libraries
+include full-text search (FTS) and graph algorithms (GDS).
 
-The Dart SDK has been tested on macOS, on an Android ARM64 emulator, and on an iPhone simulator. The [Android build guide](../../scripts/README.android.md) covers cross-compilation and emulator testing. The [mobile quickstart](../../doc/source/reference/dart_api/index.md) shows how to build both platforms, create a standalone Flutter app, and verify transactional writes, Chinese full-text search, and breadth-first search after reopening the database. The iPhone device library has been built and checked for the expected platform and C API exports. Physical-device runtime testing is pending.
+## Run the example
 
-Add the SDK to the Flutter application's `pubspec.yaml`, adjusting the path to match your directory layout:
+**From source:** Follow the [mobile quickstart](https://github.com/alibaba/neug/blob/main/doc/source/reference/dart_api/index.md) to build and stage the library for your device. Then run the example commands below from `tools/dart_bind/`.
+
+**From a release:** Download the mobile archive and its adjacent SHA256 file from the same NeuG
+release. From the download directory, check the archive before extracting it:
+
+```sh
+shasum -a 256 -c neug-dart-sdk-*-mobile.tar.gz.sha256
+```
+
+After extracting the archive or staging a source build, start an Android emulator in Android Studio or an iPhone simulator in Xcode. From the SDK directory, run:
+
+```sh
+bash example/create_mobile_demo.sh ../neug_mobile_demo
+cd ../neug_mobile_demo
+flutter devices
+```
+
+Run `flutter run -d <device-id>` using the ID listed by `flutter devices`, for example `emulator-5554`. With Flutter 3.47.2, the example writes two photo descriptions, reopens the database and displays:
+
+```text
+灯塔: 海边有一座红色灯塔
+BFS: 0, 1
+```
+
+## Use NeuG in your app
+
+Use Dart 3.10+ and Flutter 3.38+ for automatic native-library bundling. Set the Android minimum SDK to 24 or the iOS deployment target to 15. Add the SDK directory as a path dependency in your app's `pubspec.yaml`:
 
 ```yaml
 dependencies:
   neug:
-    path: ../neug/tools/dart_bind
+    path: ../your-extracted-sdk-directory
 ```
 
-Run `flutter pub get` in the application directory, then import `package:neug/neug.dart`. The SDK requires Dart 3.10 or later. Flutter applications require Flutter 3.38 or later for automatic native-library bundling.
-
-Stage the native library for the app's target as described in the mobile quickstart. Flutter bundles the matching library from `native/` when it builds the app.
+Run `flutter pub get` in the app directory, then pass a writable directory to `NeugDatabase.open()`.
 
 ```dart
 import 'package:neug/neug.dart';
@@ -33,8 +59,6 @@ Future<void> readExample(String appDatabaseDirectory) async {
 }
 ```
 
-For persistent storage, pass a writable database directory to `open()`. Reads and writes both use `query()`. Use `db.transaction((tx) async { ... })` for grouped writes and call `tx.query()` inside the callback. The SDK commits when the callback succeeds and rolls back if it throws.
+Use `query()` for reads and writes. A `transaction()` callback commits on success and rolls back if it throws. Database operations run in a background isolate. Failed queries throw a `NeugException` with the engine's error code and message. [Mobile example](example/mobile_smoke.dart)
 
-Database operations run in a background isolate. Failed queries throw `NeugException`, which carries the engine's error code and message.
-
-The [runnable example](example/main.dart) creates a table, writes in a transaction, and reads the record back. The [development guide](DEVELOPMENT.md) covers parameter and result types, error handling, and binding maintenance.
+For host testing, parameter and result types, or regenerating the C bindings, see the [development guide](https://github.com/alibaba/neug/blob/main/tools/dart_bind/DEVELOPMENT.md).

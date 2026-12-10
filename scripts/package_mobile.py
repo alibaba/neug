@@ -59,7 +59,7 @@ def payload(native):
         "pubspec.yaml": SDK / "pubspec.yaml",
         "LICENSE": ROOT / "LICENSE",
         "NOTICE.txt": ROOT / "NOTICE.txt",
-        "README.md": SDK / "README.release.md",
+        "README.md": SDK / "README.md",
         "example/create_mobile_demo.sh": SDK / "example/create_mobile_demo.sh",
         "example/mobile_smoke.dart": SDK / "example/mobile_smoke.dart",
     }
