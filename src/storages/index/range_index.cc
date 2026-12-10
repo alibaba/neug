@@ -206,11 +206,6 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
   return candidates;
 }
 
-result<size_t> RangeIndex::CandidateCount(const IndexQueryParams& params) {
-  GS_AUTO(matches, Search(params));
-  return matches.size();
-}
-
 NEUG_REGISTER_MODULE(RangeIndex);
 
 }  // namespace neug

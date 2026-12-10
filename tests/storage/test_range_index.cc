@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -129,29 +130,32 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   range.lower = Value::STRING("/path/a");
   range.upper = Value::STRING("/path/b");
   range.include_upper = false;
-  auto count = index.CandidateCount(range);
-  ASSERT_TRUE(count);
-  EXPECT_EQ(*count, 5);
+  const auto check_matches = [](RangeIndex& target,
+                                const IndexQueryParams& params,
+                                const std::vector<vid_t>& expected) {
+    auto matches = target.Search(params);
+    ASSERT_TRUE(matches);
+    std::vector<vid_t> actual;
+    for (const auto& match : *matches) {
+      actual.push_back(match.vid);
+    }
+    std::sort(actual.begin(), actual.end());
+    EXPECT_EQ(actual, expected);
+  };
+  check_matches(index, range, {1, 2, 3, 5, 6});
   auto snapshot_module = index.Clone();
   auto& snapshot = static_cast<RangeIndex&>(*snapshot_module);
   index.Detach(*checkpoint_, MemoryLevel::kInMemory);
   ASSERT_TRUE(index.Upsert(1, IndexValue{0, Value::STRING("/moved")}).ok());
   ASSERT_TRUE(index.Delete(2).ok());
-  count = index.CandidateCount(range);
-  ASSERT_TRUE(count);
-  EXPECT_EQ(*count, 3);
-  auto snapshot_count = snapshot.CandidateCount(range);
-  ASSERT_TRUE(snapshot_count);
-  EXPECT_EQ(*snapshot_count, 5);
+  check_matches(index, range, {3, 5, 6});
+  check_matches(snapshot, range, {1, 2, 3, 5, 6});
   SingleQueryParams exact;
   exact.value = Value::STRING("/path/a/file");
   auto rows = index.Search(exact);
   ASSERT_TRUE(rows);
   ASSERT_EQ(rows->size(), 1);
   EXPECT_EQ(rows->front().vid, 3);
-  auto exact_count = index.CandidateCount(exact);
-  ASSERT_TRUE(exact_count);
-  EXPECT_EQ(*exact_count, 1);
   VertexTimestamp visibility;
   visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
   visibility.Init(0, 16);
@@ -159,19 +163,13 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   visibility.InsertVertex(5, 2);
   visibility.InsertVertex(6, 3);
   range.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
-  count = index.CandidateCount(range);
-  ASSERT_TRUE(count);
-  EXPECT_EQ(*count, 2);
+  check_matches(index, range, {3, 5});
   range.vertex_set.reset();
   exact.value = Value::STRING(std::string("/path/a\0file", 12));
-  count = index.CandidateCount(exact);
-  ASSERT_TRUE(count);
-  EXPECT_EQ(*count, 1);
+  check_matches(index, exact, {5});
   range.lower.reset();
   range.upper.reset();
-  count = index.CandidateCount(range);
-  ASSERT_TRUE(count);
-  EXPECT_EQ(*count, values.size() - 1);
+  check_matches(index, range, {0, 1, 3, 4, 5, 6});
   exact.value = Value::INT64(1);
   EXPECT_FALSE(index.Search(exact));
 }
