@@ -1,0 +1,123 @@
+name: Mobile SDK tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mobile.yml'
+      - 'tools/dart_bind/**'
+      - 'tests/mobile/**'
+      - 'tests/c_api/smoke.c'
+      - 'scripts/build_android.sh'
+      - 'scripts/build_ios.sh'
+      - 'CMakeLists.txt'
+      - 'NEUG_VERSION'
+      - 'cmake/**'
+      - 'include/**'
+      - 'src/**'
+      - 'proto/**'
+      - 'tools/CMakeLists.txt'
+      - 'tools/utils/**'
+      - 'extension/CMakeLists.txt'
+      - 'extension/fts/**'
+      - 'extension/gds/**'
+      - '.gitmodules'
+      - 'third_party/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      archive:
+        description: Test the extracted SDK from this run instead of building from source.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-tests-${{ github.ref }}-${{ inputs.archive || 'source' }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: ${{ matrix.platform }} Flutter integration
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            runner: ubuntu-24.04
+          - platform: iOS
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: ${{ inputs.archive && 'false' || 'recursive' }}
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          cache: true
+
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK components
+        if: runner.os == 'Linux'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-36"'
+
+      - name: Build Android x86_64 library
+        if: runner.os == 'Linux' && !inputs.archive
+        env:
+          ANDROID_ABI: x86_64
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android.sh
+
+      - name: Build iPhone simulator library
+        if: runner.os == 'macOS' && !inputs.archive
+        run: bash scripts/build_ios.sh simulator
+
+      - uses: actions/download-artifact@v4
+        if: inputs.archive
+        with:
+          name: ${{ inputs.archive }}
+          path: ${{ runner.temp }}/mobile-dist
+
+      - name: Validate and select the unpacked SDK
+        if: inputs.archive
+        run: |
+          python3 scripts/package_mobile.py verify --directory "$RUNNER_TEMP/mobile-dist" \
+            --extract-to "$RUNNER_TEMP/sdk" --commit "$(git rev-parse HEAD)"
+          echo "NEUG_DART_SDK=$RUNNER_TEMP/sdk/neug-dart-sdk-$(cat NEUG_VERSION)-mobile" >> "$GITHUB_ENV"
+
+      - name: Prepare the public Flutter example and its integration tests
+        run: bash tests/mobile/prepare.sh "$RUNNER_TEMP/neug_mobile_demo"
+
+      - name: Enable Android emulator acceleration
+        if: runner.os == 'Linux'
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Test on Android
+        if: runner.os == 'Linux'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          emulator-port: 5554
+          working-directory: ${{ runner.temp }}/neug_mobile_demo
+          script: flutter test --no-pub integration_test/neug_mobile_test.dart -d emulator-5554 --reporter expanded
+
+      - name: Test on iPhone
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}/neug_mobile_demo
+        run: |
+          device_id=$(xcrun simctl list devices available --json | jq -er \
+            'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
+          xcrun simctl bootstatus "$device_id" -b
+          flutter test --no-pub integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded

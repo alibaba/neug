@@ -40,6 +40,11 @@ void main() {
       'simulator',
     );
     expect(() => select('android', architecture: 'x64'), throwsStateError);
+    await prepare('android_x64', 'libneug.so', 'android x64');
+    expect(
+      File.fromUri(select('android', architecture: 'x64')).readAsStringSync(),
+      'android x64',
+    );
     expect(() => select('ios'), throwsArgumentError);
     expect(() => select('windows'), throwsUnsupportedError);
     expect(

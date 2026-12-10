@@ -367,6 +367,43 @@ jobs:
           --platforms "$C_API_PLATFORMS" --directory c-api-assets \
           --commit "$(git rev-parse HEAD)"
 
+  publish_mobile:
+    name: Publish Mobile SDK
+    needs: [ci-plan, resolve-reuse, package]
+    if: >-
+      !cancelled() && needs.ci-plan.result == 'success' &&
+      github.repository == 'alibaba/neug' &&
+      github.event_name == 'release' && github.event.action == 'published' &&
+      (needs.package.result == 'success' || needs.package.result == 'skipped')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - uses: actions/download-artifact@v4
+      with:
+        name: mobile-sdk-${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
+        path: mobile-assets
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        run-id: ${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
+    - name: Publish and check public downloads
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        python scripts/package_mobile.py publish --directory mobile-assets \
+          --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$(git rev-parse HEAD)"
+        archive="neug-dart-sdk-$(cat NEUG_VERSION)-mobile.tar.gz"
+        for asset in "$archive" "$archive.sha256"; do
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset" -o "$RUNNER_TEMP/$asset"
+          cmp "mobile-assets/$asset" "$RUNNER_TEMP/$asset"
+        done
+
   publish_crate:
     name: Publish Rust Crate
     needs: publish_c_api
@@ -418,7 +455,7 @@ jobs:
           --registry crates-io --locked --no-verify
 
   verify_published:
-    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api, publish_crate]
+    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api, publish_mobile, publish_crate]
     if: >-
       !cancelled() &&
       (needs.package.result == 'success' || needs.package.result == 'skipped') &&
@@ -426,6 +463,7 @@ jobs:
       needs.publish_npm.result == 'success' &&
       needs.publish_extension.result == 'success' &&
       needs.publish_java.result == 'success' &&
+      needs.publish_mobile.result == 'success' &&
       needs.publish_c_api.result == 'success' &&
       needs.publish_crate.result == 'success'
     uses: ./.github/workflows/verify-published.yml
@@ -445,6 +483,7 @@ jobs:
       - publish_extension
       - publish_java
       - publish_c_api
+      - publish_mobile
       - publish_crate
       - verify_published
     runs-on: ubuntu-22.04
@@ -475,6 +514,7 @@ jobs:
         STATUS_NPM="${{ needs.publish_npm.result }}"
         STATUS_EXTENSION="${{ needs.publish_extension.result }}"
         STATUS_JAVA="${{ needs.publish_java.result }}"
+        STATUS_MOBILE="${{ needs.publish_mobile.result }}"
         STATUS_C_API="${{ needs.publish_c_api.result }}"
         STATUS_CRATE="${{ needs.publish_crate.result }}"
         STATUS_VERIFY="${{ needs.verify_published.result }}"
@@ -495,7 +535,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **mobile SDK**: ${STATUS_MOBILE}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

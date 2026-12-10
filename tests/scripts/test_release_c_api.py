@@ -178,8 +178,18 @@ class ReleaseChecks(unittest.TestCase):
             resolve_reuse.is_complete(names, self.platforms, True, self.platforms)
         )
         names.extend(f"c-api-{platform}-123" for platform in self.platforms)
+        required = "mobile-sdk-123"
+        names.append("mobile-sdk-999")
+        self.assertFalse(
+            resolve_reuse.is_complete(
+                names, self.platforms, True, self.platforms, required
+            )
+        )
+        names.append(required)
         self.assertTrue(
-            resolve_reuse.is_complete(names, self.platforms, True, self.platforms)
+            resolve_reuse.is_complete(
+                names, self.platforms, True, self.platforms, required
+            )
         )
 
 

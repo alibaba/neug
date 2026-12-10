@@ -93,6 +93,35 @@ dart analyze
 dart test
 ```
 
-The SDK is currently consumed from repository source and is not published to pub.dev. `native/`, build caches, and the dependency lockfile are excluded from Git. Maintainers must provide matching native libraries with the SDK when distributing it.
+### Package the mobile SDK
 
-When distributing the SDK directory on its own, copy the repository's [LICENSE](../../LICENSE) into the distribution as a regular `LICENSE` file. The source checkout uses a relative symbolic link. If Git checks out symlinks as plain text on your build host, use the full license file there as well.
+After staging the four mobile targets, run `python3 scripts/package_mobile.py build`
+from the NeuG root. The archive and SHA256 file are in `build/mobile-dist/`.
+To test the archive, run `python3 scripts/package_mobile.py verify --extract-to /path/to/new-directory`
+and set `NEUG_DART_SDK` to the extracted package directory before running the tests below.
+
+The **Package mobile SDK** workflow supports manual dry runs. Full package runs
+build the SDK and exercise the extracted archive on both simulators. The release
+workflow publishes those verified files to GitHub Releases. The package uses
+the NeuG release version and a regular copy of the repository license.
+
+### Run the mobile integration tests
+
+Build and stage the native library for your emulator or simulator using the
+[mobile quickstart](../../doc/source/reference/dart_api/index.md). From the NeuG
+repository root, prepare a fresh copy of the example with the Flutter integration
+test dependency, then run both tests on the device shown by `flutter devices`.
+
+```sh
+bash tests/mobile/prepare.sh ../neug_mobile_test
+cd ../neug_mobile_test
+flutter devices
+device_id='replace-with-the-id-from-flutter-devices'
+flutter test integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded
+```
+
+The first test starts the documented app and checks its FTS and BFS output after
+reopening the database. The second cancels a transaction after a write, then
+queries the same database to verify that only the committed record remains.
+The **Mobile SDK tests** workflow runs both cases on an Android x86_64 emulator
+and an ARM64 iPhone simulator for relevant pull requests and manual runs.

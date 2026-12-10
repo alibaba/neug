@@ -91,11 +91,15 @@ def gh(*args):
 
 def publish(directory, repo, tag, platforms, commit):
     files = validate_packages(directory, tag, platforms, commit)
+    publish_files(files, repo, tag)
+
+
+def publish_files(files, repo, tag):
     release = json.loads(
         gh("release", "view", tag, "--repo", repo, "--json", "assets,isDraft")
     )
     if release["isDraft"]:
-        raise RuntimeError("Only an already-published release can receive C API assets")
+        raise RuntimeError("Only an already-published release can receive assets")
     existing = {asset["name"] for asset in release["assets"]}
     missing = []
     # Reruns may complete a partial upload, but must never replace a different
@@ -122,7 +126,7 @@ def publish(directory, repo, tag, platforms, commit):
                 )
     if missing:
         gh("release", "upload", tag, *missing, "--repo", repo)
-    print(f"Published {len(files)} C API assets for {repo} {tag}")
+    print(f"Published {len(files)} assets for {repo} {tag}")
 
 
 def public_release(repo, version):

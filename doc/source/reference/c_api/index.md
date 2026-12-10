@@ -5,6 +5,8 @@ The C API embeds NeuG in a C or C++ process. Other languages can use the same sh
 For Rust, the [NeuG crate](../rust_api/index.md)
 provides safe embedded bindings to the prebuilt Lite C SDK.
 
+For Flutter apps on Android and iOS, follow the [Dart SDK mobile quickstart](../dart_api/index.md).
+
 | Reference | What it covers |
 | --- | --- |
 | [Database](database.md) | Open and configure a temporary or persistent database, create a connection, and close the database. |

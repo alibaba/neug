@@ -1,0 +1,70 @@
+name: Package mobile SDK
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: android_arm64, runner: ubuntu-24.04, abi: arm64-v8a}
+          - {target: android_x64, runner: ubuntu-24.04, abi: x86_64}
+          - {target: ios_arm64_device, runner: macos-26, sdk: device}
+          - {target: ios_arm64_simulator, runner: macos-26, sdk: simulator}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build Android library
+        if: runner.os == 'Linux'
+        env:
+          ANDROID_ABI: ${{ matrix.abi }}
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android.sh
+      - name: Build iOS library
+        if: runner.os == 'macOS'
+        run: bash scripts/build_ios.sh ${{ matrix.sdk }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: tools/dart_bind/native/${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  assemble:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{android_arm64,android_x64,ios_arm64_device,ios_arm64_simulator}'
+          path: ${{ runner.temp }}/native
+      - run: python3 -m unittest discover -s tests/scripts -p test_package_mobile.py
+      - run: python3 scripts/package_mobile.py build --native "$RUNNER_TEMP/native"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-sdk-${{ github.run_id }}
+          path: build/mobile-dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  verify:
+    needs: assemble
+    uses: ./.github/workflows/mobile.yml
+    with:
+      archive: mobile-sdk-${{ github.run_id }}

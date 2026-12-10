@@ -431,6 +431,11 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
+  mobile:
+    needs: initialize
+    if: ${{ !inputs.c_api_only && (inputs.platforms || 'all') == 'all' }}
+    uses: ./.github/workflows/package-mobile.yml
+
   c-api:
     needs: initialize
     if: fromJSON(needs.initialize.outputs.plan).c_api_matrix[0] != null
@@ -531,7 +536,7 @@ jobs:
   # ========================================
   complete:
     if: always()
-    needs: [version-check, initialize, linux_wheel, linux-npm, macos, windows, java, npm-main, c-api, verify]
+    needs: [version-check, initialize, linux_wheel, linux-npm, macos, windows, java, npm-main, c-api, mobile, verify]
     runs-on: ubuntu-22.04
     steps:
 
@@ -539,6 +544,7 @@ jobs:
       env:
         RESULTS: ${{ toJSON(needs) }}
         C_API_ONLY: ${{ inputs.c_api_only || false }}
+        REQUIRE_MOBILE: ${{ !inputs.c_api_only && (inputs.platforms || 'all') == 'all' }}
       run: |
         python3 - <<'PYCODE'
         import json, os
@@ -547,6 +553,8 @@ jobs:
             summary.write('## Package result\n```json\n' + json.dumps(results, indent=2) + '\n```\n')
         assert results['initialize']['result'] == 'success', results
         assert results['verify']['result'] == 'success', results
+        if os.environ['REQUIRE_MOBILE'] == 'true':
+            assert results['mobile']['result'] == 'success', results
         if os.environ['C_API_ONLY'] == 'true':
             assert results['c-api']['result'] == 'success', 'No supported C API platform was built'
         assert all(job['result'] in ('success', 'skipped') for job in results.values()), results
@@ -576,6 +584,7 @@ jobs:
         STATUS_WINDOWS="${{ needs.windows.result }}"
         STATUS_JAVA="${{ needs.java.result }}"
         STATUS_NPM_MAIN="${{ needs.npm-main.result }}"
+        STATUS_MOBILE="${{ needs.mobile.result }}"
         STATUS_C_API="${{ needs.c-api.result }}"
         STATUS_VERIFY="${{ needs.verify.result }}"
         # A package run passes unless a stage actually failed or was cancelled;
@@ -593,7 +602,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-npm**: ${STATUS_LINUX_NPM}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **npm-main**: ${STATUS_NPM_MAIN}\\n- **c-api**: ${STATUS_C_API}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-npm**: ${STATUS_LINUX_NPM}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **npm-main**: ${STATUS_NPM_MAIN}\\n- **c-api**: ${STATUS_C_API}\\n- **mobile SDK**: ${STATUS_MOBILE}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

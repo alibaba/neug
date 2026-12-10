@@ -43,7 +43,9 @@ def wheel_prefix(platform):
     return f"wheels-{platform}-"
 
 
-def is_complete(names, platforms, verify_java, c_api_platforms=()):
+def is_complete(
+    names, platforms, verify_java, c_api_platforms=(), mobile_artifact=None
+):
     """True when a run's artifacts cover every part of the release plan."""
 
     def has(prefix):
@@ -52,6 +54,7 @@ def is_complete(names, platforms, verify_java, c_api_platforms=()):
     return (
         all(has(wheel_prefix(p)) for p in platforms)
         and all(has(f"c-api-{p}-") for p in c_api_platforms)
+        and (mobile_artifact is None or mobile_artifact in names)
         and has("nodejs-main-")
         and all(has(f"nodejs-{p}-") for p in platforms)
         and all(has(f"extension-packages-{p}-") for p in platforms)
@@ -132,7 +135,9 @@ def find_reusable_run():
             if not a.get("expired")
         ]
         names = [a["name"] for a in artifacts]
-        if not is_complete(names, platforms, verify_java, c_api_platforms):
+        if not is_complete(
+            names, platforms, verify_java, c_api_platforms, f"mobile-sdk-{run_id}"
+        ):
             continue
         # Artifact names carry no Python version, so a dry-run dispatched with a
         # narrowed python_versions still looks complete by name. Require the

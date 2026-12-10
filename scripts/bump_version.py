@@ -85,6 +85,7 @@ MANAGED_FILES = {
         "tools/java_driver/pom.xml",
         "tools/java_driver/README.md",
     ],
+    "dart": ["tools/dart_bind/pubspec.yaml"],
     "rust": [
         "tools/rust_bind/neug/Cargo.toml",
     ],
@@ -247,6 +248,7 @@ VERSION_CAPTURE_RE = {
     "tools/java_driver/README.md": re.compile(
         rf"<version>{_V}(?:-SNAPSHOT)?</version>"
     ),
+    "tools/dart_bind/pubspec.yaml": re.compile(rf"^version: {_V}$", re.M),
     "tools/rust_bind/neug/Cargo.toml": re.compile(rf"^version = \"{_V}\"", re.M),
     # The help examples pass a bare version (`--version X.Y.Z`): the script
     # reads VERSION verbatim and hard-adds the `v` when building the OSS path
