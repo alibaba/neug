@@ -3,7 +3,9 @@
 
 The project version is NOT single-sourced: NEUG_VERSION is only consumed by
 include/neug/version.h.in, while ~12 other files hardcode the same string.
-This script keeps them in sync.
+This script keeps them in sync. The Rust crate is versioned separately in
+neug-ai/neug-rust. After updating that crate, pin its merged commit in
+.github/rust-sdk-revision in the core release PR.
 
 Usage:
   python3 scripts/bump_version.py X.Y.Z     # bump NEUG_VERSION -> X.Y.Z
@@ -84,9 +86,6 @@ MANAGED_FILES = {
         # preserves the -SNAPSHOT suffix.
         "tools/java_driver/pom.xml",
         "tools/java_driver/README.md",
-    ],
-    "rust": [
-        "tools/rust_bind/neug/Cargo.toml",
     ],
     "scripts": [
         "scripts/build_and_upload_extensions.sh",
@@ -247,7 +246,6 @@ VERSION_CAPTURE_RE = {
     "tools/java_driver/README.md": re.compile(
         rf"<version>{_V}(?:-SNAPSHOT)?</version>"
     ),
-    "tools/rust_bind/neug/Cargo.toml": re.compile(rf"^version = \"{_V}\"", re.M),
     # The help examples pass a bare version (`--version X.Y.Z`): the script
     # reads VERSION verbatim and hard-adds the `v` when building the OSS path
     # (neug/extensions/v{version}/), so `--version vX.Y.Z` would double the v.

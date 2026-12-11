@@ -1,10 +1,13 @@
 name: NeuG Test (Lite)
 
 on:
-  # Rust tests use the same Lite build as the native tests, including on Rust-only PRs.
   pull_request:
     paths:
-      - 'tools/rust_bind/**'
+      - 'include/neug/c/**'
+      - 'src/c_api/**'
+      - 'NEUG_VERSION'
+      - '.github/rust-sdk-revision'
+      - '.github/actions/checkout-rust-sdk/**'
       - '.github/workflows/Lite.yml'
   workflow_dispatch:
   workflow_call:
@@ -44,14 +47,16 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: ./.github/actions/checkout-rust-sdk
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ccache libzstd-dev liblz4-dev zlib1g-dev
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
 
       - name: Install Python test dependencies
         run: |
@@ -248,8 +253,8 @@ jobs:
             curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           fi
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
-          manifest=tools/rust_bind/Cargo.toml
+          manifest=rust-sdk/Cargo.toml
           cargo "+$RUST_TOOLCHAIN" fmt --manifest-path "$manifest" --all -- --check
-          cargo "+$RUST_TOOLCHAIN" test --manifest-path "$manifest" -- --test-threads=1
-          cargo "+$RUST_TOOLCHAIN" run --manifest-path "$manifest" --example basic
-          cargo "+$RUST_TOOLCHAIN" package --manifest-path "$manifest" --allow-dirty
+          cargo "+$RUST_TOOLCHAIN" test --locked --manifest-path "$manifest" -- --test-threads=1
+          cargo "+$RUST_TOOLCHAIN" run --locked --manifest-path "$manifest" --example basic
+          cargo "+$RUST_TOOLCHAIN" package --locked --manifest-path "$manifest"
