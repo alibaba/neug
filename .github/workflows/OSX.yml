@@ -5,12 +5,14 @@ on:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - .github/workflows/OSX.yml
       - scripts/install_deps.sh
   push:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - src/**
       - include/**
       - bin/**
@@ -158,6 +160,16 @@ jobs:
             - 'proto/response.proto'
             - '.github/workflows/release.yml'
             - '.github/actions/test-and-package-java/**'
+
+    - name: Detect Node.js SDK pin changes on push
+      id: nodejs-pin-push
+      if: github.event_name == 'push'
+      uses: dorny/paths-filter@v3
+      with:
+        base: ${{ github.ref }}
+        filters: |
+          changed:
+            - '.github/nodejs-sdk-revision'
 
     - name: Install Dependencies (macOS)
       shell: bash
@@ -321,7 +333,10 @@ jobs:
       uses: ./.github/actions/test-and-package-nodejs
       with:
         extensions: ${{ (inputs.extensions != '' || steps.changes.outputs.extension == 'true') && (inputs.extensions || fromJSON(needs.ci-plan.outputs.plan).extensions) || '' }}
-        package: ${{ contains(fromJSON(inputs.packages || '[]'), 'npm') || steps.changes.outputs.npm == 'true' }}
+        package: >-
+          ${{ contains(fromJSON(inputs.packages || '[]'), 'npm') ||
+              steps.changes.outputs.npm == 'true' ||
+              steps.nodejs-pin-push.outputs.changed == 'true' }}
         artifact_platform: osx-${{ matrix.arch }}
         upload_artifacts: ${{ inputs.upload_artifacts }}
 

@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - .github/workflows/Windows.yml
       - src/compiler/common/windows_utils.cpp
       - include/neug/compiler/common/windows_utils.h
