@@ -209,7 +209,7 @@ For local source builds only, enable host-specific CPU tuning with:
 ```bash
 NEUG_NATIVE_ARCH=ON make cpp-build
 NEUG_PACKAGE_BUILD=OFF NEUG_NATIVE_ARCH=ON make -C tools/python_bind build
-NEUG_NATIVE_ARCH=ON make -C tools/nodejs_bind dev
+NEUG_NATIVE_ARCH=ON make node-dev NEUG_NODEJS_SOURCE_DIR=../neug-nodejs
 ```
 
 ##### Lite builds
@@ -286,44 +286,29 @@ For more options, see `./scripts/pre_commit_check.sh --help`.
 
 ### Building NeuG with Node.js
 
-We also provide a Node.js client. Both clients share a single root build tree at `<repo>/build/`.
-If you have already built NeuG with Python, the library `libneug.{dylib,so}` can be shared.
+The [Node.js SDK](https://github.com/neug-ai/neug-nodejs) is maintained in a
+separate repository. It can link against an installed C SDK or share the
+core build tree with the Python binding.
 
 > **NOTE**: The Node.js binding only supports **AP mode**. Exposing a raw HTTP port directly from a Node.js process to run TP mode is considered a dangerous practice — it bypasses the typical security layers (authentication, TLS termination, rate limiting, etc.) that a production server should have behind a proper reverse proxy or gateway. Therefore, the `serve()` / `Session` APIs have been intentionally removed from the Node.js binding.
 If you really need TP mode, please deploy a dedicated NeuG server using the **C++** or **Python** binding, and then connect to it from Node.js via standard HTTP clients.
 
-#### For Development Purposes
+#### Source builds
 
-From repo root:
+From the NeuG core checkout, get the Node.js SDK revision pinned by core.
+
 ```bash
-make node-dev
+git clone https://github.com/neug-ai/neug-nodejs.git ../neug-nodejs
+git -C ../neug-nodejs checkout --detach "$(cat .github/nodejs-sdk-revision)"
+make node-dev NEUG_NODEJS_SOURCE_DIR=../neug-nodejs
 ```
 
-Or from `tools/nodejs_bind/`:
-```bash
-cd tools/nodejs_bind && make dev
-```
+`make node-dev` installs npm dependencies, builds in the core build tree,
+and stages the addon in the SDK checkout. To create an npm platform tarball,
+run `make node-pack NEUG_NODEJS_SOURCE_DIR=../neug-nodejs`.
 
-`make dev` handles everything: installs npm deps (skipped if already installed),
-configures cmake (cmake reuses cache internally if unchanged), builds, and stages
-artifacts. Safe to run repeatedly.
-
-Then Node.js can automatically load these modules:
-```bash
-cd tools/nodejs_bind
-const { Database } = require('neug');
-```
-
-#### Building NPM Package
-
-The npm package is written to `tools/nodejs_bind/neug-<version>-<platform>-<arch>.tgz`,
-which packs `neug_node_bind.node` and `libneug.{dylib, so}`.
-Package builds are always configured as portable builds.
-```bash
-make node-pack
-# or:
-cd tools/nodejs_bind && make pack
-```
+See the [SDK build guide](https://github.com/neug-ai/neug-nodejs#building) for
+instructions on building with the prebuilt C SDK.
 
 ### FAQ
 

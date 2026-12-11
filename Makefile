@@ -33,14 +33,16 @@ python-wheel: check-tools  ## Build the neug python wheel package
 python-clean:  ## Clean Python build artifacts (does NOT touch <repo>/build)
 	@cd tools/python_bind && $(MAKE) clean
 
+NEUG_NODEJS_SOURCE_DIR ?= $(CURDIR)/tools/nodejs_bind
+
 node-dev: check-tools  ## Build Node.js binding (bootstraps root build)
-	@cd tools/nodejs_bind && $(MAKE) dev
+	@$(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" dev NEUG_CORE_DIR="$(CURDIR)"
 
 node-pack: check-tools  ## Create per-platform npm tarball
-	@cd tools/nodejs_bind && $(MAKE) pack
+	@$(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" pack NEUG_CORE_DIR="$(CURDIR)"
 
 node-clean:  ## Clean Node.js build artifacts (does NOT touch <repo>/build)
-	@cd tools/nodejs_bind && $(MAKE) clean
+	@if [ -f "$(NEUG_NODEJS_SOURCE_DIR)/Makefile" ]; then $(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" clean; fi
 
 clean: python-clean node-clean  ## Clean Python + Node.js build artifacts (does NOT touch <repo>/build)
 

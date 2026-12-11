@@ -3,9 +3,9 @@
 
 The project version is NOT single-sourced: NEUG_VERSION is only consumed by
 include/neug/version.h.in, while ~12 other files hardcode the same string.
-This script keeps them in sync. The Rust crate is versioned separately in
-neug-ai/neug-rust. After updating that crate, pin its merged commit in
-.github/rust-sdk-revision in the core release PR.
+This script keeps them in sync. The Rust and Node.js SDKs track NEUG_VERSION
+in their own repositories. Pin the merged SDK version commits in
+.github/rust-sdk-revision and .github/nodejs-sdk-revision in the core release PR.
 
 Usage:
   python3 scripts/bump_version.py X.Y.Z     # bump NEUG_VERSION -> X.Y.Z
@@ -74,12 +74,6 @@ MANAGED_FILES = {
         "tools/python_bind/setup.py",
         "tools/python_bind/neug/neug_cli.py",
         "tools/python_bind/README.md",
-    ],
-    "node": [
-        "tools/nodejs_bind/package.json",
-        "tools/nodejs_bind/assets/package.json",
-        "tools/nodejs_bind/package-lock.json",
-        "tools/nodejs_bind/README.md",
     ],
     "java": [
         # pom.xml/README carry X.Y.Z-SNAPSHOT; replacing the X.Y.Z substring
@@ -229,14 +223,6 @@ VERSION_CAPTURE_RE = {
         rf"version_option\(version=\"{_V}\""
     ),
     "tools/python_bind/README.md": re.compile(rf"neug-cli, version {_V}"),
-    "tools/nodejs_bind/package.json": re.compile(rf"^  \"version\": \"{_V}\"", re.M),
-    "tools/nodejs_bind/assets/package.json": re.compile(
-        rf"\"version\": \"{_V}\"|\"@neug-ai/[^\"]+\": \"{_V}\""
-    ),
-    # package-lock.json is checked structurally (JSON parse) -- indentation-
-    # based regex cannot distinguish the root/packages."" version from nested
-    # node_modules entries.
-    "tools/nodejs_bind/README.md": re.compile(rf"neug-{_V}\.tgz"),
     # pom.xml: anchor on the project's own coordinate block so plugin and
     # dependency <version> tags (4.11.0 etc.) never match. README snippet is
     # a neug dependency example, matched directly.
@@ -255,25 +241,6 @@ VERSION_CAPTURE_RE = {
         re.M,
     ),
 }
-
-
-def check_package_lock(current: str, rel: str, missing: list, stale: list) -> int:
-    """Structural check for package-lock.json: root version and packages.""
-    version must equal `current`. Returns the number of verified spots."""
-    import json
-
-    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-    data = json.loads(text)
-    seen = 0
-    spots = [("version", data.get("version"))]
-    root_pkg = data.get("packages", {}).get("", {})
-    spots.append(('packages."".version', root_pkg.get("version")))
-    for name, ver in spots:
-        if ver == current:
-            seen += 1
-        else:
-            stale.append((rel, 0, str(ver), f"{name} != {current}"))
-    return seen
 
 
 def do_check() -> None:
@@ -296,12 +263,6 @@ def do_check() -> None:
                 count += 1
             else:
                 missing.append((rel, f"content is {text.strip()!r}, not {current}"))
-            continue
-        if rel == "tools/nodejs_bind/package-lock.json":
-            seen = check_package_lock(current, rel, missing, stale)
-            if seen == 0:
-                missing.append((rel, f"no occurrence of {current}"))
-            count += seen
             continue
         rx = VERSION_CAPTURE_RE[rel]
         seen = 0

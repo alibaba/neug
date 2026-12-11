@@ -169,7 +169,13 @@ jobs:
             - '.github/actions/package-wheel/**'
             - '.github/actions/test-python/**'
           npm:
-            - 'tools/nodejs_bind/**'
+            - '.github/nodejs-sdk-revision'
+            - '.github/actions/checkout-nodejs-sdk/**'
+            - 'tools/CMakeLists.txt'
+            - 'include/neug/c/**'
+            - 'src/c_api/**'
+            - 'proto/error.proto'
+            - 'NEUG_VERSION'
             - '.github/actions/test-and-package-nodejs/**'
             - '.github/workflows/release.yml'
           java:
@@ -244,9 +250,14 @@ jobs:
       run: |
         python3 -m pip install pytest-cov coverage
 
+    - uses: ./.github/actions/checkout-nodejs-sdk
+
     - name: Install Node.js Dependencies
       shell: bash
-      run: npm install --prefix tools/nodejs_bind
+      run: |
+        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
+        npm ci --prefix tools/nodejs_bind
 
     - name: Set ENABLE_GCOV
       if: inputs.coverage
