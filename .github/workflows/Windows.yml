@@ -5,7 +5,6 @@ on:
     branches:
       - main
     paths:
-      - '.github/nodejs-sdk-revision'
       - .github/workflows/Windows.yml
       - src/compiler/common/windows_utils.cpp
       - include/neug/compiler/common/windows_utils.h
@@ -25,6 +24,10 @@ on:
         description: 'Python versions for wheel builds, e.g. "3.13" or "3.12-3.13"; use "all" for all supported versions.'
         type: string
         default: '3.13'
+      core_sdk:
+        description: Package the full C SDK for downstream clients.
+        type: boolean
+        default: false
       upload_artifacts:
         type: boolean
         default: false
@@ -74,7 +77,7 @@ jobs:
       BUILD_EXECUTABLES: 'ON'
       BUILD_EXTENSIONS: ${{ inputs.extensions }}
       BUILD_HTTP_SERVER: 'ON'
-      BUILD_NODEJS: 'ON'
+      BUILD_NODEJS: ${{ inputs.core_sdk && 'OFF' || 'ON' }}
       WITH_MIMALLOC: 'ON'
       ENABLE_BACKTRACES: 'OFF'
       NEUG_PACKAGE_BUILD: 'OFF'
@@ -173,8 +176,10 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - uses: ./.github/actions/checkout-nodejs-sdk
+      if: "!inputs.core_sdk"
 
     - name: Setup Node.js
+      if: "!inputs.core_sdk"
       uses: actions/setup-node@v4
       with:
         node-version: '20.0.0'
@@ -182,12 +187,14 @@ jobs:
         cache-dependency-path: tools/nodejs_bind/package-lock.json
 
     - name: Validate Node.js SDK inputs
+      if: "!inputs.core_sdk"
       shell: bash
       run: |
-        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
-        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
+        node tools/nodejs_bind/scripts/check-version.js
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto
 
     - name: Install Node.js Build Dependencies
+      if: "!inputs.core_sdk"
       shell: pwsh
       run: |
         npm ci --prefix tools/nodejs_bind
@@ -233,7 +240,7 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache `
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
           -DBUILD_PYTHON=ON `
-          -DBUILD_NODEJS=ON `
+          "-DBUILD_NODEJS=$env:BUILD_NODEJS" `
           "-DNODE_INCLUDE_DIR=$env:NODE_INCLUDE_DIR" `
           "-DNODE_IMPORT_LIB=$env:NODE_IMPORT_LIB" `
           -DBUILD_HTTP_SERVER=ON `
@@ -290,7 +297,15 @@ jobs:
     # Phase 4: Node.js Tests
     # ========================================
 
+    - name: Package the full C SDK
+      if: inputs.core_sdk
+      uses: ./.github/actions/package-full-sdk
+      with:
+        platform: windows-${{ matrix.arch }}
+        extensions: ${{ inputs.extensions }}
+
     - name: Run Node.js Tests and Optional Packaging
+      if: "!inputs.core_sdk"
       id: nodejs-tests
       continue-on-error: true
       uses: ./.github/actions/test-and-package-nodejs

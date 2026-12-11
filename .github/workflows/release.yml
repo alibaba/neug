@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check-sdk-revisions:
-    name: Check SDK Release Inputs
+  check-release-version:
+    name: Check Release Version
     if: github.repository == 'alibaba/neug'
     runs-on: ubuntu-22.04
     permissions:
@@ -37,25 +37,11 @@ jobs:
           echo "::error::Release tag $RELEASE_TAG does not match NEUG_VERSION $version"
           exit 1
         fi
-    - uses: ./.github/actions/checkout-rust-sdk
-      with:
-        require-merged: 'true'
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-    - uses: ./.github/actions/checkout-nodejs-sdk
-      with:
-        require-merged: 'true'
-    - name: Validate Node.js SDK inputs
-      run: |
-        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
-        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
-
   ci-plan:
-    needs: check-sdk-revisions
+    needs: check-release-version
     if: >-
       !cancelled() &&
-      (needs.check-sdk-revisions.result == 'success' || needs.check-sdk-revisions.result == 'skipped')
+      (needs.check-release-version.result == 'success' || needs.check-release-version.result == 'skipped')
     uses: ./.github/workflows/ci-plan.yml
 
   # Locate a prior successful dry-run of package.yml on this exact commit so the
@@ -138,81 +124,6 @@ jobs:
       env:
         TWINE_USERNAME: __token__
         TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
-
-  publish_npm:
-    name: Publish npm
-    needs: [ci-plan, resolve-reuse, package]
-    if: >-
-      !cancelled() && needs.ci-plan.result == 'success' &&
-      github.repository == 'alibaba/neug' &&
-      github.event_name == 'release' && github.event.action == 'published' &&
-      (needs.package.result == 'success' || needs.package.result == 'skipped')
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    steps:
-    # ========================================
-    # Phase 1: Prepare
-    # ========================================
-
-
-    - name: Checkout
-      uses: actions/checkout@v4
-
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-        registry-url: https://registry.npmjs.org
-
-    - name: Download npm Tarballs
-      uses: actions/download-artifact@v4
-      with:
-        pattern: nodejs-*-${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
-        path: dist/npm
-        merge-multiple: true
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-        run-id: ${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
-
-    - name: List npm Tarballs
-      shell: bash
-      run: |
-        find dist/npm -maxdepth 2 -name '*.tgz' -print | sort
-
-    # ========================================
-    # Phase 2: Publish
-    # ========================================
-
-    - name: Publish npm Packages
-      shell: bash
-      env:
-        CI_PLAN: ${{ needs.ci-plan.outputs.plan }}
-        NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
-      run: |
-        set -euo pipefail
-
-        VERSION="${RELEASE_TAG#v}"
-        optional_dependencies=()
-        while IFS= read -r platform; do
-          tarballs=(dist/npm/neug-ai-${platform}-*.tgz)
-          if [ "${#tarballs[@]}" -ne 1 ] || [ ! -f "${tarballs[0]}" ]; then
-            echo "::error::Expected one npm tarball for $platform"
-            exit 1
-          fi
-          python3 scripts/validate_npm_version.py \
-            "${tarballs[0]}" "@neug-ai/$platform" "$VERSION"
-          optional_dependencies+=(--optional-dependency "@neug-ai/$platform")
-        done < <(printf '%s' "$CI_PLAN" | jq -r '.platforms[]')
-        python3 scripts/validate_npm_version.py \
-          dist/npm/neug-ai-neug-*.tgz '@neug-ai/neug' "$VERSION" "${optional_dependencies[@]}"
-        # Upload exactly the tarballs produced and verified by package.
-        while IFS= read -r platform; do
-          npm publish dist/npm/neug-ai-${platform}-*.tgz --access public
-        done < <(printf '%s' "$CI_PLAN" | jq -r '.platforms[]')
-        npm publish dist/npm/neug-ai-neug-*.tgz --access public
 
   publish_extension:
     name: Publish Extension
@@ -406,50 +317,60 @@ jobs:
           --platforms "$C_API_PLATFORMS" --directory c-api-assets \
           --commit "$(git rev-parse HEAD)"
 
-  publish_crate:
-    name: Publish Rust Crate
-    needs: publish_c_api
+  publish_full_sdk:
+    name: Publish Full C SDK
+    needs: [ci-plan, resolve-reuse, package]
     if: >-
+      !cancelled() &&
+      needs.ci-plan.result == 'success' &&
       github.repository == 'alibaba/neug' &&
-      github.event_name == 'release' && github.event.action == 'published'
+      (needs.package.result == 'success' || needs.package.result == 'skipped')
     runs-on: ubuntu-22.04
     permissions:
-      contents: read
-    env:
-      RUST_TOOLCHAIN: '1.85.0'
-      RUST_MANIFEST: rust-sdk/Cargo.toml
+      contents: write
+      actions: read
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-
-    - uses: ./.github/actions/checkout-rust-sdk
-
-    - name: Test and Verify the Crate with Automatic SDK Download
-      # publish_c_api verifies the release commit before uploading the assets.
-      # Exercise the same SDK discovery and runtime loading as crate users.
-      run: |
-        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-        cargo "+$RUST_TOOLCHAIN" test --locked --manifest-path "$RUST_MANIFEST" -- --test-threads=1
-        cargo "+$RUST_TOOLCHAIN" run --locked --manifest-path "$RUST_MANIFEST" --example basic
-        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
-          --registry crates-io --locked --dry-run
-
-    - name: Publish to crates.io
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: full-sdk-*-${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
+        path: full-sdk
+        merge-multiple: true
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        run-id: ${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
+    - name: Publish Full C SDK Assets
       env:
-        CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        PLATFORMS: ${{ join(fromJSON(needs.ci-plan.outputs.plan).platforms, ',') }}
       run: |
-        if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
-          echo "::error::Set the CARGO_REGISTRY_TOKEN GitHub Actions secret to publish neug"
-          exit 1
-        fi
-        # Package verification already ran against the public SDK without credentials.
-        cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
-          --registry crates-io --locked --no-verify
+        python3 scripts/release_c_api.py publish --variant full \
+          --repo "$GITHUB_REPOSITORY" --version "$RELEASE_TAG" \
+          --platforms "$PLATFORMS" --directory full-sdk \
+          --commit "$(git rev-parse HEAD)"
+
+  publish_npm:
+    needs: [ci-plan, publish_c_api, publish_full_sdk, publish_extension]
+    uses: neug-ai/neug-nodejs/.github/workflows/release.yml@main
+    with:
+      version: ${{ github.event.release.tag_name }}
+      matrix: ${{ toJSON(fromJSON(needs.ci-plan.outputs.plan).matrix) }}
+    secrets:
+      registry_token: ${{ secrets.NPM_TOKEN }}
+
+  publish_crate:
+    needs: [publish_c_api, publish_full_sdk, publish_extension]
+    uses: neug-ai/neug-rust/.github/workflows/release.yml@main
+    with:
+      version: ${{ github.event.release.tag_name }}
+    secrets:
+      registry_token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   verify_published:
-    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api, publish_crate]
+    needs: [ci-plan, package, publish_wheel, publish_npm, publish_extension, publish_java, publish_c_api, publish_full_sdk, publish_crate]
     if: >-
       !cancelled() &&
       (needs.package.result == 'success' || needs.package.result == 'skipped') &&
@@ -458,6 +379,7 @@ jobs:
       needs.publish_extension.result == 'success' &&
       needs.publish_java.result == 'success' &&
       needs.publish_c_api.result == 'success' &&
+      needs.publish_full_sdk.result == 'success' &&
       needs.publish_crate.result == 'success'
     uses: ./.github/workflows/verify-published.yml
     with:
@@ -468,7 +390,7 @@ jobs:
   report:
     if: always()
     needs:
-      - check-sdk-revisions
+      - check-release-version
       - ci-plan
       - resolve-reuse
       - package
@@ -477,6 +399,7 @@ jobs:
       - publish_extension
       - publish_java
       - publish_c_api
+      - publish_full_sdk
       - publish_crate
       - verify_published
     runs-on: ubuntu-22.04
@@ -501,13 +424,14 @@ jobs:
         fi
         WEBHOOK_URL="https://oapi.dingtalk.com/robot/send?access_token=${DINGTALK_TOKEN}"
         TAG="${{ github.event.release.tag_name }}"
-        STATUS_SDK_INPUTS="${{ needs.check-sdk-revisions.result }}"
+        STATUS_VERSION="${{ needs.check-release-version.result }}"
         STATUS_PLAN="${{ needs.ci-plan.result }}"
         STATUS_PACKAGE="${{ needs.package.result }}"
         STATUS_WHEEL="${{ needs.publish_wheel.result }}"
         STATUS_NPM="${{ needs.publish_npm.result }}"
         STATUS_EXTENSION="${{ needs.publish_extension.result }}"
         STATUS_JAVA="${{ needs.publish_java.result }}"
+        STATUS_FULL_SDK="${{ needs.publish_full_sdk.result }}"
         STATUS_C_API="${{ needs.publish_c_api.result }}"
         STATUS_CRATE="${{ needs.publish_crate.result }}"
         STATUS_VERIFY="${{ needs.verify_published.result }}"
@@ -515,7 +439,7 @@ jobs:
         # legitimately skipped stage (e.g. package when reusing dry-run
         # artifacts) must not be reported as a failure. Check the setup jobs
         # as well so a failure there propagates to the release status.
-        STATUSES=" $STATUS_SDK_INPUTS $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_CRATE $STATUS_VERIFY "
+        STATUSES=" $STATUS_VERSION $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_FULL_SDK $STATUS_CRATE $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Release Report] NeuG $TAG Failed"
         else
@@ -527,7 +451,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **check-sdk-revisions**: ${STATUS_SDK_INPUTS}\\\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **check-release-version**: ${STATUS_VERSION}\\\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **publish_full_sdk**: ${STATUS_FULL_SDK}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

@@ -81,18 +81,6 @@ jobs:
         python-version: '3.10'
     - name: Check version strings are consistent
       run: python3 scripts/bump_version.py --check
-    - uses: actions/setup-node@v4
-      if: ${{ !inputs.c_api_only }}
-      with:
-        node-version: '20'
-    - uses: ./.github/actions/checkout-nodejs-sdk
-      if: ${{ !inputs.c_api_only }}
-    - name: Validate Node.js SDK inputs
-      if: ${{ !inputs.c_api_only }}
-      run: |
-        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
-        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
-
   initialize:
     needs: version-check
     uses: ./.github/workflows/ci-plan.yml
@@ -266,15 +254,15 @@ jobs:
         retention-days: 7
 
   # ========================================
-  # For Linux - NPM, manually build packages in dedicated manylinux_2_28 images
+  # Build the full Linux C SDK in the manylinux_2_28 images with the client C++ ABI.
   # (neug-manylinux:2026.03.13-2-<arch>-node).
   # ========================================
-  linux-npm:
+  linux-full-sdk:
     needs: initialize
     env:
       EXTENSIONS: ${{ fromJSON(needs.initialize.outputs.plan).extensions }}
     if: ${{ !inputs.c_api_only && fromJSON(needs.initialize.outputs.plan).linux[0] != null }}
-    name: Linux NPM / ${{ matrix.arch }}
+    name: Linux Full C SDK / ${{ matrix.arch }}
     strategy:
       fail-fast: true
       matrix:
@@ -292,12 +280,6 @@ jobs:
     - uses: actions/checkout@v4
       with:
         submodules: recursive
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-
-    - uses: ./.github/actions/checkout-nodejs-sdk
-
     - name: Select Packaging Python
       shell: bash
       env:
@@ -309,7 +291,7 @@ jobs:
         test -x "$python_dir/python"
         echo "$python_dir" >> "$GITHUB_PATH"
 
-    - name: Compile and Stage Node.js Binding
+    - name: Build the full core and extensions
       shell: bash
       run: |
         set -euo pipefail
@@ -318,29 +300,21 @@ jobs:
         set +u
         source /home/neug/.neug_env
         set -u
-        cd tools/nodejs_bind
-        make build BUILD_EXTENSIONS="$EXTENSIONS" BUILD_TYPE=Release JOBS="$(nproc)" EXTRA_CMAKE_FLAGS="-DCMAKE_PREFIX_PATH=/opt/neug/ -DOPENSSL_ROOT_DIR=/opt/neug -DNEUG_PACKAGE_BUILD=ON"
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNEUG_PACKAGE_BUILD=ON \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DNEUG_NATIVE_ARCH=OFF \
+          -DCMAKE_PREFIX_PATH=/opt/neug/ -DOPENSSL_ROOT_DIR=/opt/neug \
+          -DBUILD_EXTENSIONS="$EXTENSIONS"
+        IFS=';' read -r -a extension_names <<< "$EXTENSIONS"
+        targets=(neug)
+        for extension in "${extension_names[@]}"; do
+          targets+=("neug_${extension}_extension")
+        done
+        cmake --build build --parallel "$(nproc)" --target "${targets[@]}"
 
-    # ========================================
-    # Phase 2: Prepare Test Data
-    # ========================================
-
-    - name: Prepare Test Data
-      uses: ./.github/actions/prepare-data
-
-    # ========================================
-    # Phase 3: Node.js Tests and Packaging
-    # ========================================
-
-    - name: Test, Package, and Upload Node.js
-      env:
-        FLEX_DATA_DIR: ${{ github.workspace }}/example_dataset/modern_graph
-      uses: ./.github/actions/test-and-package-nodejs
+    - uses: ./.github/actions/package-full-sdk
       with:
-        package: 'true'
+        platform: linux-${{ matrix.arch }}
         extensions: ${{ env.EXTENSIONS }}
-        artifact_platform: linux-${{ matrix.arch }}
-        upload_artifacts: 'true'
 
     - name: Restore Mounted Directory Ownership
       if: always()
@@ -359,7 +333,8 @@ jobs:
     if: ${{ !inputs.c_api_only && contains(fromJSON(needs.initialize.outputs.plan).platforms, 'osx-arm64') }}
     uses: ./.github/workflows/OSX.yml
     with:
-      packages: '["wheel","npm"]'
+      packages: '["wheel"]'
+      core_sdk: true
       python_versions: ${{ fromJSON(needs.initialize.outputs.plan).python_spec }}
       extensions: ${{ fromJSON(needs.initialize.outputs.plan).extensions }}
       upload_artifacts: true
@@ -374,6 +349,7 @@ jobs:
     uses: ./.github/workflows/Windows.yml
     with:
       architectures: ${{ toJSON(fromJSON(needs.initialize.outputs.plan).windows_architectures) }}
+      core_sdk: true
       python_versions: ${{ fromJSON(needs.initialize.outputs.plan).python_spec }}
       extensions: ${{ fromJSON(needs.initialize.outputs.plan).extensions }}
       upload_artifacts: true
@@ -412,39 +388,6 @@ jobs:
         sign: ${{ github.repository == 'alibaba/neug' && 'true' || 'false' }}
         package: 'true'
         upload_artifacts: 'true'
-
-  npm-main:
-    needs: initialize
-    if: ${{ !inputs.c_api_only && fromJSON(needs.initialize.outputs.plan).platforms[0] != null }}
-    runs-on: ubuntu-22.04
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-    - uses: ./.github/actions/checkout-nodejs-sdk
-
-    - name: Package npm Entry Point
-      env:
-        CI_PLAN: ${{ needs.initialize.outputs.plan }}
-      run: |
-        mkdir -p dist/npm-main
-        cp tools/nodejs_bind/assets/package.json tools/nodejs_bind/assets/index.js dist/npm-main/
-        node <<'JS'
-        const fs = require('fs');
-        const filename = 'dist/npm-main/package.json';
-        const pkg = JSON.parse(fs.readFileSync(filename));
-        const plan = JSON.parse(process.env.CI_PLAN);
-        pkg.optionalDependencies = Object.fromEntries(plan.platforms.map(platform => ['@neug-ai/' + platform, pkg.version]));
-        fs.writeFileSync(filename, JSON.stringify(pkg, null, 2) + '\n');
-        JS
-        npm pack ./dist/npm-main --pack-destination dist
-    - uses: actions/upload-artifact@v4
-      with:
-        name: nodejs-main-${{ github.run_id }}
-        path: dist/*.tgz
-        if-no-files-found: error
-        retention-days: 7
 
   c-api:
     needs: initialize
@@ -532,8 +475,8 @@ jobs:
   # Download the uploaded artifacts in independent environments and run package smoke tests.
   # ========================================
   verify:
-    if: ${{ !cancelled() && needs.initialize.result == 'success' && (needs.linux_wheel.result == 'success' || needs.linux_wheel.result == 'skipped') && (needs.linux-npm.result == 'success' || needs.linux-npm.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.java.result == 'success' || needs.java.result == 'skipped') && (needs.c-api.result == 'success' || needs.c-api.result == 'skipped') }}
-    needs: [initialize, linux_wheel, linux-npm, macos, windows, java, c-api]
+    if: ${{ !cancelled() && needs.initialize.result == 'success' && (needs.linux_wheel.result == 'success' || needs.linux_wheel.result == 'skipped') && (needs.linux-full-sdk.result == 'success' || needs.linux-full-sdk.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && (needs.java.result == 'success' || needs.java.result == 'skipped') && (needs.c-api.result == 'success' || needs.c-api.result == 'skipped') }}
+    needs: [initialize, linux_wheel, linux-full-sdk, macos, windows, java, c-api]
     uses: ./.github/workflows/verify-artifacts.yml
     with:
       plan: ${{ needs.initialize.outputs.plan }}
@@ -546,7 +489,7 @@ jobs:
   # ========================================
   complete:
     if: always()
-    needs: [version-check, initialize, linux_wheel, linux-npm, macos, windows, java, npm-main, c-api, verify]
+    needs: [version-check, initialize, linux_wheel, linux-full-sdk, macos, windows, java, c-api, verify]
     runs-on: ubuntu-22.04
     steps:
 
@@ -586,17 +529,16 @@ jobs:
         STATUS_VERSION_CHECK="${{ needs.version-check.result }}"
         STATUS_INITIALIZE="${{ needs.initialize.result }}"
         STATUS_LINUX_WHEEL="${{ needs.linux_wheel.result }}"
-        STATUS_LINUX_NPM="${{ needs.linux-npm.result }}"
+        STATUS_LINUX_FULL_SDK="${{ needs.linux-full-sdk.result }}"
         STATUS_MACOS="${{ needs.macos.result }}"
         STATUS_WINDOWS="${{ needs.windows.result }}"
         STATUS_JAVA="${{ needs.java.result }}"
-        STATUS_NPM_MAIN="${{ needs.npm-main.result }}"
         STATUS_C_API="${{ needs.c-api.result }}"
         STATUS_VERIFY="${{ needs.verify.result }}"
         # A package run passes unless a stage actually failed or was cancelled;
         # a legitimately skipped stage (a platform not selected by the plan)
         # must not be reported as a failure.
-        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_NPM $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_NPM_MAIN $STATUS_C_API $STATUS_VERIFY "
+        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_FULL_SDK $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_C_API $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Package Report] NeuG CI Failed"
         else
@@ -608,7 +550,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-npm**: ${STATUS_LINUX_NPM}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **npm-main**: ${STATUS_NPM_MAIN}\\n- **c-api**: ${STATUS_C_API}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-full-sdk**: ${STATUS_LINUX_FULL_SDK}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **c-api**: ${STATUS_C_API}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"
