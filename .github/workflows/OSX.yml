@@ -5,12 +5,14 @@ on:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - .github/workflows/OSX.yml
       - scripts/install_deps.sh
   push:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - src/**
       - include/**
       - bin/**
@@ -144,7 +146,13 @@ jobs:
             - '.github/actions/package-wheel/**'
             - '.github/actions/test-python/**'
           npm:
-            - 'tools/nodejs_bind/**'
+            - '.github/nodejs-sdk-revision'
+            - '.github/actions/checkout-nodejs-sdk/**'
+            - 'tools/CMakeLists.txt'
+            - 'include/neug/c/**'
+            - 'src/c_api/**'
+            - 'proto/error.proto'
+            - 'NEUG_VERSION'
             - '.github/actions/test-and-package-nodejs/**'
             - '.github/workflows/release.yml'
           java:
@@ -152,6 +160,16 @@ jobs:
             - 'proto/response.proto'
             - '.github/workflows/release.yml'
             - '.github/actions/test-and-package-java/**'
+
+    - name: Detect Node.js SDK pin changes on push
+      id: nodejs-pin-push
+      if: github.event_name == 'push'
+      uses: dorny/paths-filter@v3
+      with:
+        base: ${{ github.ref }}
+        filters: |
+          changed:
+            - '.github/nodejs-sdk-revision'
 
     - name: Install Dependencies (macOS)
       shell: bash
@@ -209,9 +227,14 @@ jobs:
       run: |
         python3 -m pip install pytest-cov coverage
 
+    - uses: ./.github/actions/checkout-nodejs-sdk
+
     - name: Install Node.js Dependencies
       shell: bash
-      run: npm install --prefix tools/nodejs_bind
+      run: |
+        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
+        npm ci --prefix tools/nodejs_bind
 
     - name: Set ENABLE_GCOV
       if: inputs.coverage
@@ -310,7 +333,10 @@ jobs:
       uses: ./.github/actions/test-and-package-nodejs
       with:
         extensions: ${{ (inputs.extensions != '' || steps.changes.outputs.extension == 'true') && (inputs.extensions || fromJSON(needs.ci-plan.outputs.plan).extensions) || '' }}
-        package: ${{ contains(fromJSON(inputs.packages || '[]'), 'npm') || steps.changes.outputs.npm == 'true' }}
+        package: >-
+          ${{ contains(fromJSON(inputs.packages || '[]'), 'npm') ||
+              steps.changes.outputs.npm == 'true' ||
+              steps.nodejs-pin-push.outputs.changed == 'true' }}
         artifact_platform: osx-${{ matrix.arch }}
         upload_artifacts: ${{ inputs.upload_artifacts }}
 

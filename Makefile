@@ -11,7 +11,7 @@ NPROC := $(shell { command -v nproc >/dev/null 2>&1 && nproc; } 2>/dev/null \
               || echo 4)
 JOBS  ?= $(NPROC)
 
-.PHONY: help check-tools cpp-build python-dev python-wheel python-clean node-dev node-pack node-clean clean dist-clean format-check full-check bump-version version-check
+.PHONY: help check-tools check-nodejs-sdk cpp-build python-dev python-wheel python-clean node-dev node-pack node-clean clean dist-clean format-check full-check bump-version version-check
 
 .DEFAULT_GOAL := help
 
@@ -33,14 +33,29 @@ python-wheel: check-tools  ## Build the neug python wheel package
 python-clean:  ## Clean Python build artifacts (does NOT touch <repo>/build)
 	@cd tools/python_bind && $(MAKE) clean
 
-node-dev: check-tools  ## Build Node.js binding (bootstraps root build)
-	@cd tools/nodejs_bind && $(MAKE) dev
+NEUG_NODEJS_SOURCE_DIR ?= $(CURDIR)/tools/nodejs_bind
 
-node-pack: check-tools  ## Create per-platform npm tarball
-	@cd tools/nodejs_bind && $(MAKE) pack
+check-nodejs-sdk:
+	@test -f "$(NEUG_NODEJS_SOURCE_DIR)/Makefile" || { \
+	    printf '%s\n' \
+	        "Node.js SDK checkout not found at $(NEUG_NODEJS_SOURCE_DIR)." \
+	        'From the NeuG root, clone and check out the pinned SDK.' \
+	        '  git clone https://github.com/neug-ai/neug-nodejs.git ../neug-nodejs' \
+	        '  git -C ../neug-nodejs checkout --detach "$$(cat .github/nodejs-sdk-revision)"' \
+	        'Then run one of the following commands.' \
+	        '  make node-dev NEUG_NODEJS_SOURCE_DIR=../neug-nodejs' \
+	        '  make node-pack NEUG_NODEJS_SOURCE_DIR=../neug-nodejs' >&2; \
+	    exit 1; \
+	}
+
+node-dev: check-nodejs-sdk check-tools  ## Build Node.js binding (set NEUG_NODEJS_SOURCE_DIR)
+	@$(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" dev NEUG_CORE_DIR="$(CURDIR)"
+
+node-pack: check-nodejs-sdk check-tools  ## Create per-platform npm tarball (set NEUG_NODEJS_SOURCE_DIR)
+	@$(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" pack NEUG_CORE_DIR="$(CURDIR)"
 
 node-clean:  ## Clean Node.js build artifacts (does NOT touch <repo>/build)
-	@cd tools/nodejs_bind && $(MAKE) clean
+	@if [ -f "$(NEUG_NODEJS_SOURCE_DIR)/Makefile" ]; then $(MAKE) -C "$(NEUG_NODEJS_SOURCE_DIR)" clean; fi
 
 clean: python-clean node-clean  ## Clean Python + Node.js build artifacts (does NOT touch <repo>/build)
 
