@@ -76,7 +76,12 @@ def validate_packages(directory, version, platforms, commit=None, variant="lite"
             files = set(metadata["files"])
             if variant == "full":
                 runtime = "bin" if PLATFORMS[platform] == "Windows" else "lib"
-                required = {"include/neug/c/neug.h", "proto/error.proto"}
+                required = {
+                    "include/neug/c/neug.h",
+                    "proto/error.proto",
+                    "LICENSE",
+                    "NOTICE.txt",
+                }
                 required.update(package.LIBRARIES[PLATFORMS[platform]])
                 required.update(
                     f"{runtime}/extension/{extension}/lib{extension}.neug_extension"

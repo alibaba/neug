@@ -65,12 +65,18 @@ def package_sdk(source, build, directory, platform, extensions, commit):
         runtime = stage / ("bin" if system == "Windows" else "lib")
         runtime.mkdir(parents=True)
         libraries = dict.fromkeys(LIBRARIES[system])
-        for relpath in (*libraries, "include/neug/c/neug.h", "proto/error.proto"):
+        headers = (
+            "include/neug/c/neug.h",
+            "proto/error.proto",
+            "LICENSE",
+            "NOTICE.txt",
+        )
+        for relpath in (*libraries, *headers):
             destination = stage / relpath
             destination.parent.mkdir(parents=True, exist_ok=True)
             origin = (
                 source / relpath
-                if relpath.startswith(("include/", "proto/"))
+                if relpath in headers
                 else build / "src" / destination.name
             )
             shutil.copy2(origin, destination)

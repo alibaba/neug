@@ -37,6 +37,7 @@ class ReleaseChecks(unittest.TestCase):
         extensions = ["gds"] if archive_variant == "full" else []
         if extensions:
             files["proto/error.proto"] = b"test protocol"
+            files["NOTICE.txt"] = b"test notice"
             files["lib/extension/gds/libgds.neug_extension"] = b"test extension"
         metadata = {
             "version": "1.2.3",
