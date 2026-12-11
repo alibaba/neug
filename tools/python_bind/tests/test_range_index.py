@@ -142,6 +142,7 @@ def test_range_index_rejects_invalid_schema_and_options(tmp_path):
     "type_name,early,middle,late",
     [
         ("DATE", "1969-12-31", "1970-01-01", "1970-01-02"),
+        ("DATE", "1600-01-01", "2999-01-01", "3000-01-01"),
         (
             "DATETIME",
             "1969-12-31 23:59:59.999",
