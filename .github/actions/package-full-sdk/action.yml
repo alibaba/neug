@@ -1,0 +1,41 @@
+name: Package Full C SDK
+description: Stage the full core and its matching extensions for SDK consumers.
+inputs:
+  platform:
+    description: Release platform ID.
+    required: true
+  extensions:
+    description: Semicolon-separated built extensions.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install native library packaging tools
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        TOOL: ${{ runner.os == 'macOS' && 'delocate==0.13.0' || 'patchelf==0.19.0' }}
+      run: python -m pip install "$TOOL"
+
+    - name: Package the full core
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        EXTENSIONS: ${{ inputs.extensions }}
+      run: |
+        python scripts/package_full_sdk.py --platform "$PLATFORM" --extensions "$EXTENSIONS"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: full-sdk-${{ inputs.platform }}-${{ github.run_id }}
+        path: full-sdk/
+        if-no-files-found: error
+        retention-days: 7
+
+    - uses: actions/upload-artifact@v4
+      if: runner.os == 'Linux' && inputs.extensions != ''
+      with:
+        name: extension-packages-${{ inputs.platform }}-cxx11abi-${{ github.run_id }}
+        path: sdk-extension-packages/
+        if-no-files-found: error
+        retention-days: 7

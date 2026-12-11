@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       c_api_only:
-        description: Skip wheel, extension, npm and Java artifact verification.
+        description: Skip wheel, extension and Java artifact verification.
         type: boolean
         default: false
       verify_c_api:
@@ -52,7 +52,7 @@ jobs:
       artifact_run_id: ${{ inputs.c_api_run_id }}
 
   # ========================================
-  # Verify wheel, extension, and npm artifacts in one independent environment per platform.
+  # Verify wheel and extension artifacts in one independent environment per platform.
   # ========================================
   verify:
     needs: ci-plan
@@ -180,79 +180,6 @@ jobs:
         print(conn.execute('RETURN 1'))
         db.close()
         PYCODE
-        done
-
-    - name: Download npm Package
-      uses: actions/download-artifact@v4
-      with:
-        name: nodejs-${{ matrix.platform }}-${{ github.run_id }}
-        path: downloaded/npm
-
-    - name: Setup Node.js 20
-      id: node20
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-
-    - name: Setup Node.js 22
-      id: node22
-      uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-
-    - name: Setup Node.js 24
-      id: node24
-      uses: actions/setup-node@v4
-      with:
-        node-version: '24'
-
-    - name: Smoke Test Installed npm Package
-      env:
-        ARTIFACT_PLATFORM: ${{ matrix.platform }}
-        NODE_VERSIONS: ${{ steps.node20.outputs.node-version }} ${{ steps.node22.outputs.node-version }} ${{ steps.node24.outputs.node-version }}
-        NODE_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
-      run: |
-        set -euo pipefail
-        for version in $NODE_VERSIONS; do
-          if [ "$RUNNER_OS" = Windows ]; then
-            cache=$(cygpath -u "$RUNNER_TOOL_CACHE")
-            node_dir="$cache/node/${version#v}/$NODE_ARCH"
-            test -x "$node_dir/node.exe"
-          else
-            node_dir="$RUNNER_TOOL_CACHE/node/${version#v}/$NODE_ARCH/bin"
-            test -x "$node_dir/node"
-          fi
-          export PATH="$node_dir:$PATH"
-          node --version
-          test_dir=$(mktemp -d "$RUNNER_TEMP/neug-npm-validate.XXXXXX")
-          cd "$test_dir"
-          npm install "$GITHUB_WORKSPACE/downloaded/npm/neug-ai-${ARTIFACT_PLATFORM}-"*.tgz
-          node <<'JS'
-        const fs = require('fs');
-        const path = require('path');
-        const packageName = '@neug-ai/' + process.env.ARTIFACT_PLATFORM;
-        const root = path.resolve(path.dirname(require.resolve(packageName)), '..');
-        const extensionDir = path.join(root, 'build', 'Release', process.env.ARTIFACT_PLATFORM.replaceAll('-', '_'), 'extension');
-        if (fs.existsSync(extensionDir)) throw new Error('Core npm package contains extensions');
-        for (const name of process.env.EXTENSIONS.split(';')) {
-          const suffix = process.platform === 'linux' ? '-cxx11abi' : '';
-          const source = path.join(process.env.GITHUB_WORKSPACE, 'extension-packages', `lib${name}${suffix}.neug_extension`);
-          const target = path.join(extensionDir, name);
-          fs.mkdirSync(target, { recursive: true });
-          fs.copyFileSync(source, path.join(target, `lib${name}.neug_extension`));
-        }
-        const { Database } = require(packageName);
-        const db = new Database({ databasePath: '', mode: 'w' });
-        const conn = db.connect();
-        for (const name of process.env.EXTENSIONS.split(';')) {
-          conn.execute(`LOAD ${name}`).close();
-        }
-        const result = conn.execute('RETURN 1');
-        console.log(result.toString());
-        result.close();
-        conn.close();
-        db.close();
-        JS
         done
 
   # ========================================

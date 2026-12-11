@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish verified Lite C API assets, or download them from a public release."""
+"""Publish verified C API assets, or download them from a public release."""
 
 import argparse
 import json
@@ -33,22 +33,22 @@ def version_number(tag):
     return version
 
 
-def asset_names(version, platforms):
+def asset_names(version, platforms, variant="lite"):
     version = version_number(version)
     names = []
     for platform in platforms:
         if platform not in PLATFORMS:
             raise ValueError(f"Unsupported C API platform: {platform}")
-        archive = f"neug-c-api-{version}-lite-{platform}.tar.gz"
+        archive = f"neug-c-api-{version}-{variant}-{platform}.tar.gz"
         names.extend([archive, archive + ".sha256"])
     if not names or len(names) != len(set(names)):
         raise ValueError("Select at least one platform, without duplicates")
     return names
 
 
-def validate_packages(directory, version, platforms, commit=None):
+def validate_packages(directory, version, platforms, commit=None, variant="lite"):
     """Check the whole release set before uploading any of its files."""
-    names = asset_names(version, platforms)
+    names = asset_names(version, platforms, variant)
     actual = {p.name for p in directory.iterdir()}
     if actual != set(names):
         raise RuntimeError(f"Unexpected release files: {actual ^ set(names)}")
@@ -63,7 +63,7 @@ def validate_packages(directory, version, platforms, commit=None):
             if (
                 metadata["version"] != version_number(version)
                 or metadata["platform"] != platform
-                or metadata["variant"] != "lite"
+                or metadata["variant"] != variant
             ):
                 raise RuntimeError(f"Release metadata mismatch: {name}")
             if commit and (
@@ -73,11 +73,28 @@ def validate_packages(directory, version, platforms, commit=None):
                 raise RuntimeError(
                     f"Package was not built from the release commit: {name}"
                 )
-            files = package.payload(PLATFORMS[platform])
+            files = set(metadata["files"])
+            if variant == "full":
+                runtime = "bin" if PLATFORMS[platform] == "Windows" else "lib"
+                required = {
+                    "include/neug/c/neug.h",
+                    "proto/error.proto",
+                    "LICENSE",
+                    "NOTICE.txt",
+                }
+                required.update(package.LIBRARIES[PLATFORMS[platform]])
+                required.update(
+                    f"{runtime}/extension/{extension}/lib{extension}.neug_extension"
+                    for extension in metadata["extensions"]
+                )
+                if not required <= files:
+                    raise RuntimeError(f"Incomplete full C API package: {name}")
+            elif files != package.payload(PLATFORMS[platform]):
+                raise RuntimeError(f"Package file list mismatch: {name}")
             actual = {
                 p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
             }
-            if set(metadata["files"]) != files or actual != files | {"manifest.json"}:
+            if actual != files | {"manifest.json"}:
                 raise RuntimeError(f"Package file list mismatch: {name}")
             for filename, digest in metadata["files"].items():
                 if package.sha256(root / filename) != digest:
@@ -89,8 +106,8 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True)
 
 
-def publish(directory, repo, tag, platforms, commit):
-    files = validate_packages(directory, tag, platforms, commit)
+def publish(directory, repo, tag, platforms, commit, variant="lite"):
+    files = validate_packages(directory, tag, platforms, commit, variant)
     release = json.loads(
         gh("release", "view", tag, "--repo", repo, "--json", "assets,isDraft")
     )
@@ -141,12 +158,12 @@ def public_release(repo, version):
         raise
 
 
-def download(directory, repo, version, platforms):
+def download(directory, repo, version, platforms, variant="lite"):
     release = public_release(repo, version)
     tag = release["tag_name"]
     if version != "latest" and version_number(tag) != version_number(version):
         raise RuntimeError("Release tag differs from the requested version")
-    names = asset_names(tag, platforms)
+    names = asset_names(tag, platforms, variant)
     assets = {
         asset["name"]: asset["browser_download_url"] for asset in release["assets"]
     }
@@ -161,7 +178,7 @@ def download(directory, repo, version, platforms):
         with urllib.request.urlopen(assets[name], timeout=120) as response:
             with (directory / name).open("wb") as target:
                 shutil.copyfileobj(response, target)
-    validate_packages(directory, tag, platforms)
+    validate_packages(directory, tag, platforms, variant=variant)
     print(f"Downloaded C API assets from {repo} {tag} to {directory}")
 
 
@@ -177,6 +194,8 @@ def main():
     )
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--commit", help="Required source commit when publishing")
+    parser.add_argument("--extract-to", type=Path, help="Extract verified downloads")
+    parser.add_argument("--variant", choices=("lite", "full"), default="lite")
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
         parser.error("repo must be owner/name")
@@ -184,9 +203,19 @@ def main():
     if args.command == "publish":
         if not args.commit:
             parser.error("publish requires --commit")
-        publish(args.directory, args.repo, args.version, platforms, args.commit)
+        publish(
+            args.directory,
+            args.repo,
+            args.version,
+            platforms,
+            args.commit,
+            args.variant,
+        )
     else:
-        download(args.directory, args.repo, args.version, platforms)
+        download(args.directory, args.repo, args.version, platforms, args.variant)
+        if args.extract_to:
+            for archive in args.directory.glob("*.tar.gz"):
+                package.extract_package(archive, args.extract_to)
 
 
 if __name__ == "__main__":

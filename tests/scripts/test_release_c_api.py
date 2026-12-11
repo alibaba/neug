@@ -28,16 +28,22 @@ class ReleaseChecks(unittest.TestCase):
         for platform in self.platforms:
             self.make_archive(platform)
 
-    def make_archive(self, platform_id, **overrides):
+    def make_archive(self, platform_id, *, archive_variant="lite", **overrides):
         platform = platform_id
-        name = release.asset_names("v1.2.3", [platform])[0]
+        name = release.asset_names("v1.2.3", [platform], archive_variant)[0]
         files = {
             p: b"test payload" for p in package.payload(release.PLATFORMS[platform])
         }
+        extensions = ["gds"] if archive_variant == "full" else []
+        if extensions:
+            files["proto/error.proto"] = b"test protocol"
+            files["NOTICE.txt"] = b"test notice"
+            files["lib/extension/gds/libgds.neug_extension"] = b"test extension"
         metadata = {
             "version": "1.2.3",
             "platform": platform,
-            "variant": "lite",
+            "variant": archive_variant,
+            "extensions": extensions,
             "source_commit": self.commit,
             "source_has_local_changes": False,
             "files": {p: hashlib.sha256(data).hexdigest() for p, data in files.items()},
@@ -80,6 +86,20 @@ class ReleaseChecks(unittest.TestCase):
         files[0].unlink()
         with self.assertRaisesRegex(RuntimeError, "Unexpected release files"):
             release.validate_packages(self.assets, "1.2.3", self.platforms, self.commit)
+
+    def test_full_sdk_requires_the_protocol_and_declared_extensions(self):
+        shutil.rmtree(self.assets)
+        self.assets.mkdir()
+        platform = "linux-x86_64"
+        self.make_archive(platform, archive_variant="full")
+        release.validate_packages(
+            self.assets, "v1.2.3", [platform], self.commit, "full"
+        )
+        self.make_archive(platform, archive_variant="full", extensions=["httpfs"])
+        with self.assertRaisesRegex(RuntimeError, "Incomplete full C API package"):
+            release.validate_packages(
+                self.assets, "v1.2.3", [platform], self.commit, "full"
+            )
 
     def test_publish_rejects_bad_package_before_any_network_call(self):
         self.make_archive("osx-arm64", source_has_local_changes=True)
@@ -163,16 +183,22 @@ class ReleaseChecks(unittest.TestCase):
             self.assertTrue(request.call_args.args[0].endswith("/tags/v1.2.3"))
 
     def test_reuse_requires_c_api_packages_not_just_logs(self):
-        names = ["nodejs-main-123", "java-publication-123"]
+        names = ["java-publication-123"]
         for platform in self.platforms:
             names.extend(
                 [
                     resolve_reuse.wheel_prefix(platform) + "123",
-                    f"nodejs-{platform}-123",
+                    f"full-sdk-{platform}-123",
                     f"extension-packages-{platform}-123",
                     f"c-api-build-logs-{platform}-123",
                 ]
             )
+        self.assertFalse(resolve_reuse.is_complete(names, self.platforms, True))
+        names.extend(
+            f"extension-packages-{p}-cxx11abi-123"
+            for p in self.platforms
+            if p.startswith("linux-")
+        )
         self.assertTrue(resolve_reuse.is_complete(names, self.platforms, True))
         self.assertFalse(
             resolve_reuse.is_complete(names, self.platforms, True, self.platforms)

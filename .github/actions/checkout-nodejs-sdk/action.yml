@@ -1,34 +1,11 @@
 name: Checkout Node.js SDK
-description: Check out the Node.js SDK revision pinned by NeuG core.
-inputs:
-  require-merged:
-    description: Require the pinned commit to be part of neug-ai/neug-nodejs main before a release.
-    default: 'false'
+description: Check out the SDK for core integration tests.
 runs:
   using: composite
   steps:
-    - name: Read the Node.js SDK revision
-      id: revision
-      shell: bash
-      run: |
-        revision=$(cat .github/nodejs-sdk-revision)
-        if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-          echo '::error::.github/nodejs-sdk-revision must contain a full commit SHA'
-          exit 1
-        fi
-        echo "sha=$revision" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v4
       with:
         repository: neug-ai/neug-nodejs
-        ref: ${{ steps.revision.outputs.sha }}
+        ref: main
         path: tools/nodejs_bind
-        fetch-depth: ${{ inputs.require-merged == 'true' && '0' || '1' }}
         persist-credentials: false
-    - name: Check the Node.js SDK pin is merged
-      if: inputs.require-merged == 'true'
-      shell: bash
-      run: |
-        if ! git -C tools/nodejs_bind merge-base --is-ancestor HEAD refs/remotes/origin/main; then
-          echo '::error::The pinned Node.js SDK commit must be merged to neug-ai/neug-nodejs main before publishing'
-          exit 1
-        fi
