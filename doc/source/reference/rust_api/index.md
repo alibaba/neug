@@ -89,7 +89,7 @@ The result owns its data, so the example can read it after closing the database.
 | Cargo rejects the SDK version or C API | Use the same release as the resolved crate version and keep the archive's header and library together. |
 | An executable reports a missing NeuG shared library | Check the runtime search path or, on Windows, the DLL next to the executable. |
 
-`neug::version()` returns the version reported by the loaded library. For a repository checkout before its matching SDK release is available, see the [crate development instructions](https://github.com/alibaba/neug/tree/main/tools/rust_bind#development).
+`neug::version()` returns the version reported by the loaded library. For a repository checkout before its matching SDK release is available, see the [crate development instructions](https://github.com/neug-ai/neug-rust#development).
 
 ## API reference
 
