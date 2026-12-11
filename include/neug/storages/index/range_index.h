@@ -8,11 +8,16 @@ namespace art {
 class ArtTree;
 }
 
-struct SingleQueryParams final : IndexQueryParams {
+struct RangeIndexQueryParams : IndexQueryParams {
+  // Candidates already collected for this scan (e.g. earlier IN keys).
+  size_t collected_count = 0;
+};
+
+struct SingleQueryParams final : RangeIndexQueryParams {
   Value value;
 };
 
-struct RangeQueryParams final : IndexQueryParams {
+struct RangeQueryParams final : RangeIndexQueryParams {
   std::optional<Value> lower;
   bool include_lower = true;
   std::optional<Value> upper;

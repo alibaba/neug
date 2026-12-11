@@ -409,6 +409,14 @@ std::vector<index_id_t> ArtTree::Range(const std::optional<neug::Value>& lower,
                                        const std::optional<neug::Value>& upper,
                                        bool lower_inclusive,
                                        bool upper_inclusive) const {
+  return RangeBounded(lower, upper, lower_inclusive, upper_inclusive,
+                      ARTNumericLimits<idx_t>::Maximum())
+      .value();
+}
+std::optional<std::vector<index_id_t>> ArtTree::RangeBounded(
+    const std::optional<neug::Value>& lower,
+    const std::optional<neug::Value>& upper, bool lower_inclusive,
+    bool upper_inclusive, size_t max_count) const {
   std::shared_lock lock(mutex);
   std::vector<index_id_t> result;
   ARTArenaAllocator arena;
@@ -423,19 +431,22 @@ std::vector<index_id_t> ArtTree::Range(const std::optional<neug::Value>& lower,
       (lo > hi || (lo == hi && (!lower_inclusive || !upper_inclusive))))
     return result;
   set<row_t> ids;
-  const auto max_count = ARTNumericLimits<idx_t>::Maximum();
+  bool complete;
   if (lower && upper) {
     if (lo == hi)
-      SearchEqual(lo, max_count, ids);
+      complete = SearchEqual(lo, max_count, ids);
     else
-      SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive, max_count,
-                       ids);
+      complete = SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive,
+                                  max_count, ids);
   } else if (lower) {
-    SearchGreater(lo, lower_inclusive, max_count, ids);
+    complete = SearchGreater(lo, lower_inclusive, max_count, ids);
   } else if (upper) {
-    SearchLess(hi, upper_inclusive, max_count, ids);
+    complete = SearchLess(hi, upper_inclusive, max_count, ids);
   } else {
-    FullScan(max_count, ids);
+    complete = FullScan(max_count, ids);
+  }
+  if (!complete) {
+    return std::nullopt;
   }
   result.reserve(ids.size());
   for (auto id : ids) {
