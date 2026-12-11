@@ -18,40 +18,12 @@
           "node_type": {
            "data_type": {
             "temporal": {
-             "date_time": {
-              "date_time_format": "DTF_YYYY_MM_DD_HH_MM_SS_SSS",
-              "time_zone_format": "TZF_UTC"
-             }
-            }
-           }
-          },
-          "to_datetime": {
-           "datetime_str": "2022-11-22 15:12:22"
-          }
-         },
-         {
-          "arith": "SUB",
-          "node_type": {
-           "data_type": {
-            "temporal": {
              "interval": {}
             }
            }
-          }
-         },
-         {
-          "node_type": {
-           "data_type": {
-            "temporal": {
-             "date_time": {
-              "date_time_format": "DTF_YYYY_MM_DD_HH_MM_SS_SSS",
-              "time_zone_format": "TZF_UTC"
-             }
-            }
-           }
           },
-          "to_datetime": {
-           "datetime_str": "2011-10-09 13:00:21"
+          "to_interval": {
+           "interval_str": "97490 hours 12 minutes 1 second"
           }
          }
         ]

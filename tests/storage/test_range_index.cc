@@ -15,10 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 
+#include "neug/storages/graph/vertex_table.h"
 #include "neug/storages/index/range_index.h"
 #include "unittest/utils.h"
 
@@ -100,6 +102,76 @@ TEST_F(RangeIndexTest, DetachMigratesBuffersAndReleasesSourceAllocator) {
     ASSERT_EQ(matches->size(), 1);
     EXPECT_EQ(matches->front().vid, vid);
   }
+}
+
+TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "doc_uri";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"uri", Value::STRING("").type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(16, 32);
+  const std::vector<std::string> values = {"",
+                                           "/path/a",
+                                           "/path/a/file",
+                                           "/path/a/file",
+                                           "/path/b",
+                                           std::string("/path/a\0file", 12),
+                                           std::string("/path/a\1file", 12)};
+  for (vid_t vid = 0; vid < values.size(); ++vid) {
+    ASSERT_TRUE(
+        index.Upsert(vid, IndexValue{0, Value::STRING(values[vid])}).ok());
+  }
+  RangeQueryParams range;
+  range.lower = Value::STRING("/path/a");
+  range.upper = Value::STRING("/path/b");
+  range.include_upper = false;
+  const auto check_matches = [](RangeIndex& target,
+                                const IndexQueryParams& params,
+                                const std::vector<vid_t>& expected) {
+    auto matches = target.Search(params);
+    ASSERT_TRUE(matches);
+    std::vector<vid_t> actual;
+    for (const auto& match : *matches) {
+      actual.push_back(match.vid);
+    }
+    std::sort(actual.begin(), actual.end());
+    EXPECT_EQ(actual, expected);
+  };
+  check_matches(index, range, {1, 2, 3, 5, 6});
+  auto snapshot_module = index.Clone();
+  auto& snapshot = static_cast<RangeIndex&>(*snapshot_module);
+  index.Detach(*checkpoint_, MemoryLevel::kInMemory);
+  ASSERT_TRUE(index.Upsert(1, IndexValue{0, Value::STRING("/moved")}).ok());
+  ASSERT_TRUE(index.Delete(2).ok());
+  check_matches(index, range, {3, 5, 6});
+  check_matches(snapshot, range, {1, 2, 3, 5, 6});
+  SingleQueryParams exact;
+  exact.value = Value::STRING("/path/a/file");
+  auto rows = index.Search(exact);
+  ASSERT_TRUE(rows);
+  ASSERT_EQ(rows->size(), 1);
+  EXPECT_EQ(rows->front().vid, 3);
+  VertexTimestamp visibility;
+  visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  visibility.Init(0, 16);
+  visibility.InsertVertex(3, 1);
+  visibility.InsertVertex(5, 2);
+  visibility.InsertVertex(6, 3);
+  range.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
+  check_matches(index, range, {3, 5});
+  range.vertex_set.reset();
+  exact.value = Value::STRING(std::string("/path/a\0file", 12));
+  check_matches(index, exact, {5});
+  range.lower.reset();
+  range.upper.reset();
+  check_matches(index, range, {0, 1, 3, 4, 5, 6});
+  exact.value = Value::INT64(1);
+  EXPECT_FALSE(index.Search(exact));
 }
 
 }  // namespace

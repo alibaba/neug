@@ -13,17 +13,10 @@ NeuG currently supports:
 | ---------- | -------- | ------------- |
 | `HNSW` | Approximate nearest-neighbor search over vector properties | [Vector Search](../extensions/vector_search.md) |
 | `FTS` | BM25-ranked full-text search over string properties | [Full-Text Search](../extensions/fts_search.md) |
-| `RANGE` | Equality, membership, and range comparisons on one numeric node property | [Range Indexes](#range-indexes) |
+| `RANGE` | Equality, membership, ranges, and literal string prefixes on one node property | [Range Indexes](#range-indexes) |
 
-NeuG plans to support the following index type and capabilities in the future:
-
-- Equality, range, and ordered indexes over string and date properties.
-- Composite indexes that index multiple properties together.
-- Result reranking for reordering index candidates using additional scoring criteria.
-
-The common index syntax and guarantees below also apply to index types added in
-the future. See an index type's documentation for supported properties,
-options, and query expressions.
+See an index type's documentation for supported properties, options, and query
+expressions.
 
 ## Create an Index
 
@@ -50,8 +43,10 @@ and deletes maintain the index together with the underlying graph data.
 
 ## Range Indexes
 
-`RANGE` is a built-in index for one numeric node property (`INT32`, `INT64`,
-`UINT32`, `UINT64`, `FLOAT`, or `DOUBLE`). It takes no options.
+`RANGE` is a built-in ART index for one numeric, string, or date/time node
+property (`INT32`, `INT64`, `UINT32`, `UINT64`, `FLOAT`, `DOUBLE`, `STRING`,
+`DATE`, or `DATETIME`). `TIMESTAMP` and `TIMESTAMP_MS` are aliases for
+`DATETIME`, with millisecond precision. It takes no options.
 
 ```cypher
 CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
@@ -59,13 +54,28 @@ CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
 MATCH (person:Person) WHERE person.age = 20 RETURN person;
 MATCH (person:Person) WHERE person.age IN [20, 25, 30] RETURN person;
 MATCH (person:Person) WHERE person.age >= 20 AND person.age < 30 RETURN person;
+
+CREATE INDEX doc_uri ON Doc USING RANGE (uri);
+MATCH (n:Doc) WHERE n.uri = '/path/sub1/sub2/file' RETURN n;
+MATCH (n:Doc) WHERE n.uri >= '/path/a/' AND n.uri < '/path/b/' RETURN n;
+MATCH (n:Doc) WHERE n.uri STARTS WITH '/path/a/' RETURN n;
+
+CREATE INDEX event_time ON Event USING RANGE (at);
+MATCH (e:Event) WHERE e.at >= DATETIME('2024-01-01 00:00:00')
+  AND e.at < DATETIME('2024-02-01 00:00:00') RETURN e;
 ```
 
 For a single-label scan, NeuG prefers an indexed `=` or `IN` predicate over
 inequalities. Otherwise, it combines inequalities on one indexed property into
-a range. Other predicates still filter the results. `OR` expressions are not
-split into separate index searches, but can filter results from a search chosen
-using another `AND` clause.
+a range. String comparisons are case-sensitive and literal. A non-empty literal
+`STARTS WITH` prefix also uses this path: for example, `STARTS WITH 'abc'`
+derives `uri >= 'abc' AND uri < 'abd'`. The original predicate remains a filter.
+Empty prefixes and dynamic prefix parameters retain scan plans. `ENDS WITH`
+and `CONTAINS` remain ordinary filters.
+They can also filter candidates selected by another supported indexed predicate.
+Other predicates still filter the results.
+`OR` expressions are not split into separate index searches, but can filter
+results from a search chosen using another `AND` clause.
 
 Range indexes are best suited to equality, `IN`, and highly selective range
 queries. NeuG currently selects an eligible range index without estimating how
@@ -75,6 +85,9 @@ that match a large portion of the table can be slower than a full table scan.
 Missing numeric properties use NeuG's default value of zero and are indexed as
 zero. For example, `person.age = 0` also matches nodes created without an `age`
 value.
+
+Missing string properties use the empty string, so they match `uri = ''` and
+`uri STARTS WITH ''`.
 
 ## Drop an Index
 

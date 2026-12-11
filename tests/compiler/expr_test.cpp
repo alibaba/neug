@@ -146,6 +146,10 @@ TEST_F(ExprTest, DATE_PART_DATE32) {
 TEST_F(ExprTest, RETURN_DATE) {
   std::string query = "Return DATE('1995-11-02');";
   auto logical = planLogical(query, schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  ASSERT_EQ(projection.getExpressionsToProject().front()->expressionType,
+            common::ExpressionType::LITERAL);
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(*physical,
                                       getExprResource("RETURN_DATE_physical"));
@@ -154,6 +158,10 @@ TEST_F(ExprTest, RETURN_DATE) {
 TEST_F(ExprTest, RETURN_DATETIME) {
   std::string query = "Return TIMESTAMP('1995-11-02 12:00:00');";
   auto logical = planLogical(query, schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  ASSERT_EQ(projection.getExpressionsToProject().front()->expressionType,
+            common::ExpressionType::LITERAL);
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(
       *physical, getExprResource("RETURN_DATETIME_physical"));
@@ -165,6 +173,34 @@ TEST_F(ExprTest, RETURN_INTERVAL) {
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(
       *physical, getExprResource("RETURN_INTERVAL_physical"));
+}
+
+TEST_F(ExprTest, DATE_FOLDING_OUTSIDE_SYSTEM_CLOCK_RANGE) {
+  for (const auto* text : {"1600-01-01", "2999-01-01"}) {
+    for (int days : {0, 1}) {
+      const std::string query =
+          std::string("RETURN DATE('") + text + "') + " + std::to_string(days);
+      auto logical = planLogical(query, schemaData, statsData, rules);
+      const auto& projection =
+          logical->getLastOperator()->constCast<planner::LogicalProjection>();
+      const auto expression = projection.getExpressionsToProject().front();
+      ASSERT_EQ(expression->expressionType, common::ExpressionType::LITERAL);
+      const auto& value =
+          expression->constCast<binder::LiteralExpression>().getValue();
+      const auto expected = std::string(text, 8) + (days == 0 ? "01" : "02");
+      EXPECT_EQ(value.GetValue<Date>().to_string(), expected);
+      auto physical = planPhysical(*logical);
+      EXPECT_EQ(physical->plan(1)
+                    .opr()
+                    .project()
+                    .mappings(0)
+                    .expr()
+                    .operators(0)
+                    .to_date()
+                    .date_str(),
+                expected);
+    }
+  }
 }
 
 TEST_F(ExprTest, DATE_PART_DATE) {

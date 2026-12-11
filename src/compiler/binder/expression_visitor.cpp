@@ -364,9 +364,7 @@ bool ConstantExpressionVisitor::visitFunction(const Expression& expr) {
   }
 
   std::string funcName = funcExpr.getFunction().name;
-  if (funcName == function::CastToDateFunction::name ||
-      funcName == function::CastToTimestampFunction::name ||
-      funcName == function::CastToIntervalFunction::name ||
+  if (funcName == function::CastToIntervalFunction::name ||
       funcName == function::DatePartFunction::name) {
     return false;
   }
