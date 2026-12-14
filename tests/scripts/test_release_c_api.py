@@ -1,5 +1,6 @@
 """Release boundaries: only complete, matching assets may be published or reused."""
 
+import fnmatch
 import hashlib
 import io
 import json
@@ -99,6 +100,47 @@ class ReleaseChecks(unittest.TestCase):
         files[0].unlink()
         with self.assertRaisesRegex(RuntimeError, "Unexpected release files"):
             release.validate_packages(self.assets, "1.2.3", self.platforms, self.commit)
+
+    def test_full_sdk_release_pattern_excludes_verification_reports(self):
+        github = package.ROOT / ".github"
+        pattern = next(
+            line.strip().removeprefix("pattern: ")
+            for line in (github / "workflows/release.yml").read_text().splitlines()
+            if line.strip().startswith("pattern: full-sdk-")
+        ).split("${{", 1)[0]
+        archive_name = next(
+            line.strip().removeprefix("name: ")
+            for line in (github / "actions/package-full-sdk/action.yml")
+            .read_text()
+            .splitlines()
+            if line.strip().startswith("name: full-sdk-")
+        )
+        report_name = next(
+            line.strip().removeprefix("name: ")
+            for line in (github / "workflows/verify-artifacts.yml")
+            .read_text()
+            .splitlines()
+            if line.strip().startswith("name: ")
+            and "full-sdk" in line
+            and "verification" in line
+        )
+        for run_id in ("123", "456"):  # Current run and reused dry-run.
+            for platform in self.platforms:
+                with self.subTest(platform=platform, run_id=run_id):
+                    binary = archive_name.replace("${{ inputs.platform }}", platform)
+                    report = report_name.replace("${{ matrix.platform }}", platform)
+                    self.assertTrue(
+                        fnmatch.fnmatchcase(
+                            binary.replace("${{ github.run_id }}", run_id),
+                            pattern + run_id,
+                        )
+                    )
+                    self.assertFalse(
+                        fnmatch.fnmatchcase(
+                            report.replace("${{ github.run_id }}", run_id),
+                            pattern + run_id,
+                        )
+                    )
 
     def test_full_sdk_requires_the_protocol_and_declared_extensions(self):
         shutil.rmtree(self.assets)
