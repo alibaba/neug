@@ -73,15 +73,36 @@ class FullSDKChecks(unittest.TestCase):
             with self.subTest(dependency=dependency, rpaths=rpaths), patch.object(
                 verify.package,
                 "run",
-                return_value=(
-                    f"{binary}:\n\t{dependency} (compatibility version 1.0.0)"
-                ),
+                side_effect=[
+                    f"{binary}:\n\t{dependency} (compatibility version 1.0.0)",
+                    f"{binary}:",
+                ],
             ), patch.object(
                 verify.package, "rpaths", return_value=rpaths
             ), self.assertRaises(
                 RuntimeError
             ):
                 verify.check_dependencies(binary, root, "Darwin", {})
+
+    def test_macos_distinguishes_library_id_from_a_load_command(self):
+        root = Path("/sdk")
+        binary = root / "lib/libssl.dylib"
+        install_id = "/opt/homebrew/lib/libssl.dylib"
+        own_id = f"\t{install_id} (compatibility version 3.0.0)\n"
+        for dependency in ("@loader_path/libcrypto.dylib", install_id):
+            with self.subTest(dependency=dependency), patch.object(
+                verify.package,
+                "run",
+                side_effect=[
+                    f"{binary}:\n{own_id}\t{dependency} (compatibility version 3.0.0)",
+                    f"{binary}:\n{install_id}",
+                ],
+            ), patch.object(verify.package, "rpaths", return_value=[]):
+                if dependency == install_id:
+                    with self.assertRaisesRegex(RuntimeError, "Nonportable dependency"):
+                        verify.check_dependencies(binary, root, "Darwin", {})
+                else:
+                    verify.check_dependencies(binary, root, "Darwin", {})
 
     def test_windows_rejects_unbundled_dll_and_accepts_system_or_packaged_dll(self):
         with tempfile.TemporaryDirectory() as temp:

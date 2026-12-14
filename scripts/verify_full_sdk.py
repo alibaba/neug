@@ -57,8 +57,18 @@ def check_dependencies(binary, root, system, env):
                 raise RuntimeError(f"Nonportable runtime path in {binary}: {paths}")
     elif system == "Darwin":
         output = package.run(["otool", "-L", str(binary)], env=env)
-        for line in output.splitlines()[1:]:
-            name = line.strip().split(" (compatibility version", 1)[0]
+        dependencies = [
+            line.strip().split(" (compatibility version", 1)[0]
+            for line in output.splitlines()[1:]
+        ]
+        # otool -L includes LC_ID_DYLIB before the load commands. A copied
+        # dependency can retain its original ID after its callers are repaired.
+        install_ids = package.run(["otool", "-D", str(binary)], env=env).splitlines()[
+            1:
+        ]
+        if install_ids and dependencies[:1] == install_ids[:1]:
+            dependencies = dependencies[1:]
+        for name in dependencies:
             if not name.startswith(
                 ("@loader_path/", "@rpath/", "/usr/lib/", "/System/Library/")
             ):
