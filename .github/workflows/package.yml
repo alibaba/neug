@@ -482,6 +482,7 @@ jobs:
       plan: ${{ needs.initialize.outputs.plan }}
       c_api_only: ${{ inputs.c_api_only || false }}
       verify_c_api: ${{ fromJSON(needs.initialize.outputs.plan).c_api_matrix[0] != null }}
+      verify_full_sdk: ${{ !inputs.c_api_only }}
     secrets: inherit
 
   # ========================================

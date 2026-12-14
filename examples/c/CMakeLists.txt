@@ -13,6 +13,12 @@ endif()
 add_executable(neug_c_example basic.c)
 set(example_targets neug_c_example)
 
+option(NEUG_VERIFY_FULL_SDK "Build the full SDK extension consumer" OFF)
+if(NEUG_VERIFY_FULL_SDK)
+    add_executable(verify_full_sdk full_sdk.c)
+    list(APPEND example_targets verify_full_sdk)
+endif()
+
 option(NEUG_VERIFY_PACKAGE "Build C and C++ package verification examples" OFF)
 if(NEUG_VERIFY_PACKAGE)
     enable_language(CXX)
