@@ -14,7 +14,7 @@ runs:
       if: runner.os != 'Windows'
       shell: bash
       env:
-        TOOL: ${{ runner.os == 'macOS' && 'delocate==0.13.0' || 'patchelf==0.19.0' }}
+        TOOL: ${{ runner.os == 'macOS' && 'delocate==0.13.0' || 'patchelf==0.19.3.0' }}
       run: python -m pip install "$TOOL"
 
     - name: Package the full core
