@@ -275,7 +275,9 @@ jobs:
         echo "WITH_MIMALLOC=$WITH_MIMALLOC" >> "$GITHUB_ENV"
         echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" >> "$GITHUB_ENV"
         echo "CMAKE_GENERATOR=$CMAKE_GENERATOR" >> "$GITHUB_ENV"
-        export CMAKE_ARGS="${CMAKE_ARGS:-} -DBUILD_NODEJS=$BUILD_NODEJS"
+        export CMAKE_ARGS="${CMAKE_ARGS:--DCMAKE_PREFIX_PATH=/opt/neug -DOPENSSL_ROOT_DIR=/opt/neug} -DBUILD_NODEJS=$BUILD_NODEJS"
+        echo "BUILD_NODEJS=$BUILD_NODEJS" >> "$GITHUB_ENV"
+        echo "CMAKE_ARGS=$CMAKE_ARGS" >> "$GITHUB_ENV"
         export BUILD_EXTENSIONS="$EXTENSION_LIST"
         cd tools/python_bind
         make clean

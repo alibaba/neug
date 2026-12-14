@@ -142,7 +142,9 @@ def package_sdk(source, build, directory, platform, extensions, commit):
         with tarfile.open(archive, "w:gz", compresslevel=3) as tar:
             tar.add(stage, arcname=stage.name)
         (directory / checksum).write_text(f"{sha256(archive)}  {name}\n")
-    validate_packages(directory, version, [platform], commit, "full")
+    validate_packages(
+        directory, version, [platform], commit, "full", {platform: extensions}
+    )
 
 
 def main():

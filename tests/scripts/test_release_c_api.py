@@ -28,17 +28,30 @@ class ReleaseChecks(unittest.TestCase):
         for platform in self.platforms:
             self.make_archive(platform)
 
-    def make_archive(self, platform_id, *, archive_variant="lite", **overrides):
+    def make_archive(
+        self,
+        platform_id,
+        *,
+        archive_variant="lite",
+        archive_extensions=None,
+        **overrides,
+    ):
         platform = platform_id
         name = release.asset_names("v1.2.3", [platform], archive_variant)[0]
         files = {
             p: b"test payload" for p in package.payload(release.PLATFORMS[platform])
         }
         extensions = ["gds"] if archive_variant == "full" else []
-        if extensions:
+        if archive_extensions is not None:
+            extensions = archive_extensions
+        if archive_variant == "full":
             files["proto/error.proto"] = b"test protocol"
             files["NOTICE.txt"] = b"test notice"
-            files["lib/extension/gds/libgds.neug_extension"] = b"test extension"
+            runtime = "bin" if release.PLATFORMS[platform] == "Windows" else "lib"
+            for extension in extensions:
+                files[
+                    f"{runtime}/extension/{extension}/lib{extension}.neug_extension"
+                ] = b"test extension"
         metadata = {
             "version": "1.2.3",
             "platform": platform,
@@ -109,6 +122,87 @@ class ReleaseChecks(unittest.TestCase):
                     self.assets, "owner/repo", "v1.2.3", self.platforms, self.commit
                 )
             gh.assert_not_called()
+
+    def test_full_sdk_checks_independent_extension_plan_on_every_platform(self):
+        shutil.rmtree(self.assets)
+        self.assets.mkdir()
+        expected = {p: ["gds", "httpfs"] for p in self.platforms}
+        for platform in self.platforms:
+            self.make_archive(
+                platform, archive_variant="full", archive_extensions=expected[platform]
+            )
+        release.validate_packages(
+            self.assets, "v1.2.3", self.platforms, self.commit, "full", expected
+        )
+        for platform in self.platforms:
+            for extensions in ([], ["gds"], ["gds", "httpfs", "fts"], ["gds", "gds"]):
+                with self.subTest(platform=platform, extensions=extensions):
+                    # The payload and all checksums agree with the wrong manifest.
+                    self.make_archive(
+                        platform,
+                        archive_variant="full",
+                        archive_extensions=extensions,
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "extension set mismatch"):
+                        release.validate_packages(
+                            self.assets,
+                            "v1.2.3",
+                            self.platforms,
+                            self.commit,
+                            "full",
+                            expected,
+                        )
+            self.make_archive(
+                platform, archive_variant="full", archive_extensions=expected[platform]
+            )
+
+    def test_full_sdk_publish_requires_complete_plan_before_network_calls(self):
+        with patch.object(release, "gh") as gh:
+            for expected in (None, {}, {"linux-x86_64": ["gds"]}):
+                with self.subTest(expected=expected):
+                    with self.assertRaisesRegex(RuntimeError, "every platform"):
+                        release.publish(
+                            self.assets,
+                            "owner/repo",
+                            "v1.2.3",
+                            self.platforms,
+                            self.commit,
+                            "full",
+                            expected,
+                        )
+            gh.assert_not_called()
+
+    def test_full_sdk_cli_passes_per_platform_extensions_from_plan(self):
+        plan = {
+            "matrix": [
+                {"platform": "linux-x86_64", "extensions": "gds;httpfs"},
+                {"platform": "windows-arm64", "extensions": ""},
+            ]
+        }
+        argv = [
+            "release_c_api.py",
+            "publish",
+            "--repo",
+            "owner/repo",
+            "--version",
+            "v1.2.3",
+            "--platforms",
+            "linux-x86_64,windows-arm64",
+            "--directory",
+            str(self.assets),
+            "--commit",
+            self.commit,
+            "--variant",
+            "full",
+            "--plan",
+            json.dumps(plan),
+        ]
+        with patch("sys.argv", argv), patch.object(release, "publish") as publish:
+            release.main()
+            self.assertEqual(
+                publish.call_args.args[-1],
+                {"linux-x86_64": ["gds", "httpfs"], "windows-arm64": []},
+            )
 
     def test_publish_retry_skips_identical_assets_and_refuses_replacement(self):
         name = release.asset_names("1.2.3", self.platforms)[0]
