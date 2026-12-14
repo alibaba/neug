@@ -605,7 +605,7 @@ jobs:
         # A package run passes unless a stage actually failed or was cancelled;
         # a legitimately skipped stage (a platform not selected by the plan)
         # must not be reported as a failure.
-        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_NPM $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_NPM_MAIN $STATUS_C_API $STATUS_VERIFY "
+        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_NPM $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_NPM_MAIN $STATUS_C_API $STATUS_MOBILE $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Package Report] NeuG CI Failed"
         else
