@@ -11,6 +11,10 @@ on:
         description: Verify the selected Lite C API artifacts.
         type: boolean
         default: false
+      verify_full_sdk:
+        description: Compile and run a consumer of each full SDK before publishing.
+        type: boolean
+        default: false
       c_api_run_id:
         description: Download C API artifacts from this earlier run; empty uses the current run.
         type: string
@@ -50,6 +54,54 @@ jobs:
     with:
       plan: ${{ needs.ci-plan.outputs.plan }}
       artifact_run_id: ${{ inputs.c_api_run_id }}
+
+  full-sdk:
+    needs: ci-plan
+    if: inputs.verify_full_sdk && !inputs.c_api_only && fromJSON(needs.ci-plan.outputs.plan).matrix[0] != null
+    name: Installed Full SDK / ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.ci-plan.outputs.plan).matrix }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ startsWith(matrix.platform, 'linux-') && 'ubuntu:22.04' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Prepare Independent Linux Image
+      if: runner.os == 'Linux'
+      run: |
+        apt-get update
+        apt-get install -y git ca-certificates python3 python-is-python3 cmake build-essential binutils
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      if: runner.os != 'Linux'
+      with:
+        python-version: '3.11'
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: full-sdk-${{ matrix.platform }}-${{ inputs.c_api_run_id || github.run_id }}
+        run-id: ${{ inputs.c_api_run_id || github.run_id }}
+        github-token: ${{ github.token }}
+        path: full-sdk-download
+    - name: Compile, link, run and load the planned extensions
+      env:
+        PLATFORM: ${{ matrix.platform }}
+        EXTENSIONS: ${{ matrix.extensions }}
+      run: |
+        python scripts/verify_full_sdk.py --directory full-sdk-download \
+          --platform "$PLATFORM" --extensions "$EXTENSIONS"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: full-sdk-verification-${{ matrix.platform }}-${{ github.run_id }}
+        path: build/full-sdk-verify/verification.json
+        if-no-files-found: ignore
 
   # ========================================
   # Verify wheel and extension artifacts in one independent environment per platform.
