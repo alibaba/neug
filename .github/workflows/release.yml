@@ -343,11 +343,13 @@ jobs:
         run-id: ${{ needs.resolve-reuse.outputs.reuse_run_id || github.run_id }}
     - name: Publish Full C SDK Assets
       env:
+        PLAN: ${{ needs.ci-plan.outputs.plan }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         RELEASE_TAG: ${{ github.event.release.tag_name }}
         PLATFORMS: ${{ join(fromJSON(needs.ci-plan.outputs.plan).platforms, ',') }}
       run: |
         python3 scripts/release_c_api.py publish --variant full \
+          --plan "$PLAN" \
           --repo "$GITHUB_REPOSITORY" --version "$RELEASE_TAG" \
           --platforms "$PLATFORMS" --directory full-sdk \
           --commit "$(git rev-parse HEAD)"

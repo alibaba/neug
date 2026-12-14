@@ -46,7 +46,9 @@ def asset_names(version, platforms, variant="lite"):
     return names
 
 
-def validate_packages(directory, version, platforms, commit=None, variant="lite"):
+def validate_packages(
+    directory, version, platforms, commit=None, variant="lite", expected_extensions=None
+):
     """Check the whole release set before uploading any of its files."""
     names = asset_names(version, platforms, variant)
     actual = {p.name for p in directory.iterdir()}
@@ -75,6 +77,13 @@ def validate_packages(directory, version, platforms, commit=None, variant="lite"
                 )
             files = set(metadata["files"])
             if variant == "full":
+                if expected_extensions is not None:
+                    expected = expected_extensions[platform]
+                    declared = metadata["extensions"]
+                    if len(declared) != len(set(declared)) or set(declared) != set(
+                        expected
+                    ):
+                        raise RuntimeError(f"Full SDK extension set mismatch: {name}")
                 runtime = "bin" if PLATFORMS[platform] == "Windows" else "lib"
                 required = {
                     "include/neug/c/neug.h",
@@ -106,8 +115,16 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True)
 
 
-def publish(directory, repo, tag, platforms, commit, variant="lite"):
-    files = validate_packages(directory, tag, platforms, commit, variant)
+def publish(
+    directory, repo, tag, platforms, commit, variant="lite", expected_extensions=None
+):
+    if variant == "full" and (
+        expected_extensions is None or set(expected_extensions) != set(platforms)
+    ):
+        raise RuntimeError("Full SDK publishing requires extensions for every platform")
+    files = validate_packages(
+        directory, tag, platforms, commit, variant, expected_extensions
+    )
     release = json.loads(
         gh("release", "view", tag, "--repo", repo, "--json", "assets,isDraft")
     )
@@ -196,6 +213,9 @@ def main():
     parser.add_argument("--commit", help="Required source commit when publishing")
     parser.add_argument("--extract-to", type=Path, help="Extract verified downloads")
     parser.add_argument("--variant", choices=("lite", "full"), default="lite")
+    parser.add_argument(
+        "--plan", help="Resolved ci-plan JSON; required when publishing the full SDK"
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
         parser.error("repo must be owner/name")
@@ -203,6 +223,17 @@ def main():
     if args.command == "publish":
         if not args.commit:
             parser.error("publish requires --commit")
+        if args.variant == "full" and not args.plan:
+            parser.error("full SDK publish requires --plan")
+        expected_extensions = None
+        if args.plan:
+            rows = json.loads(args.plan)["matrix"]
+            expected_extensions = {
+                row["platform"]: (
+                    row["extensions"].split(";") if row["extensions"] else []
+                )
+                for row in rows
+            }
         publish(
             args.directory,
             args.repo,
@@ -210,6 +241,7 @@ def main():
             platforms,
             args.commit,
             args.variant,
+            expected_extensions,
         )
     else:
         download(args.directory, args.repo, args.version, platforms, args.variant)
