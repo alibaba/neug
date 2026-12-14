@@ -33,6 +33,7 @@
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
 #include "neug/compiler/binder/expression/variable_expression.h"
 #include "neug/compiler/binder/expression_evaluator_utils.h"
+#include "neug/compiler/binder/expression_visitor.h"
 #include "neug/compiler/common/enums/expression_type.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/common/types/date_t.h"
@@ -315,6 +316,11 @@ std::unique_ptr<::common::Expression> GExprConverter::castLiteral(
     return nullptr;
   }
   if (castExpr.getChild(0)->expressionType != common::ExpressionType::LITERAL) {
+    return nullptr;
+  }
+  // Apply the binder's folding policy here too, so casts that cannot preserve
+  // runtime semantics in a compiler vector remain runtime expressions.
+  if (!binder::ConstantExpressionVisitor::isConstant(castExpr)) {
     return nullptr;
   }
   auto& scalarExpr = castExpr.constCast<binder::ScalarFunctionExpression>();

@@ -141,9 +141,14 @@ std::shared_ptr<Expression> ExpressionBinder::bindScalarFunctionExpression(
       // RETURN cast([NULL], "INT64[1][]"), cast([NULL], "INT64[1][][]")
       return children[0];
     }
+    // DATETIME -> DATE must keep both arguments for runtime evaluation: the
+    // compiler date vector cannot represent DATE's legacy hour component.
+    const bool preservesDateHour =
+        children[0]->getDataType().id() == DataTypeId::kTimestampMs &&
+        bindData->resultType.id() == DataTypeId::kDate;
     // run cast function in compiling phase for literal expression
     if (children[0]->expressionType == ExpressionType::LITERAL &&
-        function->execFunc) {
+        function->execFunc && !preservesDateHour) {
       auto child = children[0];
       if (child->getDataType().id() == DataTypeId::kUnknown) {
         child = implicitCastIfNecessary(child, DataType::Varchar());

@@ -241,24 +241,62 @@ def test_range_index_temporal_properties(
     db.close()
 
 
-def test_date_range_index_preserves_legacy_hour_order(tmp_path):
-    db = Database(str(tmp_path), mode="w")
+@pytest.mark.parametrize("checkpoint", [True, False])
+def test_date_range_index_preserves_legacy_hour_order(tmp_path, checkpoint):
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()
     conn.execute("CREATE NODE TABLE Person(id INT64, age DATE, PRIMARY KEY(id))")
     for key, hour in enumerate([0, 12, 13]):
+        text = f"1970-01-01 {hour:02d}:00:00"
         conn.execute(
             "CREATE (:Person {id: $id, age: CAST(CAST($value, 'DATETIME'), 'DATE')})",
-            parameters={"id": key, "value": f"1970-01-01 {hour:02d}:00:00"},
+            parameters={"id": key, "value": text},
         )
-    predicate = "n.age > CAST(CAST($value, 'DATETIME'), 'DATE')"
+        conn.execute(
+            f"CREATE (:Person {{id: {key + 3}, "
+            f"age: CAST(CAST('{text}', 'DATETIME'), 'DATE')}})"
+        )
+
+    literal = "CAST(CAST('1970-01-01 12:00:00', 'DATETIME'), 'DATE')"
+    parameter = "CAST(CAST($value, 'DATETIME'), 'DATE')"
     parameters = {"value": "1970-01-01 12:00:00"}
-    assert_query(conn, predicate, [[2]], parameters=parameters, indexed=False)
+    later = "CAST(CAST('1970-01-01 13:00:00', 'DATETIME'), 'DATE')"
+    for bound in (literal, parameter):
+        assert list(
+            conn.execute(f"RETURN {later} > {bound}", parameters=parameters)
+        ) == [[True]]
+
+    def check_queries(indexed):
+        for bound in (literal, parameter):
+            for operator, expected in (
+                (">", [[2], [5]]),
+                ("=", [[1], [4]]),
+                ("<", [[0], [3]]),
+            ):
+                assert_query(
+                    conn,
+                    f"n.age {operator} {bound}",
+                    expected,
+                    parameters=parameters,
+                    indexed=indexed,
+                )
+            assert_query(
+                conn,
+                f"{bound} < n.age",
+                [[2], [5]],
+                parameters=parameters,
+                indexed=indexed,
+            )
+
+    check_queries(indexed=False)
     conn.execute("CREATE INDEX person_time ON Person USING RANGE (age)")
-    assert_query(conn, predicate, [[2]], parameters=parameters)
+    check_queries(indexed=True)
     conn.close()
     db.close()
-    db = Database(str(tmp_path), mode="w")
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()
-    assert_query(conn, predicate, [[2]], parameters=parameters)
+    check_queries(indexed=True)
+    conn.execute("DROP INDEX person_time")
+    check_queries(indexed=False)
     conn.close()
     db.close()
