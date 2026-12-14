@@ -16,7 +16,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-sdk-revisions:
+    name: Check SDK Release Inputs
+    if: github.repository == 'alibaba/neug'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Check Release Version
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        python3 scripts/bump_version.py --check
+        version=$(cat NEUG_VERSION)
+        if [[ "$RELEASE_TAG" != "v$version" ]]; then
+          echo "::error::Release tag $RELEASE_TAG does not match NEUG_VERSION $version"
+          exit 1
+        fi
+    - uses: ./.github/actions/checkout-rust-sdk
+      with:
+        require-merged: 'true'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+    - uses: ./.github/actions/checkout-dart-sdk
+      with:
+        require-merged: 'true'
+    - uses: ./.github/actions/checkout-nodejs-sdk
+      with:
+        require-merged: 'true'
+    - name: Validate Node.js SDK inputs
+      run: |
+        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
+
   ci-plan:
+    needs: check-sdk-revisions
+    if: >-
+      !cancelled() &&
+      (needs.check-sdk-revisions.result == 'success' || needs.check-sdk-revisions.result == 'skipped')
     uses: ./.github/workflows/ci-plan.yml
 
   # Locate a prior successful dry-run of package.yml on this exact commit so the
@@ -163,11 +205,11 @@ jobs:
             echo "::error::Expected one npm tarball for $platform"
             exit 1
           fi
-          python3 tools/nodejs_bind/scripts/validate_npm_version.py \
+          python3 scripts/validate_npm_version.py \
             "${tarballs[0]}" "@neug-ai/$platform" "$VERSION"
           optional_dependencies+=(--optional-dependency "@neug-ai/$platform")
         done < <(printf '%s' "$CI_PLAN" | jq -r '.platforms[]')
-        python3 tools/nodejs_bind/scripts/validate_npm_version.py \
+        python3 scripts/validate_npm_version.py \
           dist/npm/neug-ai-neug-*.tgz '@neug-ai/neug' "$VERSION" "${optional_dependencies[@]}"
         # Upload exactly the tarballs produced and verified by package.
         while IFS= read -r platform; do
@@ -381,6 +423,7 @@ jobs:
       actions: read
     steps:
     - uses: actions/checkout@v4
+    - uses: ./.github/actions/checkout-dart-sdk
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
@@ -414,30 +457,22 @@ jobs:
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
       RUST_TOOLCHAIN: '1.85.0'
-      RUST_MANIFEST: tools/rust_bind/neug/Cargo.toml
+      RUST_MANIFEST: rust-sdk/Cargo.toml
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
-    - name: Check Release Version
-      run: |
-        python scripts/bump_version.py --check
-        version=$(cat NEUG_VERSION)
-        if [[ "$RELEASE_TAG" != "v$version" ]]; then
-          echo "::error::Release tag $RELEASE_TAG does not match NEUG_VERSION $version"
-          exit 1
-        fi
+    - uses: ./.github/actions/checkout-rust-sdk
 
     - name: Test and Verify the Crate with Automatic SDK Download
       # publish_c_api verifies the release commit before uploading the assets.
       # Exercise the same SDK discovery and runtime loading as crate users.
       run: |
         rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-        cargo "+$RUST_TOOLCHAIN" test --manifest-path "$RUST_MANIFEST" -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" test --locked --manifest-path "$RUST_MANIFEST" -- --test-threads=1
         cargo "+$RUST_TOOLCHAIN" run --locked --manifest-path "$RUST_MANIFEST" --example basic
         cargo "+$RUST_TOOLCHAIN" publish --manifest-path "$RUST_MANIFEST" \
           --registry crates-io --locked --dry-run
@@ -475,6 +510,7 @@ jobs:
   report:
     if: always()
     needs:
+      - check-sdk-revisions
       - ci-plan
       - resolve-reuse
       - package
@@ -508,6 +544,7 @@ jobs:
         fi
         WEBHOOK_URL="https://oapi.dingtalk.com/robot/send?access_token=${DINGTALK_TOKEN}"
         TAG="${{ github.event.release.tag_name }}"
+        STATUS_SDK_INPUTS="${{ needs.check-sdk-revisions.result }}"
         STATUS_PLAN="${{ needs.ci-plan.result }}"
         STATUS_PACKAGE="${{ needs.package.result }}"
         STATUS_WHEEL="${{ needs.publish_wheel.result }}"
@@ -520,10 +557,9 @@ jobs:
         STATUS_VERIFY="${{ needs.verify_published.result }}"
         # A release passes unless a stage actually failed or was cancelled; a
         # legitimately skipped stage (e.g. package when reusing dry-run
-        # artifacts) must not be reported as a failure. ci-plan is included so
-        # that a plan failure cascading every downstream stage to skipped is
-        # still surfaced as Failed instead of a bogus Passed.
-        STATUSES=" $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_CRATE $STATUS_VERIFY "
+        # artifacts) must not be reported as a failure. Check the setup jobs
+        # as well so a failure there propagates to the release status.
+        STATUSES=" $STATUS_SDK_INPUTS $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_MOBILE $STATUS_CRATE $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Release Report] NeuG $TAG Failed"
         else
@@ -535,7 +571,7 @@ jobs:
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **mobile SDK**: ${STATUS_MOBILE}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n- **check-sdk-revisions**: ${STATUS_SDK_INPUTS}\\n- **ci-plan**: ${STATUS_PLAN}\\n- **package**: ${STATUS_PACKAGE}\\n- **publish_wheel**: ${STATUS_WHEEL}\\n- **publish_npm**: ${STATUS_NPM}\\n- **publish_extension**: ${STATUS_EXTENSION}\\n- **publish_java**: ${STATUS_JAVA}\\n- **publish_c_api**: ${STATUS_C_API}\\n- **mobile SDK**: ${STATUS_MOBILE}\\n- **publish_crate**: ${STATUS_CRATE}\\n- **verify_published**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"

@@ -16,13 +16,27 @@ else:
     from package_c_api import ROOT, extract_package, sha256
     from release_c_api import publish_files, version_number
 
-SDK = ROOT / "tools/dart_bind"
+SDK = ROOT / "dart-sdk"
+SDK_REVISION = (ROOT / ".github/dart-sdk-revision").read_text().strip()
 TARGETS = {
     "android_arm64": "libneug.so",
     "android_x64": "libneug.so",
     "ios_arm64_device": "libneug.dylib",
     "ios_arm64_simulator": "libneug.dylib",
 }
+
+
+def check_sdk_checkout():
+    git = ["git", "-C", str(SDK)]
+    if not (SDK / ".git").exists():
+        raise ValueError("Check out neug-ai/neug-dart in dart-sdk/ first")
+    if (
+        subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+        != SDK_REVISION
+    ):
+        raise ValueError("Dart SDK checkout does not match .github/dart-sdk-revision")
+    if subprocess.check_output(git + ["status", "--porcelain"]):
+        raise ValueError("Dart SDK checkout has uncommitted changes")
 
 
 def check_library(target, path):
@@ -78,14 +92,19 @@ def validate(root, version, commit=None):
         rf"^version: {re.escape(version)}$", (root / "pubspec.yaml").read_text(), re.M
     ):
         raise ValueError("Mobile SDK version mismatch")
+    if metadata.get("dart_sdk_commit") != SDK_REVISION:
+        raise ValueError("Mobile archive uses a different Dart SDK revision")
     if commit and (metadata["commit"] != commit or metadata["dirty"]):
         raise ValueError("Mobile SDK does not match the clean release commit")
-    names = set(payload(root / "native"))
+    sources = payload(root / "native")
+    names = set(sources)
     actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
     if actual != names | {"manifest.json"} or set(metadata["files"]) != names:
         raise ValueError("Unexpected mobile SDK files")
     for name, digest in metadata["files"].items():
-        if sha256(root / name) != digest:
+        if sha256(root / name) != digest or (
+            not name.startswith("native/") and sha256(sources[name]) != digest
+        ):
             raise ValueError(f"File checksum mismatch: {name}")
     for target, name in TARGETS.items():
         directory = root / "native" / target
@@ -95,10 +114,12 @@ def validate(root, version, commit=None):
 
 
 def build(archive, native, version):
+    check_sdk_checkout()
     files = payload(native)
     git = ["git", "-C", str(ROOT)]
     metadata = {
         "version": version,
+        "dart_sdk_commit": SDK_REVISION,
         "commit": subprocess.check_output(
             git + ["rev-parse", "HEAD"], text=True
         ).strip(),
@@ -151,6 +172,7 @@ def main():
             root = extract_package(archive, staging)
             if root.name != archive.name[:-7]:
                 raise ValueError("Unexpected mobile SDK directory")
+            check_sdk_checkout()
             validate(root, version, args.commit)
             if destination:
                 staging.replace(destination)

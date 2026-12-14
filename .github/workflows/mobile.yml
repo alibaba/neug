@@ -5,7 +5,11 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/mobile.yml'
-      - 'tools/dart_bind/**'
+      - '.github/dart-sdk-revision'
+      - '.github/actions/checkout-dart-sdk/**'
+      - '.github/workflows/package-mobile.yml'
+      - 'scripts/package_mobile.py'
+      - 'tests/scripts/test_package_mobile.py'
       - 'tests/mobile/**'
       - 'tests/c_api/smoke.c'
       - 'scripts/build_android.sh'
@@ -56,6 +60,8 @@ jobs:
         with:
           submodules: ${{ inputs.archive && 'false' || 'recursive' }}
           persist-credentials: false
+
+      - uses: ./.github/actions/checkout-dart-sdk
 
       - uses: subosito/flutter-action@v2
         with:
@@ -114,10 +120,11 @@ jobs:
           script: flutter test --no-pub integration_test/neug_mobile_test.dart -d emulator-5554 --reporter expanded
 
       - name: Test on iPhone
+        timeout-minutes: 30
         if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}/neug_mobile_demo
         run: |
           device_id=$(xcrun simctl list devices available --json | jq -er \
             'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
           xcrun simctl bootstatus "$device_id" -b
-          flutter test --no-pub integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded
+          flutter test --no-pub integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded --verbose

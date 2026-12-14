@@ -10,9 +10,10 @@ Optional environment variables:
   ANDROID_ABI        arm64-v8a (default) or x86_64
   ANDROID_PLATFORM   Minimum API level, default 24 (numeric value only)
   NEUG_HOST_PROTOC   Absolute path to host protoc; built from bundled sources if unset
+  NEUG_DART_SDK      Path to the NeuG Dart SDK checkout (default: dart-sdk/)
   BUILD_JOBS         Parallel jobs, default 2, capped at the host physical core count
 Output: library, dependency list, and symbol list under build/android-<arm64|x64>/dist/.
-After validation, update the library and manifest in tools/dart_bind/native/android_<arm64|x64>/.
+After validation, update the library and manifest in dart-sdk/native/android_<arm64|x64>/.
 EOF
   exit 0
 fi
@@ -21,6 +22,8 @@ fail() { echo "Error: $*" >&2; exit 1; }
 command -v cmake >/dev/null || fail 'Install CMake and add it to PATH'
 command -v python3 >/dev/null || fail 'Install Python 3 to stage artifacts in the Dart SDK'
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+dart_sdk="${NEUG_DART_SDK:-$repo_root/dart-sdk}"
+[[ -f "$dart_sdk/tool/stage_library.py" ]] || fail "Missing NeuG Dart SDK at $dart_sdk. See doc/source/reference/dart_api/index.md."
 ndk_root="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_HOME:-}/ndk/28.2.13676358}}"
 [[ -f "$ndk_root/build/cmake/android.toolchain.cmake" ]] || fail 'NDK not found; set ANDROID_NDK_HOME'
 ndk_root="$(cd "$ndk_root" && pwd)"
@@ -102,8 +105,8 @@ cp "$build_dir/dependencies.txt" "$build_dir/symbols.txt" "$build_dir/dist/"
 "$toolchain/bin/clang" --target="$triple$api" --sysroot="$toolchain/sysroot" \
   -std=c11 -fPIE -pie -I"$repo_root/include" "$repo_root/tests/c_api/smoke.c" \
   -L"$build_dir/dist" -lneug -o "$build_dir/dist/c_api_smoke"
-python3 "$repo_root/tools/dart_bind/tool/stage_library.py" "android_$target" \
+python3 "$dart_sdk/tool/stage_library.py" "android_$target" \
   "$build_dir/dist/libneug.so"
 echo "Android $abi build completed: $build_dir/dist"
-echo "Dart SDK native library updated: $repo_root/tools/dart_bind/native/android_$target"
+echo "Dart SDK native library updated: $dart_sdk/native/android_$target"
 echo 'Build validation only; loading, reads, writes, transactions, and persistence still require Android runtime validation.'

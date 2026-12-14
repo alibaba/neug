@@ -13,7 +13,14 @@ extracted directory. Run `cd ../neug_mobile_demo`, then continue below at **Star
 
 ## Build the native libraries from source
 
-Start from the same NeuG checkout for the SDK source and native libraries. Install CMake, a C/C++ toolchain, Make, and Python 3. Initialize dependencies from the NeuG repository root with `git submodule update --init --recursive`. The example was tested with Flutter 3.47.2.
+Install CMake, a C/C++ toolchain, Make, and Python 3. Initialize dependencies from the NeuG repository root with `git submodule update --init --recursive`. The example was tested with Flutter 3.47.2.
+
+The [Dart SDK](https://github.com/neug-ai/neug-dart) is maintained separately. From the NeuG root, clone it once and select the exact revision tested with this checkout. Repeat the second command after updating NeuG.
+
+```sh
+git clone https://github.com/neug-ai/neug-dart.git dart-sdk
+git -C dart-sdk checkout --detach "$(cat .github/dart-sdk-revision)"
+```
 
 For Android, install the Android SDK and NDK r28c. For the Flutter app build, also have a JDK available to Gradle. The example was tested with Android SDK Platform 36 and JDK 21. Run the native build command from the NeuG repository root. For an x86-64 emulator, set `ANDROID_ABI=x86_64`.
 
@@ -28,7 +35,7 @@ bash scripts/build_ios.sh simulator
 bash scripts/build_ios.sh device
 ```
 
-The iOS simulator and iPhone use separate ARM64 libraries. The build scripts stage each library under `tools/dart_bind/native/`. Android targets API 24 or later, and the iOS libraries target iOS 15 or later.
+The iOS simulator and iPhone use separate ARM64 libraries. The build scripts stage each library under `dart-sdk/native/`. Android targets API 24 or later, and the iOS libraries target iOS 15 or later.
 
 ## Run the mobile example
 
@@ -37,7 +44,7 @@ This example stores two photo descriptions and a relationship in a transaction. 
 From the NeuG repository root, generate a self-contained Flutter application next to the checkout. The command adds the local Dart SDK dependency, sets the mobile deployment targets, and copies in the example. It uses two sample captions defined in the repository.
 
 ```sh
-bash tools/dart_bind/example/create_mobile_demo.sh ../neug_mobile_demo
+bash dart-sdk/example/create_mobile_demo.sh ../neug_mobile_demo
 cd ../neug_mobile_demo
 ```
 

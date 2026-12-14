@@ -5,7 +5,7 @@ if [[ $# != 1 ]]; then
   exit 1
 fi
 tests="$(cd "$(dirname "$0")" && pwd)"
-sdk="${NEUG_DART_SDK:-$tests/../../tools/dart_bind}"
+sdk="${NEUG_DART_SDK:-$tests/../../dart-sdk}"
 bash "$sdk/example/create_mobile_demo.sh" "$1"
 cd "$1"
 mkdir -p integration_test

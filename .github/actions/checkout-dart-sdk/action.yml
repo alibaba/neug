@@ -1,0 +1,42 @@
+name: Checkout Dart SDK
+description: Check out the pinned NeuG Dart SDK and verify its version against NEUG_VERSION.
+inputs:
+  require-merged:
+    description: Require the pinned commit to be part of neug-ai/neug-dart main before a release.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read the Dart SDK revision
+      id: revision
+      shell: bash
+      run: |
+        revision=$(cat .github/dart-sdk-revision)
+        if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+          echo '::error::.github/dart-sdk-revision must contain a full commit SHA'
+          exit 1
+        fi
+        echo "sha=$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: ${{ steps.revision.outputs.sha }}
+        path: dart-sdk
+        fetch-depth: ${{ inputs.require-merged == 'true' && '0' || '1' }}
+        persist-credentials: false
+    - name: Check the published source is merged
+      if: inputs.require-merged == 'true'
+      shell: bash
+      run: |
+        if ! git -C dart-sdk merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+          echo '::error::The pinned Dart SDK commit must be merged to neug-ai/neug-dart main before publishing'
+          exit 1
+        fi
+    - name: Check the Dart package version
+      shell: bash
+      run: |
+        version=$(cat NEUG_VERSION)
+        if ! grep -Fxq 'name: neug' dart-sdk/pubspec.yaml || ! grep -Fxq "version: $version" dart-sdk/pubspec.yaml; then
+          echo "::error::Expected Dart package neug $version"
+          exit 1
+        fi

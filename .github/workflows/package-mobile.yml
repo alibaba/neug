@@ -26,6 +26,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - uses: ./.github/actions/checkout-dart-sdk
       - name: Build Android library
         if: runner.os == 'Linux'
         env:
@@ -39,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: tools/dart_bind/native/${{ matrix.target }}/
+          path: dart-sdk/native/${{ matrix.target }}/
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -49,6 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-dart-sdk
       - uses: actions/download-artifact@v4
         with:
           pattern: '{android_arm64,android_x64,ios_arm64_device,ios_arm64_simulator}'
