@@ -175,9 +175,19 @@ static bool isConstantExpression(const std::shared_ptr<Expression> expression) {
     auto& func = expression->constCast<ScalarFunctionExpression>();
     if (func.getFunction().name == "CAST") {
       return isConstantExpression(func.getChild(0));
-    } else {
-      return false;
     }
+    // A list may remain unfolded to preserve an element's runtime semantics
+    // (for example DATETIME -> DATE). It is still a valid index bound when
+    // every element is independent of the scanned row.
+    if (func.getFunction().name == function::ListCreationFunction::name) {
+      for (const auto& child : func.getChildren()) {
+        if (!isConstantExpression(child)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
   }
   default:
     return false;

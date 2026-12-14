@@ -287,6 +287,29 @@ def test_date_range_index_preserves_legacy_hour_order(tmp_path, checkpoint):
                 parameters=parameters,
                 indexed=indexed,
             )
+            assert_query(
+                conn,
+                f"n.age IN [{bound}]",
+                [[1], [4]],
+                parameters=parameters,
+                indexed=indexed,
+            )
+        assert_query(
+            conn,
+            f"n.age IN [{literal}, {parameter}, {later}, CAST(NULL, 'DATE'), {literal}]",
+            [[1], [2], [4], [5]],
+            parameters=parameters,
+            indexed=indexed,
+        )
+        for hour, expected in ((13, [[2], [5]]), (0, [[0], [3]])):
+            assert_query(
+                conn,
+                f"n.age IN [{parameter}]",
+                expected,
+                parameters={"value": f"1970-01-01 {hour:02d}:00:00"},
+                indexed=indexed,
+            )
+        assert_query(conn, "n.age IN [n.age]", [[i] for i in range(6)], indexed=False)
 
     check_queries(indexed=False)
     conn.execute("CREATE INDEX person_time ON Person USING RANGE (age)")
