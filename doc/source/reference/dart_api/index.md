@@ -15,11 +15,10 @@ extracted directory. Run `cd ../neug_mobile_demo`, then continue below at **Star
 
 Install CMake, a C/C++ toolchain, Make, and Python 3. Initialize dependencies from the NeuG repository root with `git submodule update --init --recursive`. The example was tested with Flutter 3.47.2.
 
-The [Dart SDK](https://github.com/neug-ai/neug-dart) is maintained separately. From the NeuG root, clone it once and select the exact revision tested with this checkout. Repeat the second command after updating NeuG.
+The [Dart SDK](https://github.com/neug-ai/neug-dart) is maintained separately. For Flutter development, clone its main branch from the NeuG root, just as the integration tests do. The native build scripts can also run without a Dart checkout.
 
 ```sh
 git clone https://github.com/neug-ai/neug-dart.git dart-sdk
-git -C dart-sdk checkout --detach "$(cat .github/dart-sdk-revision)"
 ```
 
 For Android, install the Android SDK and NDK r28c. For the Flutter app build, also have a JDK available to Gradle. The example was tested with Android SDK Platform 36 and JDK 21. Run the native build command from the NeuG repository root. For an x86-64 emulator, set `ANDROID_ABI=x86_64`.
@@ -35,7 +34,7 @@ bash scripts/build_ios.sh simulator
 bash scripts/build_ios.sh device
 ```
 
-The iOS simulator and iPhone use separate ARM64 libraries. The build scripts stage each library under `dart-sdk/native/`. Android targets API 24 or later, and the iOS libraries target iOS 15 or later.
+The iOS simulator and iPhone use separate ARM64 libraries. With the Dart checkout present, the build scripts stage each library under `dart-sdk/native/`. Android targets API 24 or later, and the iOS libraries target iOS 15 or later.
 
 ## Run the mobile example
 

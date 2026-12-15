@@ -91,6 +91,12 @@ ARTKey ARTKey::CreateKey(ARTArenaAllocator& allocator,
     return CreateARTKey<float>(allocator, value);
   case DataTypeId::kDouble:
     return CreateARTKey<double>(allocator, value);
+  case DataTypeId::kDate:
+    // Preserve the packed Date representation used by its comparison operators.
+    return CreateARTKey<uint32_t>(allocator, value.GetValue<Date>().to_u32());
+  case DataTypeId::kTimestampMs:
+    return CreateARTKey<int64_t>(allocator,
+                                 value.GetValue<DateTime>().milli_second);
   case DataTypeId::kVarchar: {
     const auto& string = StringValue::Get(value);
     return CreateARTKey(allocator, string_t(string));

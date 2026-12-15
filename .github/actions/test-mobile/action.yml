@@ -1,0 +1,37 @@
+name: Test NeuG on a mobile simulator
+description: Run the Flutter example and rollback test with a checked out or unpacked SDK.
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.47.2'
+        cache: true
+    - name: Prepare the public Flutter example and its integration tests
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../tests/mobile/prepare.sh" "$RUNNER_TEMP/neug_mobile_demo"
+
+    - name: Enable Android emulator acceleration
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo chmod a+rw /dev/kvm
+
+    - name: Test on Android
+      if: runner.os == 'Linux'
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 35
+        arch: x86_64
+        emulator-port: 5554
+        working-directory: ${{ runner.temp }}/neug_mobile_demo
+        script: flutter test --no-pub integration_test/neug_mobile_test.dart -d emulator-5554 --reporter expanded
+
+    - name: Test on iPhone
+      if: runner.os == 'macOS'
+      working-directory: ${{ runner.temp }}/neug_mobile_demo
+      shell: bash
+      run: |
+        device_id=$(xcrun simctl list devices available --json | jq -er \
+          'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
+        xcrun simctl bootstatus "$device_id" -b
+        flutter test --no-pub integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded --verbose

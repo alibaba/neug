@@ -209,10 +209,12 @@ void ValueVector::copyFromValue(uint64_t pos, const Value& value) {
     COPY_SCALAR(kUInt16, uint16_t)
     COPY_SCALAR(kInternalId, internalID_t)
 #undef COPY_SCALAR
-  case DataTypeId::kDate:
+  case DataTypeId::kDate: {
+    const auto date = value.GetValue<Date>();
     getValue<compiler_impl::date_t>(pos) =
-        compiler_impl::date_t{value.GetValue<Date>().to_num_days()};
+        compiler_impl::Date::fromDate(date.year(), date.month(), date.day());
     return;
+  }
   case DataTypeId::kTimestampMs:
     getValue<compiler_impl::timestamp_ms_t>(pos) =
         compiler_impl::timestamp_ms_t{value.GetValue<DateTime>().milli_second};
@@ -271,8 +273,18 @@ Value ValueVector::getAsValue(uint64_t pos) const {
 #undef READ_SCALAR
   case DataTypeId::kInternalId:
     return Value::INTERNAL_ID(getValue<internalID_t>(pos));
-  case DataTypeId::kDate:
-    return Value::DATE(Date(getValue<compiler_impl::date_t>(pos).days));
+  case DataTypeId::kDate: {
+    // Convert calendar components directly: system_clock can have a narrower
+    // range than DATE (for example, nanosecond clocks overflow after 2262).
+    int32_t year, month, day;
+    compiler_impl::Date::convert(getValue<compiler_impl::date_t>(pos), year,
+                                 month, day);
+    Date result;
+    result.value.internal = {0, static_cast<uint32_t>(day),
+                             static_cast<uint32_t>(month),
+                             static_cast<uint32_t>(year)};
+    return Value::DATE(result);
+  }
   case DataTypeId::kTimestampMs:
     return Value::TIMESTAMPMS(
         DateTime(getValue<compiler_impl::timestamp_ms_t>(pos).value));

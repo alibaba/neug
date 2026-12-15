@@ -20,7 +20,7 @@ sdk_path="$(xcrun --sdk "$sdk" --show-sdk-path)" || fail "找不到 $sdk SDK。�
 command -v cmake >/dev/null || fail "找不到 cmake，请激活开发环境或将 CMake 加入 PATH。"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 dart_sdk="${NEUG_DART_SDK:-$repo/dart-sdk}"
-[[ -f "$dart_sdk/tool/stage_library.py" ]] || fail "Missing NeuG Dart SDK at $dart_sdk. See doc/source/reference/dart_api/index.md."
+[[ -z "${NEUG_DART_SDK:-}" || -f "$dart_sdk/tool/stage_library.py" ]] || fail "Missing NeuG Dart SDK at $dart_sdk. See doc/source/reference/dart_api/index.md."
 build="$repo/build/ios-arm64-$target"
 jobs="${BUILD_JOBS:-2}"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || fail "BUILD_JOBS 必须是正整数。"
@@ -55,4 +55,7 @@ while read -r symbol; do
 done < "$build/src/c_api.symbols"
 xcrun otool -L "$library" > "$build/dependencies.txt"
 awk 'NR > 2 && $1 !~ "^(/usr/lib/|/System/Library/)" { print "意外的动态库依赖：" $1; error = 1 } END { exit error }' "$build/dependencies.txt"
-python3 "$dart_sdk/tool/stage_library.py" "ios_arm64_$target" "$library"
+echo "iOS $target build completed: $library"
+if [[ -f "$dart_sdk/tool/stage_library.py" ]]; then
+  python3 "$dart_sdk/tool/stage_library.py" "ios_arm64_$target" "$library"
+fi

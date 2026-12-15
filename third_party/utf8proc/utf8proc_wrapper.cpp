@@ -1,5 +1,7 @@
 #include "include/utf8proc_wrapper.h"
 
+#include <stdexcept>
+
 #include "include/utf8proc.h"
 
 using namespace std;
@@ -134,6 +136,35 @@ int Utf8Proc::codepointLength(int cp) { return utf8proc_codepoint_length(cp); }
 
 bool Utf8Proc::codepointToUtf8(int cp, int& sz, char* c) {
   return utf8proc_codepoint_to_utf8(cp, sz, c);
+}
+
+std::optional<std::string> Utf8Proc::findNextLegalUtf8(std::string prefix) {
+  if (!isValid(prefix.data(), prefix.size())) {
+    throw std::invalid_argument("Prefix must be valid UTF-8");
+  }
+  while (!prefix.empty()) {
+    auto pos = prefix.size() - 1;
+    while ((static_cast<unsigned char>(prefix[pos]) & 0xc0) == 0x80) {
+      --pos;
+    }
+    int size = 0;
+    auto codepoint = utf8ToCodepoint(prefix.data() + pos, size);
+    prefix.resize(pos);
+    if (codepoint == 0x10ffff) {
+      continue;
+    }
+    ++codepoint;
+    if (codepoint == 0xd800) {
+      codepoint = 0xe000;
+    }
+    char bytes[4];
+    if (!codepointToUtf8(codepoint, size, bytes)) {
+      throw std::logic_error("Cannot encode UTF-8 prefix upper bound");
+    }
+    prefix.append(bytes, size);
+    return prefix;
+  }
+  return std::nullopt;
 }
 
 }  // namespace utf8proc

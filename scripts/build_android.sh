@@ -13,7 +13,7 @@ Optional environment variables:
   NEUG_DART_SDK      Path to the NeuG Dart SDK checkout (default: dart-sdk/)
   BUILD_JOBS         Parallel jobs, default 2, capped at the host physical core count
 Output: library, dependency list, and symbol list under build/android-<arm64|x64>/dist/.
-After validation, update the library and manifest in dart-sdk/native/android_<arm64|x64>/.
+If the Dart SDK is present, update the library and manifest in dart-sdk/native/android_<arm64|x64>/.
 EOF
   exit 0
 fi
@@ -23,7 +23,7 @@ command -v cmake >/dev/null || fail 'Install CMake and add it to PATH'
 command -v python3 >/dev/null || fail 'Install Python 3 to stage artifacts in the Dart SDK'
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 dart_sdk="${NEUG_DART_SDK:-$repo_root/dart-sdk}"
-[[ -f "$dart_sdk/tool/stage_library.py" ]] || fail "Missing NeuG Dart SDK at $dart_sdk. See doc/source/reference/dart_api/index.md."
+[[ -z "${NEUG_DART_SDK:-}" || -f "$dart_sdk/tool/stage_library.py" ]] || fail "Missing NeuG Dart SDK at $dart_sdk. See doc/source/reference/dart_api/index.md."
 ndk_root="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_HOME:-}/ndk/28.2.13676358}}"
 [[ -f "$ndk_root/build/cmake/android.toolchain.cmake" ]] || fail 'NDK not found; set ANDROID_NDK_HOME'
 ndk_root="$(cd "$ndk_root" && pwd)"
@@ -105,8 +105,8 @@ cp "$build_dir/dependencies.txt" "$build_dir/symbols.txt" "$build_dir/dist/"
 "$toolchain/bin/clang" --target="$triple$api" --sysroot="$toolchain/sysroot" \
   -std=c11 -fPIE -pie -I"$repo_root/include" "$repo_root/tests/c_api/smoke.c" \
   -L"$build_dir/dist" -lneug -o "$build_dir/dist/c_api_smoke"
-python3 "$dart_sdk/tool/stage_library.py" "android_$target" \
-  "$build_dir/dist/libneug.so"
 echo "Android $abi build completed: $build_dir/dist"
-echo "Dart SDK native library updated: $dart_sdk/native/android_$target"
+if [[ -f "$dart_sdk/tool/stage_library.py" ]]; then
+  python3 "$dart_sdk/tool/stage_library.py" "android_$target" "$build_dir/dist/libneug.so"
+fi
 echo 'Build validation only; loading, reads, writes, transactions, and persistence still require Android runtime validation.'

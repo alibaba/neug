@@ -35,6 +35,73 @@ from neug.proto.error_pb2 import ERR_QUERY_SYNTAX
 logger = logging.getLogger(__name__)
 
 
+@pytest.mark.parametrize("checkpoint", [True, False])
+def test_date_normalization_is_idempotent(tmp_path, checkpoint):
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
+    conn = db.connect()
+    conn.execute(
+        "CREATE NODE TABLE Event(id INT64 PRIMARY KEY, raw DATETIME, day DATE)"
+    )
+    inputs = [
+        ("1970-01-01 12:00:00", datetime.datetime(1970, 1, 1)),
+        ("1970-01-01 13:00:00", datetime.datetime(1970, 1, 1)),
+        ("1969-12-31 23:59:59.999", datetime.datetime(1969, 12, 31)),
+        ("1970-01-01 07:59:59.999+08:00", datetime.datetime(1969, 12, 31)),
+        ("1600-02-29 13:00:00", datetime.datetime(1600, 2, 29)),
+        ("2999-01-01 13:00:00", datetime.datetime(2999, 1, 1)),
+    ]
+    parameter = "CAST(CAST($value, 'DATETIME'), 'DATE')"
+    for key, (raw, expected) in enumerate(inputs):
+        literal = f"CAST(CAST('{raw}', 'DATETIME'), 'DATE')"
+        assert list(
+            conn.execute(
+                f"RETURN {literal} = {parameter}, "
+                f"CAST({literal}, 'DATETIME'), CAST({parameter}, 'DATETIME'), "
+                f"CAST({literal} - {parameter}, 'INT64')",
+                parameters={"value": raw},
+            )
+        ) == [[True, expected, expected, 0]]
+        conn.execute(
+            f"CREATE (:Event {{id: $id, raw: CAST($value, 'DATETIME'), day: {parameter}}})",
+            parameters={"id": key, "value": raw},
+        )
+    assert list(
+        conn.execute(
+            "RETURN CAST(CAST('1970-01-01 13:00:00', 'DATETIME'), 'DATE') > "
+            "CAST(CAST('1970-01-01 12:00:00', 'DATETIME'), 'DATE')"
+        )
+    ) == [[False]]
+    assert list(
+        conn.execute(
+            "RETURN CAST(CAST(CAST('1970-01-02 13:00:00', 'DATETIME'), 'DATE') - "
+            "CAST(CAST('1970-01-01 12:00:00', 'DATETIME'), 'DATE'), 'INT64')"
+        )
+    ) == [[86400000]]
+
+    def check():
+        assert list(
+            conn.execute(
+                "MATCH (n:Event) RETURN n.id, CAST(n.day, 'DATETIME') ORDER BY n.id"
+            )
+        ) == [[key, expected] for key, (_, expected) in enumerate(inputs)]
+
+    check()
+    for _ in range(2):
+        conn.execute("MATCH (n:Event) SET n.day = CAST(n.raw, 'DATE')")
+        check()
+        conn.execute(
+            "MATCH (n:Event) SET n.day = CAST(CAST(n.day, 'DATETIME'), 'DATE')"
+        )
+        check()
+    conn.close()
+    db.close()
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
+    conn = db.connect()
+    check()
+    conn.close()
+    db.close()
+
+
 def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_scans):
     _, conn = empty_db
     check_label_hole_property_scans(conn)

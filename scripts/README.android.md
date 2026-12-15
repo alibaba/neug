@@ -1,12 +1,11 @@
-This guide describes building NeuG Lite for Android on macOS or Linux x86_64. The entry point is `scripts/build_android.sh`. It produces a native library and a device test executable, then automatically stages the library in the Dart SDK after validation.
+This guide describes building NeuG Lite for Android on macOS or Linux x86_64. The entry point is `scripts/build_android.sh`. It produces a native library and a device test executable, then stages the validated library if the Dart SDK is present.
 
 Prerequisites are CMake, a host C/C++ compiler, make, Python 3, the repository's third-party sources, and Android NDK r28c (28.2.13676358). Python runs only on the build host to stage artifacts. Linux hosts also need `lscpu`. The NDK directory must contain `build/cmake/android.toolchain.cmake`.
 
-From the NeuG root, check out the pinned Dart SDK once, then build the library. If you already have a separate SDK checkout, set `NEUG_DART_SDK` to its absolute path instead of cloning it again.
+From the NeuG root, clone the Dart SDK once for Flutter development. Skip the clone if you only need the native library. If you already have a separate SDK checkout, set `NEUG_DART_SDK` to its absolute path instead of cloning it again.
 
 ```bash
 git clone https://github.com/neug-ai/neug-dart.git dart-sdk
-git -C dart-sdk checkout --detach "$(cat .github/dart-sdk-revision)"
 export ANDROID_NDK_HOME=/path/to/android-ndk-r28c
 bash scripts/build_android.sh
 ```
