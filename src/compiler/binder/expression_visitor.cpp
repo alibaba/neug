@@ -370,13 +370,6 @@ bool ConstantExpressionVisitor::visitFunction(const Expression& expr) {
   }
 
   if (funcName == function::CastAnyFunction::name) {
-    // Runtime DATETIME -> DATE preserves the legacy hour component. The
-    // compiler's date_t only stores days, so evaluating this cast in a vector
-    // would change comparisons with other DATE values.
-    if (expr.getDataType().id() == DataTypeId::kDate &&
-        funcExpr.getChild(0)->getDataType().id() == DataTypeId::kTimestampMs) {
-      return false;
-    }
     auto& scalarExpr = funcExpr.constCast<ScalarFunctionExpression>();
     auto& func = scalarExpr.getFunction();
     if (!func.execFunc) {

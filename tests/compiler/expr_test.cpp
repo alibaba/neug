@@ -203,6 +203,32 @@ TEST_F(ExprTest, DATE_FOLDING_OUTSIDE_SYSTEM_CLOCK_RANGE) {
   }
 }
 
+TEST_F(ExprTest, TIMESTAMP_TO_DATE_FOLDING) {
+  for (const auto* text : {"1969-12-31 23:59:59.999", "1970-01-01 12:00:00",
+                           "2999-01-01 13:00:00"}) {
+    const std::string query =
+        std::string("RETURN CAST(CAST('") + text + "', 'DATETIME'), 'DATE')";
+    auto logical = planLogical(query, schemaData, statsData, rules);
+    const auto& projection =
+        logical->getLastOperator()->constCast<planner::LogicalProjection>();
+    const auto expression = projection.getExpressionsToProject().front();
+    ASSERT_EQ(expression->expressionType, common::ExpressionType::LITERAL);
+    const auto& value =
+        expression->constCast<binder::LiteralExpression>().getValue();
+    EXPECT_EQ(value.GetValue<Date>().to_string(), std::string(text, 10));
+    auto physical = planPhysical(*logical);
+    EXPECT_EQ(physical->plan(1)
+                  .opr()
+                  .project()
+                  .mappings(0)
+                  .expr()
+                  .operators(0)
+                  .to_date()
+                  .date_str(),
+              std::string(text, 10));
+  }
+}
+
 TEST_F(ExprTest, DATE_PART_DATE) {
   std::string query = "Return date_part('year', DATE('1995-11-02'));";
   auto logical = planLogical(query, schemaData, statsData, rules);

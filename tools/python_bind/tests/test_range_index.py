@@ -264,8 +264,8 @@ def test_date_range_index_timestamp_casts_match_scan(tmp_path, checkpoint):
     later = "CAST(CAST('1970-01-01 13:00:00', 'DATETIME'), 'DATE')"
     parameters = {"value": "1970-01-01 12:00:00"}
 
-    # RANGE is checked against scan evaluation, independently of the DATE
-    # type's conversion policy (whose normalization is tracked in #1302).
+    # All times on the same UTC day normalize to one DATE, including folded
+    # literals, runtime parameters, and the stored index keys.
     def scan(predicate, params):
         return list(
             conn.execute(
@@ -277,6 +277,8 @@ def test_date_range_index_timestamp_casts_match_scan(tmp_path, checkpoint):
     expected_comparison = list(
         conn.execute(f"RETURN {later} > {parameter}", parameters=parameters)
     )
+    assert expected_comparison == [[False]]
+    assert scan(f"n.age = {parameter}", parameters) == [[i] for i in range(6)]
     assert list(conn.execute(f"RETURN {later} > {literal}")) == expected_comparison
     cases = []
     for operator in (">", "=", "<"):
