@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - '.github/nodejs-sdk-revision'
       - .github/workflows/Windows.yml
       - src/compiler/common/windows_utils.cpp
       - include/neug/compiler/common/windows_utils.h
@@ -171,12 +172,20 @@ jobs:
         python -m pip install -r tools/python_bind/requirements.txt -r "$devRequirements" pytest-cov coverage wheel setuptools pybind11
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    - uses: ./.github/actions/checkout-nodejs-sdk
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: '20.0.0'
         cache: npm
         cache-dependency-path: tools/nodejs_bind/package-lock.json
+
+    - name: Validate Node.js SDK inputs
+      shell: bash
+      run: |
+        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
 
     - name: Install Node.js Build Dependencies
       shell: pwsh
