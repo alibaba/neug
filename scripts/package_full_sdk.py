@@ -12,8 +12,12 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from package_c_api import LIBRARIES, sha256
-from release_c_api import PLATFORMS, asset_names, validate_packages
+try:
+    from .package_c_api import LIBRARIES, sha256
+    from .release_c_api import PLATFORMS, asset_names, validate_packages
+except ImportError:
+    from package_c_api import LIBRARIES, sha256
+    from release_c_api import PLATFORMS, asset_names, validate_packages
 
 SYSTEM_LIBRARIES = re.compile(
     r"^(?:libneug\.so|linux-vdso\.so.*|ld-linux.*\.so.*|"
@@ -25,16 +29,23 @@ def bundle_linux(runtime, binaries, build_library_dir):
     dependencies = runtime / "neug.libs"
     dependencies.mkdir()
     env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = os.pathsep.join(
-        filter(None, (str(build_library_dir), env.get("LD_LIBRARY_PATH")))
+    # libneug's build RPATH can find libraries such as mimalloc that an
+    # extension links to directly. Make those copies discoverable to later scans.
+    search_paths = (
+        str(dependencies),
+        str(build_library_dir),
+        env.get("LD_LIBRARY_PATH"),
     )
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, search_paths))
     for binary in binaries:
         output = subprocess.check_output(["ldd", binary], text=True, env=env)
         for line in output.splitlines():
             if match := re.match(r"\s*(\S+) => (.+) \(0x[0-9a-f]+\)", line):
                 soname, source = match.groups()
                 if not SYSTEM_LIBRARIES.fullmatch(soname):
-                    shutil.copy2(source, dependencies / soname)
+                    destination = dependencies / soname
+                    if Path(source).resolve() != destination.resolve():
+                        shutil.copy2(source, destination)
             elif "=> not found" in line:
                 raise RuntimeError(f"Unresolved dependency for {binary.name}: {line}")
     subprocess.run(
