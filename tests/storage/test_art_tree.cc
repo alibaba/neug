@@ -52,6 +52,41 @@ class ARTTreeTest : public ::testing::Test {
 };
 }  // namespace
 
+TEST_F(ARTTreeTest, RangeMaxCountReportsIncompleteTraversal) {
+  ArtTree tree(*checkpoint_);
+  for (index_id_t id = 0; id < 5; ++id) {
+    ASSERT_TRUE(tree.Insert(Value::INT64(id), id));
+  }
+  auto all = tree.Range({}, {});
+  ASSERT_TRUE(all);
+  EXPECT_EQ(all->size(), 5);
+  EXPECT_EQ(tree.Range({}, {}, true, true, 5), all);
+  EXPECT_FALSE(tree.Range({}, {}, true, true, 0));
+  EXPECT_FALSE(tree.Range({}, {}, true, true, 2));
+  EXPECT_FALSE(tree.Range(Value::INT64(1), Value::INT64(4), true, false, 2));
+  EXPECT_EQ(tree.Range(Value::INT64(1), Value::INT64(4), true, false, 3),
+            (std::vector<index_id_t>{1, 2, 3}));
+  EXPECT_EQ(tree.Range(Value::INT64(3), Value::INT64(3), true, true, 1),
+            (std::vector<index_id_t>{3}));
+  EXPECT_FALSE(tree.Range(Value::INT64(3), {}, true, true, 1));
+  EXPECT_EQ(tree.Range(Value::INT64(3), {}, true, true, 2),
+            (std::vector<index_id_t>{3, 4}));
+  EXPECT_FALSE(tree.Range({}, Value::INT64(2), true, false, 1));
+  EXPECT_EQ(tree.Range({}, Value::INT64(2), true, false, 2),
+            (std::vector<index_id_t>{0, 1}));
+  auto missing = tree.Range(Value::INT64(10), {}, true, true, 0);
+  ASSERT_TRUE(missing);
+  EXPECT_TRUE(missing->empty());
+  ArtTree empty(*checkpoint_);
+  auto empty_result = empty.Range({}, {}, true, true, 0);
+  ASSERT_TRUE(empty_result);
+  EXPECT_TRUE(empty_result->empty());
+  ASSERT_TRUE(tree.Insert(Value::INT64(3), 5));
+  EXPECT_FALSE(tree.Range(Value::INT64(3), Value::INT64(3), true, true, 1));
+  EXPECT_EQ(tree.Range(Value::INT64(3), Value::INT64(3), true, true, 2),
+            (std::vector<index_id_t>{3, 5}));
+}
+
 TEST_F(ARTTreeTest, GrowthNestedLeavesAndRoundTrip) {
   ArtTree tree(*checkpoint_);
   // Force all fanout transitions, nested 7/15/256 leaves and prefix chains.
@@ -67,7 +102,8 @@ TEST_F(ARTTreeTest, GrowthNestedLeavesAndRoundTrip) {
   EXPECT_TRUE(tree.Insert(Value::STRING("large-id"), UINT32_MAX - 1));
   tree.Verify();
   auto all = tree.Range({}, {});
-  EXPECT_EQ(all.size(), 261);
+  ASSERT_TRUE(all);
+  EXPECT_EQ(all->size(), 261);
   auto duplicates = tree.Lookup(Value::STRING("duplicate"));
   ASSERT_EQ(duplicates.size(), 256);
   for (unsigned i = 0; i < 256; ++i) {
@@ -229,7 +265,7 @@ TEST_F(ARTTreeTest, MultipleBuffersAndStableCheckpoint) {
     ModuleDescriptor saved;
     tree.Save(*target_checkpoint, saved);
     auto copy = ArtTree::Load(saved, *checkpoint_);
-    EXPECT_EQ(copy->Range({}, {}).size(), 1500);
+    EXPECT_EQ(copy->Range({}, {}).value().size(), 1500);
     EXPECT_FALSE(copy->Contains(Value::STRING("later"), 1500));
     ASSERT_TRUE(copy->Insert(Value::STRING("later"), 1500));
     ModuleDescriptor next;
@@ -445,8 +481,8 @@ TEST_F(ARTTreeTest, TreeNullAndUnsupportedInputs) {
   EXPECT_FALSE(tree.Contains(Value(), 2));
   EXPECT_TRUE(tree.Lookup(Value()).empty());
   EXPECT_EQ(tree.Lookup(Value::STRING("")), (std::vector<index_id_t>{2}));
-  EXPECT_TRUE(tree.Range(Value(), std::nullopt).empty());
-  EXPECT_TRUE(tree.Range(std::nullopt, Value()).empty());
+  EXPECT_TRUE(tree.Range(Value(), std::nullopt).value().empty());
+  EXPECT_TRUE(tree.Range(std::nullopt, Value()).value().empty());
   EXPECT_EQ(tree.Range(std::nullopt, std::nullopt),
             (std::vector<index_id_t>{2}));
   ArtTree empty(*checkpoint_);
@@ -502,14 +538,14 @@ TEST_F(ARTTreeTest, BatchValidatesInputsBeforeInsertion) {
   std::vector<Value> values{Value::INT32(1), Value::INT32(2)};
   std::vector<index_id_t> ids{1};
   EXPECT_THROW(tree.Insert(values, ids), std::exception);
-  EXPECT_TRUE(tree.Range({}, {}).empty());
+  EXPECT_TRUE(tree.Range({}, {}).value().empty());
   ids.push_back(INVALID_INDEX_ID);
   EXPECT_THROW(tree.Insert(values, ids), std::exception);
-  EXPECT_TRUE(tree.Range({}, {}).empty());
+  EXPECT_TRUE(tree.Range({}, {}).value().empty());
   ids.back() = 2;
   values.back() = Value::INTERVAL(Interval(std::string("1 day")));
   EXPECT_THROW(tree.Insert(values, ids), std::exception);
-  EXPECT_TRUE(tree.Range({}, {}).empty());
+  EXPECT_TRUE(tree.Range({}, {}).value().empty());
   values.back() = Value::INT32(2);
   EXPECT_EQ(tree.Insert(values, ids), 2);
   EXPECT_EQ(tree.Range(Value::INT32(1), Value::INT32(2)),

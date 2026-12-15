@@ -13,6 +13,7 @@
 
 #include "neug/execution/expression/accessors/const_accessor.h"
 #include "neug/execution/expression/exprs/logical_expr.h"
+#include "neug/execution/expression/exprs/struct_expr.h"
 #include "neug/utils/exception/exception.h"
 
 namespace neug::execution {
@@ -54,6 +55,19 @@ class ProbeExpr final : public ExprBase {
 
  private:
   Value value_;
+  int& calls_;
+};
+
+class RowValueExpr final : public ExprBase {
+ public:
+  explicit RowValueExpr(int& calls) : calls_(calls) {}
+  const DataType& type() const override { return DataType::INT64; }
+  std::unique_ptr<BindedExprBase> bind(const IStorageInterface*,
+                                       const ParamsMap&) const override {
+    return std::make_unique<BoundProbe>(Value::INT64(3), calls_);
+  }
+
+ private:
   int& calls_;
 };
 
@@ -157,6 +171,67 @@ TEST(LogicalExprTest, WithinSupportsListsAndArraysInEveryEvaluationMode) {
           EXPECT_EQ(actual.GetValue<bool>(), *test.expected);
         }
       }
+    }
+  }
+}
+
+TEST(LogicalExprTest, ConstantCollectionsReuseStorageAndRebindParameters) {
+  for (const bool as_array : {false, true}) {
+    std::vector<std::unique_ptr<ExprBase>> children;
+    children.push_back(std::make_unique<ConstExpr>(Value::INT64(1)));
+    children.push_back(std::make_unique<ParamExpr>("key", DataType::INT64));
+    std::unique_ptr<ExprBase> collection;
+    if (as_array) {
+      collection = std::make_unique<ArrayExpr>(
+          std::move(children), DataType::Array(DataType::INT64, 2));
+    } else {
+      collection = std::make_unique<ListExpr>(std::move(children),
+                                              DataType::List(DataType::INT64));
+    }
+    const auto elements =
+        [as_array](const Value& value) -> const std::vector<Value>& {
+      return as_array ? ArrayValue::GetChildren(value)
+                      : ListValue::GetChildren(value);
+    };
+    auto bound = collection->bind(nullptr, {{"key", Value::INT64(3)}});
+    const auto first = evaluate(*bound, VarType::kRecord);
+    EXPECT_EQ(elements(first),
+              (std::vector<Value>{Value::INT64(1), Value::INT64(3)}));
+    for (const auto mode :
+         {VarType::kRecord, VarType::kVertex, VarType::kEdge}) {
+      const auto value = evaluate(*bound, mode);
+      EXPECT_EQ(elements(value).data(), elements(first).data());
+    }
+    auto rebound = collection->bind(nullptr, {{"key", Value::INT64(5)}});
+    const auto changed = evaluate(*rebound, VarType::kRecord);
+    EXPECT_EQ(elements(changed),
+              (std::vector<Value>{Value::INT64(1), Value::INT64(5)}));
+    EXPECT_EQ(elements(evaluate(*bound, VarType::kRecord))[1], Value::INT64(3));
+  }
+}
+
+TEST(LogicalExprTest, RowDependentCollectionsStillEvaluatePerRow) {
+  for (const bool as_array : {false, true}) {
+    for (const auto mode :
+         {VarType::kRecord, VarType::kVertex, VarType::kEdge}) {
+      int calls = 0;
+      std::vector<std::unique_ptr<ExprBase>> children;
+      children.push_back(std::make_unique<RowValueExpr>(calls));
+      std::unique_ptr<ExprBase> collection;
+      if (as_array) {
+        collection = std::make_unique<ArrayExpr>(
+            std::move(children), DataType::Array(DataType::INT64, 1));
+      } else {
+        collection = std::make_unique<ListExpr>(
+            std::move(children), DataType::List(DataType::INT64));
+      }
+      WithInExpr expression(std::make_unique<ConstExpr>(Value::INT64(3)),
+                            std::move(collection));
+      auto bound = expression.bind(nullptr, {});
+      EXPECT_EQ(calls, 0);
+      EXPECT_TRUE(evaluate(*bound, mode).GetValue<bool>());
+      EXPECT_TRUE(evaluate(*bound, mode).GetValue<bool>());
+      EXPECT_EQ(calls, 2);
     }
   }
 }

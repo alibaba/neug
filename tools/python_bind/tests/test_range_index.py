@@ -15,6 +15,60 @@ def assert_query(conn, predicate, expected, *, parameters=None, indexed=True):
     assert ("RangeIndexScanOpr" in plan.get_profile_text()) == indexed
 
 
+@pytest.mark.parametrize("threshold", [None, 0, 2, 10000])
+def test_in_bound_collections_preserve_values_and_parameter_rebinding(
+    tmp_path, threshold
+):
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=False)
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id))")
+    for key in range(8):
+        conn.execute(f"CREATE (:Person {{id: {key}, age: {key % 4}}})")
+    if threshold is not None:
+        conn.execute(
+            "CREATE INDEX person_age ON Person USING RANGE (age) "
+            f"WITH (scan_threshold = {threshold})"
+        )
+    for value in [3, 1, 2, 3]:
+        expected = [[key] for key in range(8) if key % 4 == value]
+        assert (
+            list(
+                conn.execute(
+                    "MATCH (n:Person) WHERE n.age IN "
+                    "[CAST($key, 'INT64'), CAST($key, 'INT64'), NULL] "
+                    "RETURN n.id ORDER BY n.id",
+                    parameters={"key": value},
+                )
+            )
+            == expected
+        )
+        assert (
+            list(
+                conn.execute(
+                    "MATCH (n:Person) WHERE n.age IN $keys RETURN n.id ORDER BY n.id",
+                    parameters={"keys": [value, value, None]},
+                )
+            )
+            == expected
+        )
+    assert list(
+        conn.execute(
+            "MATCH (n:Person) WHERE n.age IN [n.id, 99] RETURN n.id ORDER BY n.id"
+        )
+    ) == [[0], [1], [2], [3]]
+    assert list(
+        conn.execute("RETURN 3 IN [3, NULL], 2 IN [3, NULL], NULL IN [3, NULL]")
+    ) == [[True, None, None]]
+    assert list(
+        conn.execute(
+            "MATCH (n:Person) WHERE n.age IN $keys RETURN count(n)",
+            parameters={"keys": []},
+        )
+    ) == [[0]]
+    conn.close()
+    db.close()
+
+
 def test_range_index_queries_and_reopen(tmp_path):
     db = Database(db_path=str(tmp_path), mode="w")
     conn = db.connect()
