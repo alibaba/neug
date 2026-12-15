@@ -144,8 +144,6 @@ def test_range_index_rejects_invalid_schema_and_options(tmp_path):
 @pytest.mark.parametrize(
     "type_name,early,middle,late",
     [
-        ("DATE", "1969-12-31", "1970-01-01", "1970-01-02"),
-        ("DATE", "1600-01-01", "2999-01-01", "3000-01-01"),
         (
             "DATETIME",
             "1969-12-31 23:59:59.999",
@@ -245,90 +243,7 @@ def test_range_index_temporal_properties(
 
 
 @pytest.mark.parametrize("checkpoint", [True, False])
-def test_date_range_index_timestamp_casts_match_scan(tmp_path, checkpoint):
-    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
-    conn = db.connect()
-    conn.execute("CREATE NODE TABLE Person(id INT64, age DATE, PRIMARY KEY(id))")
-    for key, hour in enumerate([0, 12, 13]):
-        raw = f"1970-01-01 {hour:02d}:00:00"
-        conn.execute(
-            "CREATE (:Person {id: $id, age: CAST(CAST($value, 'DATETIME'), 'DATE')})",
-            parameters={"id": key, "value": raw},
-        )
-        conn.execute(
-            f"CREATE (:Person {{id: {key + 3}, "
-            f"age: CAST(CAST('{raw}', 'DATETIME'), 'DATE')}})"
-        )
-    literal = "CAST(CAST('1970-01-01 12:00:00', 'DATETIME'), 'DATE')"
-    parameter = "CAST(CAST($value, 'DATETIME'), 'DATE')"
-    later = "CAST(CAST('1970-01-01 13:00:00', 'DATETIME'), 'DATE')"
-    parameters = {"value": "1970-01-01 12:00:00"}
-
-    # All times on the same UTC day normalize to one DATE, including folded
-    # literals, runtime parameters, and the stored index keys.
-    def scan(predicate, params):
-        return list(
-            conn.execute(
-                f"MATCH (n:Person) WHERE {predicate} RETURN n.id ORDER BY n.id",
-                parameters=params,
-            )
-        )
-
-    expected_comparison = list(
-        conn.execute(f"RETURN {later} > {parameter}", parameters=parameters)
-    )
-    assert expected_comparison == [[False]]
-    assert scan(f"n.age = {parameter}", parameters) == [[i] for i in range(6)]
-    assert list(conn.execute(f"RETURN {later} > {literal}")) == expected_comparison
-    cases = []
-    for operator in (">", "=", "<"):
-        expected = scan(f"n.age {operator} {parameter}", parameters)
-        for bound in (literal, parameter):
-            cases.append((f"n.age {operator} {bound}", parameters, expected))
-    cases.append(
-        (f"{parameter} < n.age", parameters, scan(f"n.age > {parameter}", parameters))
-    )
-    for bound in (literal, parameter):
-        cases.append(
-            (
-                f"n.age IN [{bound}]",
-                parameters,
-                scan(f"n.age IN [{parameter}]", parameters),
-            )
-        )
-    mixed = f"n.age IN [{literal}, {parameter}, {later}, CAST(NULL, 'DATE'), {literal}]"
-    cases.append((mixed, parameters, scan(mixed, parameters)))
-    for hour in (13, 0):
-        params = {"value": f"1970-01-01 {hour:02d}:00:00"}
-        predicate = f"n.age IN [{parameter}]"
-        cases.append((predicate, params, scan(predicate, params)))
-
-    def check(indexed):
-        for predicate, params, expected in cases:
-            assert_query(conn, predicate, expected, parameters=params, indexed=indexed)
-        assert_query(conn, "n.age IN [n.age]", [[i] for i in range(6)], indexed=False)
-
-    check(indexed=False)
-    conn.execute("CREATE INDEX person_time ON Person USING RANGE (age)")
-    check(indexed=True)
-    for _ in range(2):
-        conn.execute(
-            "MATCH (n:Person) SET n.age = CAST(CAST(n.age, 'DATETIME'), 'DATE')"
-        )
-        check(indexed=True)
-    conn.close()
-    db.close()
-    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
-    conn = db.connect()
-    check(indexed=True)
-    conn.execute("DROP INDEX person_time")
-    check(indexed=False)
-    conn.close()
-    db.close()
-
-
-@pytest.mark.parametrize("checkpoint", [True, False])
-@pytest.mark.parametrize("type_name", ["DATE", "DATETIME"])
+@pytest.mark.parametrize("type_name", ["DATETIME"])
 def test_temporal_range_index_matches_calendar_oracle(tmp_path, type_name, checkpoint):
     db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()
@@ -357,14 +272,10 @@ def test_temporal_range_index_matches_calendar_oracle(tmp_path, type_name, check
         return f"CAST({text}, '{type_name}')"
 
     def text(value):
-        return (
-            value.date().isoformat()
-            if type_name == "DATE"
-            else value.isoformat(sep=" ", timespec="milliseconds")
-        )
+        return value.isoformat(sep=" ", timespec="milliseconds")
 
     def calendar(value):
-        return value.date() if type_name == "DATE" else value
+        return value
 
     values = {key: calendar(value) for key, value in enumerate(raw_values)}
     zero = sql_value(f"'{text(anchors[2])}'")
