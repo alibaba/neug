@@ -11,7 +11,9 @@ class ArtTree;
 }
 
 struct SingleQueryParams final : IndexQueryParams {
-  Value value;
+  // Equality keys for a point lookup or IN; distinct keys share one budget.
+  std::vector<Value> values;
+  size_t budget = std::numeric_limits<size_t>::max();
 };
 
 struct RangeQueryParams final : IndexQueryParams {
@@ -20,8 +22,6 @@ struct RangeQueryParams final : IndexQueryParams {
   std::optional<Value> upper;
   bool include_upper = true;
   size_t budget = std::numeric_limits<size_t>::max();
-  // When set, search these equality keys instead of an interval (IN).
-  std::optional<std::vector<Value>> keys;
 };
 
 class NEUG_API RangeIndex final : public StorageIndex {

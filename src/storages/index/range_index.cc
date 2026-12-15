@@ -191,7 +191,8 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_ARGUMENT,
                         "Unsupported RANGE index query parameters");
   }
-  size_t remaining = range ? std::min(threshold, range->budget) : threshold;
+  size_t remaining =
+      std::min(threshold, single ? single->budget : range->budget);
   std::vector<SearchCandidate> candidates;
   const auto collect = [&](const std::optional<Value>& lower,
                            const std::optional<Value>& upper,
@@ -222,11 +223,8 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     return Status::OK();
   };
   if (single) {
-    RETURN_STATUS_ERROR_IF_NOT_OK(
-        collect(single->value, single->value, true, true));
-  } else if (range->keys) {
     std::set<Value> seen;
-    for (const auto& key : *range->keys) {
+    for (const auto& key : single->values) {
       if (!IsOrdered(key)) {
         continue;
       }

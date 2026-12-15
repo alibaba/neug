@@ -96,7 +96,7 @@ TEST_F(RangeIndexTest, DetachMigratesBuffersAndReleasesSourceAllocator) {
   ASSERT_TRUE(index.Upsert(2, IndexValue{0, Value::INT64(35)}).ok());
   for (vid_t vid = 0; vid < 3; ++vid) {
     SingleQueryParams query;
-    query.value = Value::INT64(25 + 5 * vid);
+    query.values = {Value::INT64(25 + 5 * vid)};
     auto matches = index.Search(query);
     ASSERT_TRUE(matches) << matches.error().ToString();
     ASSERT_EQ(matches->size(), 1);
@@ -151,7 +151,7 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   check_matches(index, range, {3, 5, 6});
   check_matches(snapshot, range, {1, 2, 3, 5, 6});
   SingleQueryParams exact;
-  exact.value = Value::STRING("/path/a/file");
+  exact.values = {Value::STRING("/path/a/file")};
   auto rows = index.Search(exact);
   ASSERT_TRUE(rows);
   ASSERT_EQ(rows->size(), 1);
@@ -165,12 +165,12 @@ TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
   range.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
   check_matches(index, range, {3, 5});
   range.vertex_set.reset();
-  exact.value = Value::STRING(std::string("/path/a\0file", 12));
+  exact.values = {Value::STRING(std::string("/path/a\0file", 12))};
   check_matches(index, exact, {5});
   range.lower.reset();
   range.upper.reset();
   check_matches(index, range, {0, 1, 3, 4, 5, 6});
-  exact.value = Value::INT64(1);
+  exact.values = {Value::INT64(1)};
   EXPECT_FALSE(index.Search(exact));
 }
 
@@ -190,10 +190,18 @@ TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
     ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
   }
   SingleQueryParams point;
-  point.value = Value::INT64(0);
+  point.values = {Value::INT64(0)};
   auto exact = index.Search(point);
   ASSERT_TRUE(exact);
   EXPECT_EQ(exact->size(), 3);
+  point.budget = 2;
+  auto point_over = index.Search(point);
+  ASSERT_FALSE(point_over);
+  EXPECT_EQ(point_over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  point.budget = 3;
+  EXPECT_TRUE(index.Search(point));
+  point.budget = 0;
+  EXPECT_FALSE(index.Search(point));
   RangeQueryParams limited;
   limited.lower = Value::INT64(0);
   limited.upper = Value::INT64(0);
@@ -201,7 +209,7 @@ TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
   auto over = index.Search(limited);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
-  point.value = Value::INT64(10);
+  point.values = {Value::INT64(10)};
   auto empty = index.Search(point);
   ASSERT_TRUE(empty);
   EXPECT_TRUE(empty->empty());
@@ -243,27 +251,32 @@ TEST_F(RangeIndexTest, InvisibleCandidatesConsumeSharedInBudget) {
     ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
     visibility.InsertVertex(vid, 2);
   }
-  RangeQueryParams point;
+  SingleQueryParams point;
   point.vertex_set = std::make_shared<VertexSet>(8, visibility, 1);
   point.budget = 3;
-  point.keys = std::vector<Value>{Value::INT64(0), Value::INT64(0)};
+  point.values = {Value::INT64(0), Value::INT64(0)};
   auto invisible = index.Search(point);
   ASSERT_TRUE(invisible);
   EXPECT_TRUE(invisible->empty());
-  point.keys->push_back(Value::INT64(1));
+  point.budget = 2;
+  auto limited = index.Search(point);
+  ASSERT_FALSE(limited);
+  EXPECT_EQ(limited.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  point.budget = 100;
+  point.values.push_back(Value::INT64(1));
   auto over = index.Search(point);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
   // The budget is query input; a new Search starts with the full budget.
-  point.keys = std::vector<Value>{Value::INT64(10)};
+  point.values = {Value::INT64(10)};
   auto empty = index.Search(point);
   ASSERT_TRUE(empty);
   EXPECT_TRUE(empty->empty());
   point.budget = 0;
   EXPECT_TRUE(index.Search(point));
-  point.keys = std::vector<Value>{Value::INT64(0)};
+  point.values = {Value::INT64(0)};
   EXPECT_FALSE(index.Search(point));
-  point.keys->clear();
+  point.values.clear();
   auto no_keys = index.Search(point);
   ASSERT_TRUE(no_keys);
   EXPECT_TRUE(no_keys->empty());
@@ -285,7 +298,7 @@ TEST_F(RangeIndexTest,
     ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(0)}).ok());
   }
   SingleQueryParams point;
-  point.value = Value::INT64(0);
+  point.values = {Value::INT64(0)};
   auto exact = index.Search(point);
   ASSERT_TRUE(exact);
   EXPECT_EQ(exact->size(), 10000);
