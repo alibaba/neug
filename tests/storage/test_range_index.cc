@@ -15,10 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 
+#include "neug/storages/graph/vertex_table.h"
 #include "neug/storages/index/range_index.h"
 #include "unittest/utils.h"
 
@@ -100,6 +102,193 @@ TEST_F(RangeIndexTest, DetachMigratesBuffersAndReleasesSourceAllocator) {
     ASSERT_EQ(matches->size(), 1);
     EXPECT_EQ(matches->front().vid, vid);
   }
+}
+
+TEST_F(RangeIndexTest, StringCandidatesExcludeUpdatedAndDeletedEntries) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "doc_uri";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"uri", Value::STRING("").type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(16, 32);
+  const std::vector<std::string> values = {"",
+                                           "/path/a",
+                                           "/path/a/file",
+                                           "/path/a/file",
+                                           "/path/b",
+                                           std::string("/path/a\0file", 12),
+                                           std::string("/path/a\1file", 12)};
+  for (vid_t vid = 0; vid < values.size(); ++vid) {
+    ASSERT_TRUE(
+        index.Upsert(vid, IndexValue{0, Value::STRING(values[vid])}).ok());
+  }
+  RangeQueryParams range;
+  range.lower = Value::STRING("/path/a");
+  range.upper = Value::STRING("/path/b");
+  range.include_upper = false;
+  const auto check_matches = [](RangeIndex& target,
+                                const IndexQueryParams& params,
+                                const std::vector<vid_t>& expected) {
+    auto matches = target.Search(params);
+    ASSERT_TRUE(matches);
+    std::vector<vid_t> actual;
+    for (const auto& match : *matches) {
+      actual.push_back(match.vid);
+    }
+    std::sort(actual.begin(), actual.end());
+    EXPECT_EQ(actual, expected);
+  };
+  check_matches(index, range, {1, 2, 3, 5, 6});
+  auto snapshot_module = index.Clone();
+  auto& snapshot = static_cast<RangeIndex&>(*snapshot_module);
+  index.Detach(*checkpoint_, MemoryLevel::kInMemory);
+  ASSERT_TRUE(index.Upsert(1, IndexValue{0, Value::STRING("/moved")}).ok());
+  ASSERT_TRUE(index.Delete(2).ok());
+  check_matches(index, range, {3, 5, 6});
+  check_matches(snapshot, range, {1, 2, 3, 5, 6});
+  SingleQueryParams exact;
+  exact.value = Value::STRING("/path/a/file");
+  auto rows = index.Search(exact);
+  ASSERT_TRUE(rows);
+  ASSERT_EQ(rows->size(), 1);
+  EXPECT_EQ(rows->front().vid, 3);
+  VertexTimestamp visibility;
+  visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  visibility.Init(0, 16);
+  visibility.InsertVertex(3, 1);
+  visibility.InsertVertex(5, 2);
+  visibility.InsertVertex(6, 3);
+  range.vertex_set = std::make_shared<VertexSet>(16, visibility, 2);
+  check_matches(index, range, {3, 5});
+  range.vertex_set.reset();
+  exact.value = Value::STRING(std::string("/path/a\0file", 12));
+  check_matches(index, exact, {5});
+  range.lower.reset();
+  range.upper.reset();
+  check_matches(index, range, {0, 1, 3, 4, 5, 6});
+  exact.value = Value::INT64(1);
+  EXPECT_FALSE(index.Search(exact));
+}
+
+TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  meta->options["scan_threshold"] = "3";
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(8, 8);
+  for (vid_t vid = 0; vid < 6; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
+  }
+  SingleQueryParams point;
+  point.value = Value::INT64(0);
+  auto exact = index.Search(point);
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), 3);
+  point.collected_count = 1;
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  point.value = Value::INT64(10);
+  point.collected_count = 3;
+  auto empty = index.Search(point);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+
+  RangeQueryParams range;
+  range.lower = Value::INT64(0);
+  range.upper = Value::INT64(1);
+  auto broad = index.Search(range);
+  ASSERT_FALSE(broad);
+  EXPECT_EQ(broad.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  range.include_upper = false;
+  auto bounded = index.Search(range);
+  ASSERT_TRUE(bounded);
+  EXPECT_EQ(bounded->size(), 3);
+  range.lower.reset();
+  auto upper = index.Search(range);
+  ASSERT_TRUE(upper);
+  EXPECT_EQ(upper->size(), 3);
+  range.upper.reset();
+  EXPECT_FALSE(index.Search(range));
+}
+
+TEST_F(RangeIndexTest, InvisibleCandidatesConsumeSharedInBudget) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  meta->options["scan_threshold"] = "3";
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(8, 8);
+  VertexTimestamp visibility;
+  visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  visibility.Init(0, 8);
+  for (vid_t vid = 0; vid < 6; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
+    visibility.InsertVertex(vid, 2);
+  }
+  SingleQueryParams point;
+  point.vertex_set = std::make_shared<VertexSet>(8, visibility, 1);
+  point.value = Value::INT64(0);
+  auto invisible = index.Search(point);
+  ASSERT_TRUE(invisible);
+  EXPECT_TRUE(invisible->empty());
+  EXPECT_EQ(point.raw_candidate_count, 3);
+  point.collected_count = point.raw_candidate_count;
+  point.value = Value::INT64(1);
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  EXPECT_EQ(point.raw_candidate_count, 1);
+
+  // Reusing parameters for an empty key must clear the previous raw count.
+  point.value = Value::INT64(10);
+  auto empty = index.Search(point);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+  EXPECT_EQ(point.raw_candidate_count, 0);
+}
+
+TEST_F(RangeIndexTest,
+       DefaultThresholdAllows10000AndRejects10001RawCandidates) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(10001, 10001);
+  for (vid_t vid = 0; vid < 10000; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(0)}).ok());
+  }
+  SingleQueryParams point;
+  point.value = Value::INT64(0);
+  auto exact = index.Search(point);
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), 10000);
+  EXPECT_EQ(point.raw_candidate_count, 10000);
+  ASSERT_TRUE(index.Upsert(10000, {0, Value::INT64(0)}).ok());
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  EXPECT_EQ(point.raw_candidate_count, 10001);
 }
 
 }  // namespace

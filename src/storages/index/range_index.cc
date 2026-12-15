@@ -1,6 +1,7 @@
 #include "neug/storages/index/range_index.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 
 #include "neug/storages/checkpoint.h"
@@ -20,6 +21,9 @@ bool RangeIndex::SupportsType(DataTypeId type) {
 #define RANGE_NUMERIC_CASE(type_id, cpp_type) case DataTypeId::type_id:
     FOR_EACH_NUMERIC_DATA_TYPE(RANGE_NUMERIC_CASE)
 #undef RANGE_NUMERIC_CASE
+  case DataTypeId::kVarchar:
+  case DataTypeId::kDate:
+  case DataTypeId::kTimestampMs:
     return true;
   default:
     return false;
@@ -42,10 +46,22 @@ bool RangeIndex::IsOrdered(const Value& value) {
 Status RangeIndex::Init(std::unique_ptr<IndexMeta> meta,
                         std::unique_ptr<IndexIDAccessor> accessor) {
   if (!meta || meta->schema.columns.size() != 1 ||
-      !SupportsType(meta->schema.columns.front().property_type.id()) ||
-      !meta->options.empty()) {
-    return Status(StatusCode::ERR_INVALID_ARGUMENT,
-                  "RANGE index requires one numeric property and no options");
+      !SupportsType(meta->schema.columns.front().property_type.id())) {
+    return Status(
+        StatusCode::ERR_INVALID_ARGUMENT,
+        "RANGE index requires one numeric, STRING, DATE, or DATETIME property");
+  }
+  for (const auto& [key, value] : meta->options) {
+    size_t threshold = 0;
+    const auto [end, error] =
+        std::from_chars(value.data(), value.data() + value.size(), threshold);
+    if (meta->options.find("scan_threshold") == meta->options.end() ||
+        meta->options.size() != 1 || error != std::errc{} ||
+        end != value.data() + value.size() || threshold == SIZE_MAX) {
+      return Status(StatusCode::ERR_INVALID_ARGUMENT,
+                    "RANGE index only supports scan_threshold: an unsigned "
+                    "row count smaller than SIZE_MAX");
+    }
   }
   return StorageIndex::Init(std::move(meta), std::move(accessor));
 }
@@ -165,7 +181,22 @@ Status RangeIndex::AppendImpl(index_id_t index_id, const IndexValues& values) {
 result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     const IndexQueryParams& params) {
   const auto& type = meta_->schema.columns.front().property_type;
-  std::vector<index_id_t> ids;
+  const auto option = meta_->options.find("scan_threshold");
+  const size_t threshold =
+      option == meta_->options.end() ? 10000 : std::stoull(option->second);
+  const auto* query = dynamic_cast<const RangeIndexQueryParams*>(&params);
+  if (!query) {
+    RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_ARGUMENT,
+                        "Unsupported RANGE index query parameters");
+  }
+  query->raw_candidate_count = 0;
+  if (query->collected_count > threshold) {
+    RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
+                        "RANGE index scan_threshold exceeded");
+  }
+  // Read one extra candidate to distinguish exactly threshold from overflow.
+  const size_t max_count = threshold - query->collected_count + 1;
+  std::optional<std::vector<index_id_t>> ids;
   if (const auto* single = dynamic_cast<const SingleQueryParams*>(&params)) {
     if (!IsOrdered(single->value)) {
       return std::vector<SearchCandidate>{};
@@ -174,7 +205,8 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
       RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_ARGUMENT,
                           "RANGE index query value type mismatch");
     }
-    ids = tree_->Lookup(single->value);
+    ids = tree_->RangeBounded(single->value, single->value, true, true,
+                              max_count);
   } else if (const auto* range =
                  dynamic_cast<const RangeQueryParams*>(&params)) {
     for (const auto* bound : {&range->lower, &range->upper}) {
@@ -186,16 +218,21 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
                             "RANGE index bound type mismatch");
       }
     }
-    ids = tree_->Range(range->lower, range->upper, range->include_lower,
-                       range->include_upper);
+    ids = tree_->RangeBounded(range->lower, range->upper, range->include_lower,
+                              range->include_upper, max_count);
   } else {
     RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_ARGUMENT,
                         "Unsupported RANGE index query parameters");
   }
 
+  query->raw_candidate_count = ids ? ids->size() : max_count;
+  if (!ids || ids->size() >= max_count) {
+    RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
+                        "RANGE index scan_threshold exceeded");
+  }
   std::vector<SearchCandidate> candidates;
-  candidates.reserve(ids.size());
-  for (auto id : ids) {
+  candidates.reserve(ids->size());
+  for (auto id : *ids) {
     if (!params.vertex_set ||
         params.vertex_set->valid(index_id_accessor_->GetVIDByIndexID(id))) {
       candidates.push_back({id});

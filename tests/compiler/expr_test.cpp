@@ -154,6 +154,10 @@ TEST_F(ExprTest, RETURN_DATE) {
 TEST_F(ExprTest, RETURN_DATETIME) {
   std::string query = "Return TIMESTAMP('1995-11-02 12:00:00');";
   auto logical = planLogical(query, schemaData, statsData, rules);
+  const auto& projection =
+      logical->getLastOperator()->constCast<planner::LogicalProjection>();
+  ASSERT_EQ(projection.getExpressionsToProject().front()->expressionType,
+            common::ExpressionType::LITERAL);
   auto physical = planPhysical(*logical);
   VerifyFactory::verifyPhysicalByJson(
       *physical, getExprResource("RETURN_DATETIME_physical"));
