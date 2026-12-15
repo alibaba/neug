@@ -91,6 +91,12 @@ jobs:
     # Phase 1: Prepare & Build
     # ========================================
 
+    - name: Preserve Patch Line Endings
+      shell: bash
+      run: |
+        git config --global core.autocrlf false
+        git config --global core.eol lf
+
     - name: Checkout
       id: checkout
       uses: actions/checkout@v4
@@ -99,19 +105,10 @@ jobs:
         fetch-depth: 0
         ref: ${{ github.sha }}
 
-    - name: Normalize patch and submodule files to LF (byte-exact)
+    - name: Verify clean SDK sources
+      if: inputs.core_sdk
       shell: bash
-      run: |
-        git config --global core.autocrlf false
-        git config --global core.eol lf
-        for f in third_party/*.patch third_party/zvec/thirdparty/antlr/antlr4.patch; do
-          [ -f "$f" ] || continue
-          tr -d '\r' < "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-          cr_left=$(tr -dc '\r' < "$f" | wc -c)
-          echo "${f}: CR bytes after normalize = ${cr_left}"
-        done
-        git submodule deinit -f third_party/cppjieba third_party/zvec
-        git submodule update --init --force --recursive third_party/cppjieba third_party/zvec
+      run: git diff --exit-code --name-only --ignore-submodules=all HEAD
 
     - name: Setup Python
       id: python
