@@ -171,11 +171,13 @@ def main():
     )
     if host.system() != PLATFORMS[args.platform]:
         parser.error("the release platform must match the build host")
-    subprocess.run(
-        ["git", "diff", "--quiet", "--ignore-submodules=all", "HEAD"],
+    changed_files = subprocess.check_output(
+        ["git", "diff", "--name-only", "--ignore-submodules=all", "HEAD"],
         cwd=source,
-        check=True,
+        text=True,
     )
+    if changed_files:
+        parser.error(f"the SDK build modified tracked source files:\n{changed_files}")
     package_sdk(
         source,
         args.build_dir.resolve(),
