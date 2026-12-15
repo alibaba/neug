@@ -20,6 +20,9 @@ bool RangeIndex::SupportsType(DataTypeId type) {
 #define RANGE_NUMERIC_CASE(type_id, cpp_type) case DataTypeId::type_id:
     FOR_EACH_NUMERIC_DATA_TYPE(RANGE_NUMERIC_CASE)
 #undef RANGE_NUMERIC_CASE
+  case DataTypeId::kVarchar:
+  case DataTypeId::kDate:
+  case DataTypeId::kTimestampMs:
     return true;
   default:
     return false;
@@ -45,7 +48,8 @@ Status RangeIndex::Init(std::unique_ptr<IndexMeta> meta,
       !SupportsType(meta->schema.columns.front().property_type.id()) ||
       !meta->options.empty()) {
     return Status(StatusCode::ERR_INVALID_ARGUMENT,
-                  "RANGE index requires one numeric property and no options");
+                  "RANGE index requires one numeric, STRING, DATE, or DATETIME "
+                  "property and no options");
   }
   return StorageIndex::Init(std::move(meta), std::move(accessor));
 }
