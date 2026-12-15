@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <limits>
 #include <shared_mutex>
 #include <span>
 #include "neug/storages/index/art_tree/art_key.h"
@@ -93,14 +94,11 @@ class NEUG_API ArtTree {
   // methods.
   bool Contains(const Value& key, index_id_t id) const;
   std::vector<index_id_t> Lookup(const Value& key) const;
-  std::vector<index_id_t> Range(const std::optional<Value>& lower,
-                                const std::optional<Value>& upper,
-                                bool lower_inclusive = true,
-                                bool upper_inclusive = true) const;
-  // nullopt means traversal exceeded max_count; partial results are discarded.
-  std::optional<std::vector<index_id_t>> RangeBounded(
+  // Returns at most max_count IDs. Probe budget + 1 to detect overflow.
+  std::vector<index_id_t> Range(
       const std::optional<Value>& lower, const std::optional<Value>& upper,
-      bool lower_inclusive, bool upper_inclusive, size_t max_count) const;
+      bool lower_inclusive = true, bool upper_inclusive = true,
+      size_t max_count = std::numeric_limits<size_t>::max()) const;
 
   // Replace descriptor with the current ART checkpoint metadata on success.
   void Save(Checkpoint& checkpoint, ModuleDescriptor& descriptor) const;

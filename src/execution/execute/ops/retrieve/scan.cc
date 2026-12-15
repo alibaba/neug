@@ -354,14 +354,11 @@ class RangeIndexScanOpr : public IOperator {
   result<std::set<vid_t>> Search(const StorageReadInterface& reader,
                                  const ParamsMap& params) const {
     std::set<vid_t> matches;
-    size_t raw_candidate_count = 0;
-    auto collect = [&](RangeIndexQueryParams& query) {
-      query.collected_count = raw_candidate_count;
+    auto collect = [&](RangeQueryParams& query) {
       auto rows = reader.IndexSearch(index_name_, query);
       if (!rows) {
         return rows.error();
       }
-      raw_candidate_count += query.raw_candidate_count;
       for (const auto& row : *rows) {
         matches.insert(row.vid);
       }
@@ -378,8 +375,9 @@ class RangeIndexScanOpr : public IOperator {
       if (!key) {
         return matches;
       }
-      SingleQueryParams point;
-      point.value = std::move(*key);
+      RangeQueryParams point;
+      point.lower = *key;
+      point.upper = std::move(*key);
       RETURN_STATUS_ERROR_IF_NOT_OK(collect(point));
       return matches;
     }
@@ -392,18 +390,18 @@ class RangeIndexScanOpr : public IOperator {
       const auto& items = value.type().id() == DataTypeId::kArray
                               ? ArrayValue::GetChildren(value)
                               : ListValue::GetChildren(value);
-      std::set<Value> keys;
+      RangeQueryParams point;
+      point.keys.emplace();
       for (const auto& item : items) {
         if (!RangeIndex::IsOrdered(item)) {
           continue;
         }
         GS_AUTO(key, SafeCastValue(item));
-        if (key && keys.insert(*key).second) {
-          SingleQueryParams point;
-          point.value = std::move(*key);
-          RETURN_STATUS_ERROR_IF_NOT_OK(collect(point));
+        if (key) {
+          point.keys->push_back(std::move(*key));
         }
       }
+      RETURN_STATUS_ERROR_IF_NOT_OK(collect(point));
       return matches;
     }
 

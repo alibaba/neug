@@ -52,6 +52,20 @@ class ARTTreeTest : public ::testing::Test {
 };
 }  // namespace
 
+TEST_F(ARTTreeTest, RangeMaxCountDefaultsToUnlimited) {
+  ArtTree tree(*checkpoint_);
+  for (index_id_t id = 0; id < 5; ++id) {
+    ASSERT_TRUE(tree.Insert(Value::INT64(id), id));
+  }
+  EXPECT_EQ(tree.Range({}, {}).size(), 5);
+  EXPECT_TRUE(tree.Range({}, {}, true, true, 0).empty());
+  EXPECT_EQ(tree.Range({}, {}, true, true, 2).size(), 2);
+  EXPECT_EQ(tree.Range(Value::INT64(1), Value::INT64(4), true, false, 2),
+            (std::vector<index_id_t>{1, 2}));
+  EXPECT_EQ(tree.Range(Value::INT64(3), Value::INT64(3), true, true, 1),
+            (std::vector<index_id_t>{3}));
+}
+
 TEST_F(ARTTreeTest, GrowthNestedLeavesAndRoundTrip) {
   ArtTree tree(*checkpoint_);
   // Force all fanout transitions, nested 7/15/256 leaves and prefix chains.

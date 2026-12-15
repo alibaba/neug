@@ -408,15 +408,8 @@ std::vector<index_id_t> ArtTree::Lookup(const neug::Value& key) const {
 std::vector<index_id_t> ArtTree::Range(const std::optional<neug::Value>& lower,
                                        const std::optional<neug::Value>& upper,
                                        bool lower_inclusive,
-                                       bool upper_inclusive) const {
-  return RangeBounded(lower, upper, lower_inclusive, upper_inclusive,
-                      ARTNumericLimits<idx_t>::Maximum())
-      .value();
-}
-std::optional<std::vector<index_id_t>> ArtTree::RangeBounded(
-    const std::optional<neug::Value>& lower,
-    const std::optional<neug::Value>& upper, bool lower_inclusive,
-    bool upper_inclusive, size_t max_count) const {
+                                       bool upper_inclusive,
+                                       size_t max_count) const {
   std::shared_lock lock(mutex);
   std::vector<index_id_t> result;
   ARTArenaAllocator arena;
@@ -431,22 +424,18 @@ std::optional<std::vector<index_id_t>> ArtTree::RangeBounded(
       (lo > hi || (lo == hi && (!lower_inclusive || !upper_inclusive))))
     return result;
   set<row_t> ids;
-  bool complete;
   if (lower && upper) {
     if (lo == hi)
-      complete = SearchEqual(lo, max_count, ids);
+      SearchEqual(lo, max_count, ids);
     else
-      complete = SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive,
-                                  max_count, ids);
+      SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive, max_count,
+                       ids);
   } else if (lower) {
-    complete = SearchGreater(lo, lower_inclusive, max_count, ids);
+    SearchGreater(lo, lower_inclusive, max_count, ids);
   } else if (upper) {
-    complete = SearchLess(hi, upper_inclusive, max_count, ids);
+    SearchLess(hi, upper_inclusive, max_count, ids);
   } else {
-    complete = FullScan(max_count, ids);
-  }
-  if (!complete) {
-    return std::nullopt;
+    FullScan(max_count, ids);
   }
   result.reserve(ids.size());
   for (auto id : ids) {

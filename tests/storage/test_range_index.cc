@@ -194,12 +194,14 @@ TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
   auto exact = index.Search(point);
   ASSERT_TRUE(exact);
   EXPECT_EQ(exact->size(), 3);
-  point.collected_count = 1;
-  auto over = index.Search(point);
+  RangeQueryParams limited;
+  limited.lower = Value::INT64(0);
+  limited.upper = Value::INT64(0);
+  limited.budget = 2;
+  auto over = index.Search(limited);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
   point.value = Value::INT64(10);
-  point.collected_count = 3;
   auto empty = index.Search(point);
   ASSERT_TRUE(empty);
   EXPECT_TRUE(empty->empty());
@@ -241,26 +243,30 @@ TEST_F(RangeIndexTest, InvisibleCandidatesConsumeSharedInBudget) {
     ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
     visibility.InsertVertex(vid, 2);
   }
-  SingleQueryParams point;
+  RangeQueryParams point;
   point.vertex_set = std::make_shared<VertexSet>(8, visibility, 1);
-  point.value = Value::INT64(0);
+  point.budget = 3;
+  point.keys = std::vector<Value>{Value::INT64(0), Value::INT64(0)};
   auto invisible = index.Search(point);
   ASSERT_TRUE(invisible);
   EXPECT_TRUE(invisible->empty());
-  EXPECT_EQ(point.raw_candidate_count, 3);
-  point.collected_count = point.raw_candidate_count;
-  point.value = Value::INT64(1);
+  point.keys->push_back(Value::INT64(1));
   auto over = index.Search(point);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
-  EXPECT_EQ(point.raw_candidate_count, 1);
-
-  // Reusing parameters for an empty key must clear the previous raw count.
-  point.value = Value::INT64(10);
+  // The budget is query input; a new Search starts with the full budget.
+  point.keys = std::vector<Value>{Value::INT64(10)};
   auto empty = index.Search(point);
   ASSERT_TRUE(empty);
   EXPECT_TRUE(empty->empty());
-  EXPECT_EQ(point.raw_candidate_count, 0);
+  point.budget = 0;
+  EXPECT_TRUE(index.Search(point));
+  point.keys = std::vector<Value>{Value::INT64(0)};
+  EXPECT_FALSE(index.Search(point));
+  point.keys->clear();
+  auto no_keys = index.Search(point);
+  ASSERT_TRUE(no_keys);
+  EXPECT_TRUE(no_keys->empty());
 }
 
 TEST_F(RangeIndexTest,
@@ -283,12 +289,10 @@ TEST_F(RangeIndexTest,
   auto exact = index.Search(point);
   ASSERT_TRUE(exact);
   EXPECT_EQ(exact->size(), 10000);
-  EXPECT_EQ(point.raw_candidate_count, 10000);
   ASSERT_TRUE(index.Upsert(10000, {0, Value::INT64(0)}).ok());
   auto over = index.Search(point);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
-  EXPECT_EQ(point.raw_candidate_count, 10001);
 }
 
 }  // namespace
