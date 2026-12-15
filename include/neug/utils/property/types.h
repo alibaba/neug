@@ -304,12 +304,14 @@ struct NEUG_API Date {
     value.internal.year = int(ymd.year());
     value.internal.month = unsigned(ymd.month());
     value.internal.day = unsigned(ymd.day());
+    value.internal.hour = 0;
 #else
     constexpr int64_t millis_per_day = 86400000;
     int64_t days_since_epoch = ts / millis_per_day;
     if (ts % millis_per_day < 0) {
       days_since_epoch--;
     }
+    value.internal.hour = 0;
 
     // copy from
     // https://github.com/gcc-mirror/gcc/blob/80e82de4b802aa2e4c7cfad6e3288d99a7cb16ac/libstdc%2B%2B-v3/include/std/chrono#L1733
@@ -346,8 +348,6 @@ struct NEUG_API Date {
     value.internal.month = static_cast<int>(__m1);
     value.internal.day = static_cast<int>(__d1);
 #endif
-    // Keep the packed layout, but DATE assignments discard the time of day.
-    value.internal.hour = 0;
   }
 
   bool operator<(const Date& rhs) const;
