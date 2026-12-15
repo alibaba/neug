@@ -1,5 +1,7 @@
 #pragma once
 
+#include <limits>
+
 #include "neug/storages/index/storage_index.h"
 
 namespace neug {
@@ -8,22 +10,18 @@ namespace art {
 class ArtTree;
 }
 
-struct RangeIndexQueryParams : IndexQueryParams {
-  // Raw candidates already visited for this scan (e.g. earlier IN keys).
-  size_t collected_count = 0;
-  // Query-local output, populated before visibility/ID filtering in Search.
-  mutable size_t raw_candidate_count = 0;
+struct SingleQueryParams final : IndexQueryParams {
+  // Equality keys for a point lookup or IN; distinct keys share one budget.
+  std::vector<Value> values;
+  size_t budget = std::numeric_limits<size_t>::max();
 };
 
-struct SingleQueryParams final : RangeIndexQueryParams {
-  Value value;
-};
-
-struct RangeQueryParams final : RangeIndexQueryParams {
+struct RangeQueryParams final : IndexQueryParams {
   std::optional<Value> lower;
   bool include_lower = true;
   std::optional<Value> upper;
   bool include_upper = true;
+  size_t budget = std::numeric_limits<size_t>::max();
 };
 
 class NEUG_API RangeIndex final : public StorageIndex {

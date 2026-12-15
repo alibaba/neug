@@ -34,6 +34,7 @@ class ConstExpr : public ExprBase,
     return inner_;
   }
   const DataType& type() const override { return inner_.type(); }
+  const Value& value() const { return inner_; }
 
   std::unique_ptr<BindedExprBase> bind(const IStorageInterface* storage,
                                        const ParamsMap& params) const override;

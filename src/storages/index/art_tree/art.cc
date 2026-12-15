@@ -403,17 +403,9 @@ bool ArtTree::Contains(const neug::Value& key, index_id_t id) const {
   return leaf && ARTOperator::LookupInLeaf(*this, leaf.Get(), row);
 }
 std::vector<index_id_t> ArtTree::Lookup(const neug::Value& key) const {
-  return Range(key, key);
+  return Range(key, key).value();
 }
-std::vector<index_id_t> ArtTree::Range(const std::optional<neug::Value>& lower,
-                                       const std::optional<neug::Value>& upper,
-                                       bool lower_inclusive,
-                                       bool upper_inclusive) const {
-  return RangeBounded(lower, upper, lower_inclusive, upper_inclusive,
-                      ARTNumericLimits<idx_t>::Maximum())
-      .value();
-}
-std::optional<std::vector<index_id_t>> ArtTree::RangeBounded(
+std::optional<std::vector<index_id_t>> ArtTree::Range(
     const std::optional<neug::Value>& lower,
     const std::optional<neug::Value>& upper, bool lower_inclusive,
     bool upper_inclusive, size_t max_count) const {

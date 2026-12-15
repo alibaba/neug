@@ -16,9 +16,30 @@
 #include "neug/execution/expression/exprs/struct_expr.h"
 
 #include "neug/common/types.h"
+#include "neug/execution/expression/accessors/const_accessor.h"
 
 namespace neug {
 namespace execution {
+namespace {
+
+// Parameter binding turns parameters into ConstExpr as well. Fold only when
+// every child is constant, so row-dependent collections still evaluate per row.
+std::optional<std::vector<Value>> constant_elements(
+    const std::vector<std::unique_ptr<BindedExprBase>>& expressions) {
+  std::vector<Value> values;
+  values.reserve(expressions.size());
+  for (const auto& expression : expressions) {
+    const auto* constant = dynamic_cast<const ConstExpr*>(expression.get());
+    if (!constant) {
+      return std::nullopt;
+    }
+    values.push_back(constant->value());
+  }
+  return values;
+}
+
+}  // namespace
+
 class BindedTupleExpr : public VertexExprBase,
                         public EdgeExprBase,
                         public RecordExprBase {
@@ -119,6 +140,10 @@ std::unique_ptr<BindedExprBase> ListExpr::bind(const IStorageInterface* storage,
   for (const auto& expr : exprs_) {
     bound_exprs.push_back(expr->bind(storage, params));
   }
+  if (auto values = constant_elements(bound_exprs)) {
+    return std::make_unique<ConstExpr>(
+        Value::LIST(ListType::GetChildType(type_), std::move(*values)));
+  }
   return std::make_unique<BindedListExpr>(std::move(bound_exprs), type_);
 }
 
@@ -171,6 +196,9 @@ std::unique_ptr<BindedExprBase> ArrayExpr::bind(
   std::vector<std::unique_ptr<BindedExprBase>> bound_exprs;
   for (const auto& expr : exprs_) {
     bound_exprs.push_back(expr->bind(storage, params));
+  }
+  if (auto values = constant_elements(bound_exprs)) {
+    return std::make_unique<ConstExpr>(Value::ARRAY(type_, std::move(*values)));
   }
   return std::make_unique<BindedArrayExpr>(std::move(bound_exprs), type_);
 }
