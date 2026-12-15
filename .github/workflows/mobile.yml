@@ -7,7 +7,6 @@ on:
       - '.github/workflows/mobile.yml'
       - '.github/actions/checkout-dart-sdk/**'
       - '.github/actions/test-mobile/**'
-      - 'tests/mobile/**'
       - 'tests/c_api/smoke.c'
       - 'scripts/build_android.sh'
       - 'scripts/build_ios.sh'

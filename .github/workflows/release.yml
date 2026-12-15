@@ -367,7 +367,7 @@ jobs:
     needs: [publish_c_api, publish_full_sdk, publish_extension]
     permissions:
       contents: write
-    uses: neug-ai/neug-dart/.github/workflows/release.yml@3da709a55c9504b0d7ab82ea3fe1257eb554eba0
+    uses: neug-ai/neug-dart/.github/workflows/release.yml@eebdae04c77aced0fde4f54b12e3c0b98f270c89
     with:
       version: ${{ github.event.release.tag_name }}
 

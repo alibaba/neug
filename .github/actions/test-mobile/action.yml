@@ -9,7 +9,7 @@ runs:
         cache: true
     - name: Prepare the public Flutter example and its integration tests
       shell: bash
-      run: bash "$GITHUB_ACTION_PATH/../../../tests/mobile/prepare.sh" "$RUNNER_TEMP/neug_mobile_demo"
+      run: bash "$GITHUB_WORKSPACE/dart-sdk/integration_test/prepare.sh" "$RUNNER_TEMP/neug_mobile_demo"
 
     - name: Enable Android emulator acceleration
       if: runner.os == 'Linux'
