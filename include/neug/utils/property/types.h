@@ -295,27 +295,23 @@ struct NEUG_API Date {
 
   inline void from_timestamp(int64_t ts) {
 #ifdef ENABLE_CHRONO_YMD
-    auto tp = std::chrono::system_clock::from_time_t(ts / 1000);
+    auto tp = std::chrono::sys_time<std::chrono::milliseconds>{
+        std::chrono::milliseconds{ts}};
 
     auto days_since_epoch = floor<std::chrono::days>(tp);
     std::chrono::year_month_day ymd(days_since_epoch);
 
-    auto tod = std::chrono::hh_mm_ss(tp - days_since_epoch);
-
     value.internal.year = int(ymd.year());
     value.internal.month = unsigned(ymd.month());
     value.internal.day = unsigned(ymd.day());
-    value.internal.hour = tod.hours().count();
+    value.internal.hour = 0;
 #else
-    ts /= 1000;
-    int64_t days_since_epoch = ts / 86400;
-    int64_t sec_of_day = ts % 86400;
-    if (sec_of_day < 0) {
-      sec_of_day += 86400;
+    constexpr int64_t millis_per_day = 86400000;
+    int64_t days_since_epoch = ts / millis_per_day;
+    if (ts % millis_per_day < 0) {
       days_since_epoch--;
     }
-
-    value.internal.hour = static_cast<int>(sec_of_day / 3600);
+    value.internal.hour = 0;
 
     // copy from
     // https://github.com/gcc-mirror/gcc/blob/80e82de4b802aa2e4c7cfad6e3288d99a7cb16ac/libstdc%2B%2B-v3/include/std/chrono#L1733
