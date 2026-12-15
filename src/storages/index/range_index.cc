@@ -206,15 +206,16 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
                       "RANGE index bound type mismatch");
       }
     }
-    // Count raw IDs before visibility filtering; one extra detects overflow.
+    // ART reports incomplete traversal explicitly; never use partial results.
     auto ids =
-        tree_->Range(lower, upper, include_lower, include_upper, remaining + 1);
-    if (ids.size() > remaining) {
+        tree_->Range(lower, upper, include_lower, include_upper, remaining);
+    if (!ids) {
       return Status(StatusCode::ERR_NOT_FOUND,
                     "RANGE index scan_threshold exceeded");
     }
-    remaining -= ids.size();
-    for (auto id : ids) {
+    // Consume the shared raw candidate budget before visibility filtering.
+    remaining -= ids->size();
+    for (auto id : *ids) {
       if (!params.vertex_set ||
           params.vertex_set->valid(index_id_accessor_->GetVIDByIndexID(id))) {
         candidates.push_back({id});
