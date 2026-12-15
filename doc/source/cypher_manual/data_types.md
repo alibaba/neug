@@ -87,6 +87,7 @@ applies to stored properties.
 #### DATE
 - **Description**: Date type for storing calendar dates
 - **Format**: YYYY-MM-DD
+- **Conversion**: Converting `DATETIME` to `DATE` discards the time of day and keeps the UTC calendar date.
 - **Query Example**: `RETURN date('2022-06-06') AS date_value;`
 
 #### DATETIME

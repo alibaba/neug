@@ -81,6 +81,17 @@ jobs:
         python-version: '3.10'
     - name: Check version strings are consistent
       run: python3 scripts/bump_version.py --check
+    - uses: actions/setup-node@v4
+      if: ${{ !inputs.c_api_only }}
+      with:
+        node-version: '20'
+    - uses: ./.github/actions/checkout-nodejs-sdk
+      if: ${{ !inputs.c_api_only }}
+    - name: Validate Node.js SDK inputs
+      if: ${{ !inputs.c_api_only }}
+      run: |
+        node tools/nodejs_bind/scripts/check-version.js "$(cat NEUG_VERSION)"
+        node tools/nodejs_bind/scripts/generate_proto.js proto/error.proto --check
 
   initialize:
     needs: version-check
@@ -285,6 +296,8 @@ jobs:
       with:
         node-version: '20'
 
+    - uses: ./.github/actions/checkout-nodejs-sdk
+
     - name: Select Packaging Python
       shell: bash
       env:
@@ -409,6 +422,8 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '20'
+    - uses: ./.github/actions/checkout-nodejs-sdk
+
     - name: Package npm Entry Point
       env:
         CI_PLAN: ${{ needs.initialize.outputs.plan }}

@@ -24,6 +24,9 @@
 namespace neug {
 namespace test {
 TEST(TestType, TestInterval) {
+  const Interval zero(std::string("0 microseconds"));
+  EXPECT_EQ(zero.to_string(), "0 microseconds");
+  EXPECT_EQ(Interval(zero.to_string()), zero);
   Interval interval = Interval(
       std::string("4years3months2days20hours3minutes12seconds200milliseconds"));
   EXPECT_EQ(interval.year(), 4);
@@ -126,6 +129,26 @@ TEST(TestType, TestDate) {
 
   EXPECT_EQ(date, Date(int32_t{20417}));
   EXPECT_EQ(date, Date(int64_t{1764028800000}));
+  for (int64_t millis : {0LL, 43200000LL, 46800000LL, 86399999LL}) {
+    const Date assigned(millis);
+    EXPECT_EQ(assigned, Date("1970-01-01"));
+    EXPECT_EQ(assigned.hour(), 0);
+    EXPECT_EQ(assigned.to_timestamp(), 0);
+    EXPECT_EQ(Date(assigned.to_timestamp()), assigned);
+    Date cast;
+    EXPECT_TRUE(ValueConverter<Date>::cast(DateTime(millis), cast));
+    EXPECT_EQ(cast, assigned);
+  }
+  EXPECT_EQ(Date(std::string("46800000")), Date("1970-01-01"));
+  for (int64_t millis : {-1LL, -1000LL, -1001LL, -86400000LL}) {
+    EXPECT_EQ(Date(millis), Date("1969-12-31"));
+    EXPECT_EQ(Date(millis).hour(), 0);
+    EXPECT_EQ(Date(Date(millis).to_timestamp()), Date(millis));
+  }
+  EXPECT_EQ(Date("2999-01-01").to_timestamp(),
+            DateTime("2999-01-01 00:00:00").milli_second);
+  EXPECT_EQ(Date(DateTime("2999-01-01 13:00:00").milli_second),
+            Date("2999-01-01"));
   Date u32_date;
   u32_date.from_u32(33189664);
   EXPECT_EQ(date, u32_date);

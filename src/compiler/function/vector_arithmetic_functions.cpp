@@ -71,6 +71,14 @@ struct AddTimestampMillis {
   }
 };
 
+struct SubtractDates {
+  static void operation(const compiler_impl::date_t& left,
+                        const compiler_impl::date_t& right,
+                        compiler_impl::interval_t& result) {
+    result = {0, static_cast<int32_t>(left - right), 0};
+  }
+};
+
 struct SubtractTimestampMillis {
   static void operation(const compiler_impl::timestamp_ms_t& left,
                         const compiler_impl::interval_t& right,
@@ -206,7 +214,8 @@ function_set SubtractFunction::getFunctionSet() {
     result.push_back(getBinaryFunction<Subtract>(name, typeID));
   }
   // date - date → interval
-  result.push_back(getBinaryFunction<Subtract, compiler_impl::date_t, int64_t>(
+  result.push_back(getBinaryFunction<SubtractDates, compiler_impl::date_t,
+                                     compiler_impl::interval_t>(
       name, DataTypeId::kDate, DataTypeId::kInterval));
   // date - integer → date
   result.push_back(make_unique<ScalarFunction>(

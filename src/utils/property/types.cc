@@ -239,8 +239,7 @@ int64_t Date::to_timestamp() const {
   date::year_month_day ymd = date::year_month_day(
       date::year(year()), date::month(month()), date::day(day()));
   date::sys_days time_point_days = date::sys_days(ymd);
-  std::chrono::system_clock::time_point date_time =
-      time_point_days + std::chrono::hours(hour());
+  auto date_time = time_point_days + std::chrono::hours(hour());
   // Calculate the difference in seconds from epoch
   auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
                        date_time.time_since_epoch())
@@ -619,6 +618,9 @@ Interval::Interval(std::string str) {
 }
 
 std::string Interval::to_string() const {
+  if (months == 0 && days == 0 && micros == 0) {
+    return "0 microseconds";
+  }
   std::ostringstream oss;
 
   auto append_unit = [&](int64_t value, const std::string& unit,

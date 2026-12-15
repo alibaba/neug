@@ -1,5 +1,7 @@
 # Node.js API Reference
 
+The [Node.js SDK repository](https://github.com/neug-ai/neug-nodejs) contains the source, examples, and build instructions.
+
 The NeuG Node.js API provides a high-performance, native JavaScript interface for interacting with NeuG graph databases. Built with N-API for seamless integration with Node.js applications.
 
 ## Overview

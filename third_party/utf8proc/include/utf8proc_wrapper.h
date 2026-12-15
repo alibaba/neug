@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace neug {
@@ -31,6 +32,10 @@ class Utf8Proc {
   static int codepointLength(int cp);
 
   static bool codepointToUtf8(int cp, int& sz, char* c);
+
+  // Upper bound for strings with this prefix. Empty/all-U+10FFFF prefixes
+  // have no finite bound. Throws std::invalid_argument for invalid UTF-8.
+  static std::optional<std::string> findNextLegalUtf8(std::string prefix);
 };
 
 }  // namespace utf8proc
