@@ -1,3 +1,6 @@
+import datetime
+import random
+
 import pytest
 
 from neug.database import Database
@@ -242,84 +245,211 @@ def test_range_index_temporal_properties(
 
 
 @pytest.mark.parametrize("checkpoint", [True, False])
-def test_date_range_index_preserves_legacy_hour_order(tmp_path, checkpoint):
+def test_date_range_index_timestamp_casts_match_scan(tmp_path, checkpoint):
     db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()
     conn.execute("CREATE NODE TABLE Person(id INT64, age DATE, PRIMARY KEY(id))")
     for key, hour in enumerate([0, 12, 13]):
-        text = f"1970-01-01 {hour:02d}:00:00"
+        raw = f"1970-01-01 {hour:02d}:00:00"
         conn.execute(
             "CREATE (:Person {id: $id, age: CAST(CAST($value, 'DATETIME'), 'DATE')})",
-            parameters={"id": key, "value": text},
+            parameters={"id": key, "value": raw},
         )
         conn.execute(
             f"CREATE (:Person {{id: {key + 3}, "
-            f"age: CAST(CAST('{text}', 'DATETIME'), 'DATE')}})"
+            f"age: CAST(CAST('{raw}', 'DATETIME'), 'DATE')}})"
         )
-
     literal = "CAST(CAST('1970-01-01 12:00:00', 'DATETIME'), 'DATE')"
     parameter = "CAST(CAST($value, 'DATETIME'), 'DATE')"
-    parameters = {"value": "1970-01-01 12:00:00"}
     later = "CAST(CAST('1970-01-01 13:00:00', 'DATETIME'), 'DATE')"
-    for bound in (literal, parameter):
-        assert list(
-            conn.execute(f"RETURN {later} > {bound}", parameters=parameters)
-        ) == [[True]]
+    parameters = {"value": "1970-01-01 12:00:00"}
 
-    def check_queries(indexed):
-        for bound in (literal, parameter):
-            for operator, expected in (
-                (">", [[2], [5]]),
-                ("=", [[1], [4]]),
-                ("<", [[0], [3]]),
-            ):
-                assert_query(
-                    conn,
-                    f"n.age {operator} {bound}",
-                    expected,
-                    parameters=parameters,
-                    indexed=indexed,
-                )
-            assert_query(
-                conn,
-                f"{bound} < n.age",
-                [[2], [5]],
-                parameters=parameters,
-                indexed=indexed,
+    # RANGE is checked against scan evaluation, independently of the DATE
+    # type's conversion policy (whose normalization is tracked in #1302).
+    def scan(predicate, params):
+        return list(
+            conn.execute(
+                f"MATCH (n:Person) WHERE {predicate} RETURN n.id ORDER BY n.id",
+                parameters=params,
             )
-            assert_query(
-                conn,
-                f"n.age IN [{bound}]",
-                [[1], [4]],
-                parameters=parameters,
-                indexed=indexed,
-            )
-        assert_query(
-            conn,
-            f"n.age IN [{literal}, {parameter}, {later}, CAST(NULL, 'DATE'), {literal}]",
-            [[1], [2], [4], [5]],
-            parameters=parameters,
-            indexed=indexed,
         )
-        for hour, expected in ((13, [[2], [5]]), (0, [[0], [3]])):
-            assert_query(
-                conn,
-                f"n.age IN [{parameter}]",
-                expected,
-                parameters={"value": f"1970-01-01 {hour:02d}:00:00"},
-                indexed=indexed,
+
+    expected_comparison = list(
+        conn.execute(f"RETURN {later} > {parameter}", parameters=parameters)
+    )
+    assert list(conn.execute(f"RETURN {later} > {literal}")) == expected_comparison
+    cases = []
+    for operator in (">", "=", "<"):
+        expected = scan(f"n.age {operator} {parameter}", parameters)
+        for bound in (literal, parameter):
+            cases.append((f"n.age {operator} {bound}", parameters, expected))
+    cases.append(
+        (f"{parameter} < n.age", parameters, scan(f"n.age > {parameter}", parameters))
+    )
+    for bound in (literal, parameter):
+        cases.append(
+            (
+                f"n.age IN [{bound}]",
+                parameters,
+                scan(f"n.age IN [{parameter}]", parameters),
             )
+        )
+    mixed = f"n.age IN [{literal}, {parameter}, {later}, CAST(NULL, 'DATE'), {literal}]"
+    cases.append((mixed, parameters, scan(mixed, parameters)))
+    for hour in (13, 0):
+        params = {"value": f"1970-01-01 {hour:02d}:00:00"}
+        predicate = f"n.age IN [{parameter}]"
+        cases.append((predicate, params, scan(predicate, params)))
+
+    def check(indexed):
+        for predicate, params, expected in cases:
+            assert_query(conn, predicate, expected, parameters=params, indexed=indexed)
         assert_query(conn, "n.age IN [n.age]", [[i] for i in range(6)], indexed=False)
 
-    check_queries(indexed=False)
+    check(indexed=False)
     conn.execute("CREATE INDEX person_time ON Person USING RANGE (age)")
-    check_queries(indexed=True)
+    check(indexed=True)
+    for _ in range(2):
+        conn.execute(
+            "MATCH (n:Person) SET n.age = CAST(CAST(n.age, 'DATETIME'), 'DATE')"
+        )
+        check(indexed=True)
     conn.close()
     db.close()
     db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()
-    check_queries(indexed=True)
+    check(indexed=True)
     conn.execute("DROP INDEX person_time")
-    check_queries(indexed=False)
+    check(indexed=False)
+    conn.close()
+    db.close()
+
+
+@pytest.mark.parametrize("checkpoint", [True, False])
+@pytest.mark.parametrize("type_name", ["DATE", "DATETIME"])
+def test_temporal_range_index_matches_calendar_oracle(tmp_path, type_name, checkpoint):
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
+    conn = db.connect()
+    conn.execute(
+        f"CREATE NODE TABLE Person(id INT64, age {type_name}, PRIMARY KEY(id))"
+    )
+    rng = random.Random(1060)
+    epoch = datetime.datetime(1970, 1, 1)
+    anchors = [
+        datetime.datetime(1600, 2, 29, 13),
+        epoch - datetime.timedelta(milliseconds=1),
+        epoch,
+        epoch + datetime.timedelta(hours=13),
+        datetime.datetime(2000, 2, 29, 23, 59, 59, 999000),
+        datetime.datetime(2999, 1, 1, 12),
+    ]
+    raw_values = anchors * 2 + [
+        epoch
+        + datetime.timedelta(
+            days=rng.randrange(-100000, 100000), milliseconds=rng.randrange(86400000)
+        )
+        for _ in range(116)
+    ]
+
+    def sql_value(text):
+        return f"CAST({text}, '{type_name}')"
+
+    def text(value):
+        return (
+            value.date().isoformat()
+            if type_name == "DATE"
+            else value.isoformat(sep=" ", timespec="milliseconds")
+        )
+
+    def calendar(value):
+        return value.date() if type_name == "DATE" else value
+
+    values = {key: calendar(value) for key, value in enumerate(raw_values)}
+    zero = sql_value(f"'{text(anchors[2])}'")
+    assert list(conn.execute(f"RETURN CAST({zero} - {zero}, 'INT64')")) == [[0]]
+    for key, value in enumerate(raw_values):
+        conn.execute(
+            f"CREATE (:Person {{id: $id, age: {sql_value('$value')}}})",
+            parameters={"id": key, "value": text(value)},
+        )
+
+    def check(indexed):
+        for anchor in anchors:
+            expected_value = calendar(anchor)
+            parameter = sql_value("$value")
+            literal = sql_value(f"'{text(anchor)}'")
+            for bound in (literal, parameter):
+                for operator, condition in (
+                    ("=", lambda value: value == expected_value),
+                    (">", lambda value: value > expected_value),
+                    ("<=", lambda value: value <= expected_value),
+                ):
+                    expected = [
+                        [key]
+                        for key, value in sorted(values.items())
+                        if condition(value)
+                    ]
+                    assert_query(
+                        conn,
+                        f"n.age {operator} {bound}",
+                        expected,
+                        parameters={"value": text(anchor)},
+                        indexed=indexed,
+                    )
+            assert_query(
+                conn,
+                f"{parameter} < n.age",
+                [
+                    [key]
+                    for key, value in sorted(values.items())
+                    if value > expected_value
+                ],
+                parameters={"value": text(anchor)},
+                indexed=indexed,
+            )
+        lower, upper = calendar(anchors[1]), calendar(anchors[4])
+        assert_query(
+            conn,
+            f"n.age >= {sql_value('$lower')} AND n.age < {sql_value('$upper')}",
+            [[key] for key, value in sorted(values.items()) if lower <= value < upper],
+            parameters={"lower": text(anchors[1]), "upper": text(anchors[4])},
+            indexed=indexed,
+        )
+        members = {calendar(anchors[2]), calendar(anchors[4])}
+        assert_query(
+            conn,
+            f"n.age IN [{sql_value('$a')}, {sql_value('$b')}, {sql_value('$a')}, "
+            f"CAST(NULL, '{type_name}')]",
+            [[key] for key, value in sorted(values.items()) if value in members],
+            parameters={"a": text(anchors[2]), "b": text(anchors[4])},
+            indexed=indexed,
+        )
+
+    check(indexed=False)
+    conn.execute("CREATE INDEX temporal_age ON Person USING RANGE (age)")
+    check(indexed=True)
+    changed = datetime.datetime(2000, 3, 1, 13)
+    conn.begin_transaction()
+    conn.execute(
+        f"MATCH (n:Person) WHERE n.id = 0 SET n.age = {sql_value('$value')}",
+        parameters={"value": text(changed)},
+    )
+    conn.rollback()
+    check(indexed=True)
+    conn.execute(
+        f"MATCH (n:Person) WHERE n.id = 0 SET n.age = {sql_value('$value')}",
+        parameters={"value": text(changed)},
+    )
+    values[0] = calendar(changed)
+    conn.execute("MATCH (n:Person) WHERE n.id = 1 DELETE n")
+    del values[1]
+    check(indexed=True)
+    conn.close()
+    db.close()
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
+    conn = db.connect()
+    check(indexed=True)
+    conn.execute("DROP INDEX temporal_age")
+    check(indexed=False)
     conn.close()
     db.close()

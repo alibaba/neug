@@ -24,6 +24,9 @@
 namespace neug {
 namespace test {
 TEST(TestType, TestInterval) {
+  const Interval zero(std::string("0 microseconds"));
+  EXPECT_EQ(zero.to_string(), "0 microseconds");
+  EXPECT_EQ(Interval(zero.to_string()), zero);
   Interval interval = Interval(
       std::string("4years3months2days20hours3minutes12seconds200milliseconds"));
   EXPECT_EQ(interval.year(), 4);

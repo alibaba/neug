@@ -92,8 +92,7 @@ ARTKey ARTKey::CreateKey(ARTArenaAllocator& allocator,
   case DataTypeId::kDouble:
     return CreateARTKey<double>(allocator, value);
   case DataTypeId::kDate:
-    // Match Date's existing comparison operators, including its legacy hour
-    // component. Converting to whole days would lose that ordering.
+    // Preserve the packed Date representation used by its comparison operators.
     return CreateARTKey<uint32_t>(allocator, value.GetValue<Date>().to_u32());
   case DataTypeId::kTimestampMs:
     return CreateARTKey<int64_t>(allocator,

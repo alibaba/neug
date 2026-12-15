@@ -619,6 +619,9 @@ Interval::Interval(std::string str) {
 }
 
 std::string Interval::to_string() const {
+  if (months == 0 && days == 0 && micros == 0) {
+    return "0 microseconds";
+  }
   std::ostringstream oss;
 
   auto append_unit = [&](int64_t value, const std::string& unit,
