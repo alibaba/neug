@@ -15,8 +15,8 @@
 
 #include "neug/execution/execute/ops/retrieve/scan.h"
 
+#include <algorithm>
 #include <optional>
-#include <set>
 #include <unordered_set>
 #include <utility>
 
@@ -241,7 +241,8 @@ class RangeIndexScanOpr : public IOperator {
 
     MSVertexColumnBuilder builder(label);
     builder.start_label(label);
-    for (auto vid : *matches) {
+    for (const auto& row : *matches) {
+      const auto vid = row.vid;
       if (!pred_ || filter(label, vid)) {
         builder.push_back_opt(vid);
       }
@@ -351,17 +352,28 @@ class RangeIndexScanOpr : public IOperator {
     }
   }
 
-  result<std::set<vid_t>> Search(const StorageReadInterface& reader,
-                                 const ParamsMap& params) const {
-    std::set<vid_t> matches;
+  result<std::vector<SearchResult>> Search(const StorageReadInterface& reader,
+                                           const ParamsMap& params) const {
+    std::vector<SearchResult> matches;
     auto collect = [&](IndexQueryParams& query) {
       auto rows = reader.IndexSearch(index_name_, query);
       if (!rows) {
         return rows.error();
       }
-      for (const auto& row : *rows) {
-        matches.insert(row.vid);
+      // Each predicate issues one search (including all IN keys). Reuse its
+      // result buffer instead of allocating a second ordered set of VIDs.
+      matches = std::move(*rows);
+      const auto by_vid = [](const auto& a, const auto& b) {
+        return a.vid < b.vid;
+      };
+      if (!std::is_sorted(matches.begin(), matches.end(), by_vid)) {
+        std::sort(matches.begin(), matches.end(), by_vid);
       }
+      matches.erase(std::unique(matches.begin(), matches.end(),
+                                [](const auto& a, const auto& b) {
+                                  return a.vid == b.vid;
+                                }),
+                    matches.end());
       return Status::OK();
     };
 

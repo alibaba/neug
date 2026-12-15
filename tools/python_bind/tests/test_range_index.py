@@ -69,6 +69,44 @@ def test_in_bound_collections_preserve_values_and_parameter_rebinding(
     db.close()
 
 
+@pytest.mark.parametrize("threshold", [0, 1023, 1024, 10000])
+def test_large_candidates_match_scan_after_updates_and_deletes(tmp_path, threshold):
+    db = Database(str(tmp_path), mode="w", checkpoint_on_close=False)
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id))")
+    source = tmp_path / "person.csv"
+    source.write_text("id,age\n" + "".join(f"{i},{1023 - i}\n" for i in range(1024)))
+    conn.execute(f"COPY Person FROM '{source}' (HEADER = true, DELIM = ',')")
+    conn.execute(
+        "CREATE INDEX person_age ON Person USING RANGE (age) "
+        f"WITH (scan_threshold = {threshold})"
+    )
+    # Updates leave stale raw index IDs; deletes leave invisible candidates.
+    conn.execute("MATCH (n:Person) WHERE n.id % 7 = 0 SET n.age = 512")
+    conn.execute("MATCH (n:Person) WHERE n.id % 11 = 0 DELETE n")
+    predicates = [
+        "n.age >= 0",
+        "n.age >= 256 AND n.age <= 768",
+        "n.age = 512",
+        "n.age IN [512, 512, 256, NULL, 768]",
+        "n.age IN []",
+    ]
+    indexed = []
+    for predicate in predicates:
+        query = f"MATCH (n:Person) WHERE {predicate} RETURN n.id"
+        values = list(conn.execute(query))
+        assert len(values) == len({row[0] for row in values})
+        indexed.append(sorted(values))
+    conn.execute("DROP INDEX person_age")
+    for predicate, expected in zip(predicates, indexed):
+        assert (
+            sorted(conn.execute(f"MATCH (n:Person) WHERE {predicate} RETURN n.id"))
+            == expected
+        )
+    conn.close()
+    db.close()
+
+
 def test_range_index_queries_and_reopen(tmp_path):
     db = Database(db_path=str(tmp_path), mode="w")
     conn = db.connect()

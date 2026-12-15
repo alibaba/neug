@@ -85,10 +85,9 @@ ARTScanResult Iterator::Scan(const ARTKey& upper_bound, Output& output,
 
     switch (last_leaf.GetType()) {
     case NType::LEAF_INLINED: {
-      if (output.IsFull()) {
+      if (!output.Add(last_leaf.GetRowId())) {
         return ARTScanResult::PAUSED;
       }
-      output.Add(last_leaf.GetRowId());
       break;
     }
     case NType::NODE_7_LEAF:
@@ -103,15 +102,13 @@ ARTScanResult Iterator::Scan(const ARTKey& upper_bound, Output& output,
       }
       // Try to output the next inlined leaf.
       while (last_leaf.GetNextByte(art, resume_state.nested_byte)) {
-        if (output.IsFull()) {
+        row_id[ROW_ID_SIZE - 1] = resume_state.nested_byte;
+        ARTKey rid_key(&row_id[0], ROW_ID_SIZE);
+        if (!output.Add(rid_key.GetRowId())) {
           // If we pause here, then scanning will resume at nested_byte in the
           // current leaf.
           return ARTScanResult::PAUSED;
         }
-        row_id[ROW_ID_SIZE - 1] = resume_state.nested_byte;
-        ARTKey rid_key(&row_id[0], ROW_ID_SIZE);
-        output.Add(rid_key.GetRowId());
-
         if (resume_state.nested_byte == ARTNumericLimits<uint8_t>::Maximum()) {
           break;
         }
@@ -133,8 +130,11 @@ ARTScanResult Iterator::Scan(const ARTKey& upper_bound, Output& output,
 template ARTScanResult Iterator::Scan<KeyValueOutput>(const ARTKey&,
                                                       KeyValueOutput&, bool);
 // Explicit template instantiations for the output policies.
-template ARTScanResult Iterator::Scan<RowIdSetOutput>(const ARTKey&,
-                                                      RowIdSetOutput&, bool);
+template ARTScanResult Iterator::Scan<RowIdOutput>(const ARTKey&, RowIdOutput&,
+                                                   bool);
+template ARTScanResult Iterator::Scan<RowIdVectorOutput>(const ARTKey&,
+                                                         RowIdVectorOutput&,
+                                                         bool);
 
 void Iterator::FindMinimum(NodePtr current) {
   while (current.HasMetadata()) {
