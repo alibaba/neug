@@ -301,6 +301,8 @@ jobs:
         set +u
         source /home/neug/.neug_env
         set -u
+        # Resolve the same native dependencies when bundling the SDK.
+        echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNEUG_PACKAGE_BUILD=ON \
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DNEUG_NATIVE_ARCH=OFF \
           -DCMAKE_PREFIX_PATH=/opt/neug/ -DOPENSSL_ROOT_DIR=/opt/neug \

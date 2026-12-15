@@ -91,11 +91,11 @@ jobs:
         path: full-sdk-download
     - name: Compile, link, run and load the planned extensions
       env:
-        PLATFORM: ${{ matrix.platform }}
+        SDK_PLATFORM: ${{ matrix.platform }}
         EXTENSIONS: ${{ matrix.extensions }}
       run: |
         python scripts/verify_full_sdk.py --directory full-sdk-download \
-          --platform "$PLATFORM" --extensions "$EXTENSIONS"
+          --platform "$SDK_PLATFORM" --extensions "$EXTENSIONS"
     - uses: actions/upload-artifact@v4
       if: always()
       with:

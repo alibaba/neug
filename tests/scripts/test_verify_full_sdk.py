@@ -34,7 +34,7 @@ class FullSDKChecks(unittest.TestCase):
                 self.assertNotIn(key, env)
 
     def test_linux_missing_external_and_nonportable_dependencies(self):
-        root = Path("/sdk")
+        root = Path("/sdk").resolve()
         binary = root / "lib/libneug.so"
         for output in (
             "libcrypto.so => not found",
