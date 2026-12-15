@@ -97,6 +97,10 @@ class NEUG_API ArtTree {
                                 const std::optional<Value>& upper,
                                 bool lower_inclusive = true,
                                 bool upper_inclusive = true) const;
+  // nullopt means traversal exceeded max_count; partial results are discarded.
+  std::optional<std::vector<index_id_t>> RangeBounded(
+      const std::optional<Value>& lower, const std::optional<Value>& upper,
+      bool lower_inclusive, bool upper_inclusive, size_t max_count) const;
 
   // Replace descriptor with the current ART checkpoint metadata on success.
   void Save(Checkpoint& checkpoint, ModuleDescriptor& descriptor) const;
