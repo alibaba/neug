@@ -6,14 +6,8 @@ on:
       - 'include/neug/c/**'
       - 'src/c_api/**'
       - 'NEUG_VERSION'
-      - '.github/rust-sdk-revision'
       - '.github/actions/checkout-rust-sdk/**'
       - '.github/workflows/Lite.yml'
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/rust-sdk-revision'
   workflow_dispatch:
   workflow_call:
 

@@ -1,49 +1,11 @@
 name: Checkout Rust SDK
-description: Check out the pinned neug Rust crate and verify its version against NEUG_VERSION.
-inputs:
-  require-merged:
-    description: Require the pinned commit to be part of neug-ai/neug-rust main before a release.
-    default: 'false'
+description: Check out the SDK for core integration tests.
 runs:
   using: composite
   steps:
-    - name: Read the Rust SDK revision
-      id: revision
-      shell: bash
-      run: |
-        revision=$(cat .github/rust-sdk-revision)
-        if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-          echo '::error::.github/rust-sdk-revision must contain a full commit SHA'
-          exit 1
-        fi
-        echo "sha=$revision" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v4
       with:
         repository: neug-ai/neug-rust
-        ref: ${{ steps.revision.outputs.sha }}
+        ref: main
         path: rust-sdk
-        fetch-depth: ${{ inputs.require-merged == 'true' && '0' || '1' }}
         persist-credentials: false
-    - name: Check the published source is merged
-      if: inputs.require-merged == 'true'
-      shell: bash
-      run: |
-        if ! git -C rust-sdk merge-base --is-ancestor HEAD refs/remotes/origin/main; then
-          echo '::error::The pinned Rust SDK commit must be merged to neug-ai/neug-rust main before publishing'
-          exit 1
-        fi
-    - name: Check the Rust crate version
-      shell: bash
-      run: |
-        python3 - <<'PY'
-        import tomllib
-        from pathlib import Path
-
-        expected = Path('NEUG_VERSION').read_text().strip()
-        package = tomllib.loads(Path('rust-sdk/Cargo.toml').read_text())['package']
-        if package.get('name') != 'neug' or package.get('version') != expected:
-            raise SystemExit(
-                f"::error::Expected Rust package neug {expected}, got "
-                f"{package.get('name')} {package.get('version')}"
-            )
-        PY

@@ -52,9 +52,20 @@ def is_complete(names, platforms, verify_java, c_api_platforms=()):
     return (
         all(has(wheel_prefix(p)) for p in platforms)
         and all(has(f"c-api-{p}-") for p in c_api_platforms)
-        and has("nodejs-main-")
-        and all(has(f"nodejs-{p}-") for p in platforms)
-        and all(has(f"extension-packages-{p}-") for p in platforms)
+        and all(has(f"full-sdk-{p}-") for p in platforms)
+        and all(
+            has(f"extension-packages-{p}-cxx11abi-")
+            for p in platforms
+            if p.startswith("linux-")
+        )
+        and all(
+            any(
+                name.startswith(f"extension-packages-{p}-")
+                and not name.startswith(f"extension-packages-{p}-cxx11abi-")
+                for name in names
+            )
+            for p in platforms
+        )
         and (has("java-publication-") if verify_java else True)
     )
 
