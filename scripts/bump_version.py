@@ -3,9 +3,8 @@
 
 The project version is NOT single-sourced: NEUG_VERSION is only consumed by
 include/neug/version.h.in, while ~12 other files hardcode the same string.
-This script keeps them in sync. The Rust and Node.js SDKs track NEUG_VERSION
-in their own repositories. Pin the merged SDK version commits in
-.github/rust-sdk-revision and .github/nodejs-sdk-revision in the core release PR.
+This script keeps core versions in sync. The SDK release workflows take the
+version from the published core release.
 
 Usage:
   python3 scripts/bump_version.py X.Y.Z     # bump NEUG_VERSION -> X.Y.Z

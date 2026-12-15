@@ -1,5 +1,6 @@
 """Release boundaries: only complete, matching assets may be published or reused."""
 
+import fnmatch
 import hashlib
 import io
 import json
@@ -28,16 +29,35 @@ class ReleaseChecks(unittest.TestCase):
         for platform in self.platforms:
             self.make_archive(platform)
 
-    def make_archive(self, platform_id, **overrides):
+    def make_archive(
+        self,
+        platform_id,
+        *,
+        archive_variant="lite",
+        archive_extensions=None,
+        **overrides,
+    ):
         platform = platform_id
-        name = release.asset_names("v1.2.3", [platform])[0]
+        name = release.asset_names("v1.2.3", [platform], archive_variant)[0]
         files = {
             p: b"test payload" for p in package.payload(release.PLATFORMS[platform])
         }
+        extensions = ["gds"] if archive_variant == "full" else []
+        if archive_extensions is not None:
+            extensions = archive_extensions
+        if archive_variant == "full":
+            files["proto/error.proto"] = b"test protocol"
+            files["NOTICE.txt"] = b"test notice"
+            runtime = "bin" if release.PLATFORMS[platform] == "Windows" else "lib"
+            for extension in extensions:
+                files[
+                    f"{runtime}/extension/{extension}/lib{extension}.neug_extension"
+                ] = b"test extension"
         metadata = {
             "version": "1.2.3",
             "platform": platform,
-            "variant": "lite",
+            "variant": archive_variant,
+            "extensions": extensions,
             "source_commit": self.commit,
             "source_has_local_changes": False,
             "files": {p: hashlib.sha256(data).hexdigest() for p, data in files.items()},
@@ -81,6 +101,61 @@ class ReleaseChecks(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected release files"):
             release.validate_packages(self.assets, "1.2.3", self.platforms, self.commit)
 
+    def test_full_sdk_release_pattern_excludes_verification_reports(self):
+        github = package.ROOT / ".github"
+        pattern = next(
+            line.strip().removeprefix("pattern: ")
+            for line in (github / "workflows/release.yml").read_text().splitlines()
+            if line.strip().startswith("pattern: full-sdk-")
+        ).split("${{", 1)[0]
+        archive_name = next(
+            line.strip().removeprefix("name: ")
+            for line in (github / "actions/package-full-sdk/action.yml")
+            .read_text()
+            .splitlines()
+            if line.strip().startswith("name: full-sdk-")
+        )
+        report_name = next(
+            line.strip().removeprefix("name: ")
+            for line in (github / "workflows/verify-artifacts.yml")
+            .read_text()
+            .splitlines()
+            if line.strip().startswith("name: ")
+            and "full-sdk" in line
+            and "verification" in line
+        )
+        for run_id in ("123", "456"):  # Current run and reused dry-run.
+            for platform in self.platforms:
+                with self.subTest(platform=platform, run_id=run_id):
+                    binary = archive_name.replace("${{ inputs.platform }}", platform)
+                    report = report_name.replace("${{ matrix.platform }}", platform)
+                    self.assertTrue(
+                        fnmatch.fnmatchcase(
+                            binary.replace("${{ github.run_id }}", run_id),
+                            pattern + run_id,
+                        )
+                    )
+                    self.assertFalse(
+                        fnmatch.fnmatchcase(
+                            report.replace("${{ github.run_id }}", run_id),
+                            pattern + run_id,
+                        )
+                    )
+
+    def test_full_sdk_requires_the_protocol_and_declared_extensions(self):
+        shutil.rmtree(self.assets)
+        self.assets.mkdir()
+        platform = "linux-x86_64"
+        self.make_archive(platform, archive_variant="full")
+        release.validate_packages(
+            self.assets, "v1.2.3", [platform], self.commit, "full"
+        )
+        self.make_archive(platform, archive_variant="full", extensions=["httpfs"])
+        with self.assertRaisesRegex(RuntimeError, "Incomplete full C API package"):
+            release.validate_packages(
+                self.assets, "v1.2.3", [platform], self.commit, "full"
+            )
+
     def test_publish_rejects_bad_package_before_any_network_call(self):
         self.make_archive("osx-arm64", source_has_local_changes=True)
         with patch.object(release, "gh") as gh:
@@ -89,6 +164,87 @@ class ReleaseChecks(unittest.TestCase):
                     self.assets, "owner/repo", "v1.2.3", self.platforms, self.commit
                 )
             gh.assert_not_called()
+
+    def test_full_sdk_checks_independent_extension_plan_on_every_platform(self):
+        shutil.rmtree(self.assets)
+        self.assets.mkdir()
+        expected = {p: ["gds", "httpfs"] for p in self.platforms}
+        for platform in self.platforms:
+            self.make_archive(
+                platform, archive_variant="full", archive_extensions=expected[platform]
+            )
+        release.validate_packages(
+            self.assets, "v1.2.3", self.platforms, self.commit, "full", expected
+        )
+        for platform in self.platforms:
+            for extensions in ([], ["gds"], ["gds", "httpfs", "fts"], ["gds", "gds"]):
+                with self.subTest(platform=platform, extensions=extensions):
+                    # The payload and all checksums agree with the wrong manifest.
+                    self.make_archive(
+                        platform,
+                        archive_variant="full",
+                        archive_extensions=extensions,
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "extension set mismatch"):
+                        release.validate_packages(
+                            self.assets,
+                            "v1.2.3",
+                            self.platforms,
+                            self.commit,
+                            "full",
+                            expected,
+                        )
+            self.make_archive(
+                platform, archive_variant="full", archive_extensions=expected[platform]
+            )
+
+    def test_full_sdk_publish_requires_complete_plan_before_network_calls(self):
+        with patch.object(release, "gh") as gh:
+            for expected in (None, {}, {"linux-x86_64": ["gds"]}):
+                with self.subTest(expected=expected):
+                    with self.assertRaisesRegex(RuntimeError, "every platform"):
+                        release.publish(
+                            self.assets,
+                            "owner/repo",
+                            "v1.2.3",
+                            self.platforms,
+                            self.commit,
+                            "full",
+                            expected,
+                        )
+            gh.assert_not_called()
+
+    def test_full_sdk_cli_passes_per_platform_extensions_from_plan(self):
+        plan = {
+            "matrix": [
+                {"platform": "linux-x86_64", "extensions": "gds;httpfs"},
+                {"platform": "windows-arm64", "extensions": ""},
+            ]
+        }
+        argv = [
+            "release_c_api.py",
+            "publish",
+            "--repo",
+            "owner/repo",
+            "--version",
+            "v1.2.3",
+            "--platforms",
+            "linux-x86_64,windows-arm64",
+            "--directory",
+            str(self.assets),
+            "--commit",
+            self.commit,
+            "--variant",
+            "full",
+            "--plan",
+            json.dumps(plan),
+        ]
+        with patch("sys.argv", argv), patch.object(release, "publish") as publish:
+            release.main()
+            self.assertEqual(
+                publish.call_args.args[-1],
+                {"linux-x86_64": ["gds", "httpfs"], "windows-arm64": []},
+            )
 
     def test_publish_retry_skips_identical_assets_and_refuses_replacement(self):
         name = release.asset_names("1.2.3", self.platforms)[0]
@@ -163,16 +319,22 @@ class ReleaseChecks(unittest.TestCase):
             self.assertTrue(request.call_args.args[0].endswith("/tags/v1.2.3"))
 
     def test_reuse_requires_c_api_packages_not_just_logs(self):
-        names = ["nodejs-main-123", "java-publication-123"]
+        names = ["java-publication-123"]
         for platform in self.platforms:
             names.extend(
                 [
                     resolve_reuse.wheel_prefix(platform) + "123",
-                    f"nodejs-{platform}-123",
+                    f"full-sdk-{platform}-123",
                     f"extension-packages-{platform}-123",
                     f"c-api-build-logs-{platform}-123",
                 ]
             )
+        self.assertFalse(resolve_reuse.is_complete(names, self.platforms, True))
+        names.extend(
+            f"extension-packages-{p}-cxx11abi-123"
+            for p in self.platforms
+            if p.startswith("linux-")
+        )
         self.assertTrue(resolve_reuse.is_complete(names, self.platforms, True))
         self.assertFalse(
             resolve_reuse.is_complete(names, self.platforms, True, self.platforms)
