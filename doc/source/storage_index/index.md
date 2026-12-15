@@ -53,7 +53,7 @@ scan (default: 10000).
 ```cypher
 CREATE INDEX person_age IF NOT EXISTS ON Person USING RANGE (age);
 // Or configure the candidate budget when creating the index:
-CREATE INDEX other_age ON OtherPerson USING RANGE (age) WITH (scan_threshold = 1000);
+CREATE INDEX person_age_limited ON Person USING RANGE (age) WITH (scan_threshold = 1000);
 
 MATCH (person:Person) WHERE person.age = 20 RETURN person;
 MATCH (person:Person) WHERE person.age IN [20, 25, 30] RETURN person;

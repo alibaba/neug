@@ -222,5 +222,74 @@ TEST_F(RangeIndexTest, ThresholdDiscardsPartialResultsAndSharesInBudget) {
   EXPECT_FALSE(index.Search(range));
 }
 
+TEST_F(RangeIndexTest, InvisibleCandidatesConsumeSharedInBudget) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  meta->options["scan_threshold"] = "3";
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(8, 8);
+  VertexTimestamp visibility;
+  visibility.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  visibility.Init(0, 8);
+  for (vid_t vid = 0; vid < 6; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(vid / 3)}).ok());
+    visibility.InsertVertex(vid, 2);
+  }
+  SingleQueryParams point;
+  point.vertex_set = std::make_shared<VertexSet>(8, visibility, 1);
+  point.value = Value::INT64(0);
+  auto invisible = index.Search(point);
+  ASSERT_TRUE(invisible);
+  EXPECT_TRUE(invisible->empty());
+  EXPECT_EQ(point.raw_candidate_count, 3);
+  point.collected_count = point.raw_candidate_count;
+  point.value = Value::INT64(1);
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  EXPECT_EQ(point.raw_candidate_count, 1);
+
+  // Reusing parameters for an empty key must clear the previous raw count.
+  point.value = Value::INT64(10);
+  auto empty = index.Search(point);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+  EXPECT_EQ(point.raw_candidate_count, 0);
+}
+
+TEST_F(RangeIndexTest,
+       DefaultThresholdAllows10000AndRejects10001RawCandidates) {
+  RangeIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "person_age";
+  meta->type = RangeIndex::type_name();
+  meta->schema.columns.push_back({"age", Value::INT64(0).type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(10001, 10001);
+  for (vid_t vid = 0; vid < 10000; ++vid) {
+    ASSERT_TRUE(index.Upsert(vid, {0, Value::INT64(0)}).ok());
+  }
+  SingleQueryParams point;
+  point.value = Value::INT64(0);
+  auto exact = index.Search(point);
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), 10000);
+  EXPECT_EQ(point.raw_candidate_count, 10000);
+  ASSERT_TRUE(index.Upsert(10000, {0, Value::INT64(0)}).ok());
+  auto over = index.Search(point);
+  ASSERT_FALSE(over);
+  EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+  EXPECT_EQ(point.raw_candidate_count, 10001);
+}
+
 }  // namespace
 }  // namespace neug

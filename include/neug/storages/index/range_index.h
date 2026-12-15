@@ -9,8 +9,10 @@ class ArtTree;
 }
 
 struct RangeIndexQueryParams : IndexQueryParams {
-  // Candidates already collected for this scan (e.g. earlier IN keys).
+  // Raw candidates already visited for this scan (e.g. earlier IN keys).
   size_t collected_count = 0;
+  // Query-local output, populated before visibility/ID filtering in Search.
+  mutable size_t raw_candidate_count = 0;
 };
 
 struct SingleQueryParams final : RangeIndexQueryParams {

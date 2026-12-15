@@ -189,6 +189,7 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
     RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_ARGUMENT,
                         "Unsupported RANGE index query parameters");
   }
+  query->raw_candidate_count = 0;
   if (query->collected_count > threshold) {
     RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
                         "RANGE index scan_threshold exceeded");
@@ -224,6 +225,7 @@ result<std::vector<SearchCandidate>> RangeIndex::SearchImpl(
                         "Unsupported RANGE index query parameters");
   }
 
+  query->raw_candidate_count = ids ? ids->size() : max_count;
   if (!ids || ids->size() >= max_count) {
     RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
                         "RANGE index scan_threshold exceeded");

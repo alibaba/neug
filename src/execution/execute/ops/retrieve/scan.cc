@@ -354,12 +354,14 @@ class RangeIndexScanOpr : public IOperator {
   result<std::set<vid_t>> Search(const StorageReadInterface& reader,
                                  const ParamsMap& params) const {
     std::set<vid_t> matches;
+    size_t raw_candidate_count = 0;
     auto collect = [&](RangeIndexQueryParams& query) {
-      query.collected_count = matches.size();
+      query.collected_count = raw_candidate_count;
       auto rows = reader.IndexSearch(index_name_, query);
       if (!rows) {
         return rows.error();
       }
+      raw_candidate_count += query.raw_candidate_count;
       for (const auto& row : *rows) {
         matches.insert(row.vid);
       }
