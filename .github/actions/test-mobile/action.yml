@@ -34,9 +34,24 @@ runs:
         device_id=$(xcrun simctl list devices available --json | jq -er \
           'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
         xcrun simctl bootstatus "$device_id" -b
+        # XCTest can enable accessibility during the first test. Establish
+        # that state before Flutter records the initial semantics handle count.
+        cat > integration_test/ios_test.dart <<'EOF'
+        import 'package:flutter_test/flutter_test.dart';
+        import 'package:integration_test/integration_test.dart';
+        import 'neug_mobile_test.dart' as suite;
+
+        void main() {
+          final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+          binding.platformDispatcher.semanticsEnabledTestValue = true;
+          tearDownAll(binding.platformDispatcher.clearSemanticsEnabledTestValue);
+          suite.main();
+        }
+        EOF
+        flutter build ios --simulator --debug --config-only --no-pub -t integration_test/ios_test.dart
+
         # Use Flutter's XCTest bridge so CI doesn't depend on discovering
         # the Dart VM service port in the simulator's live log stream.
-        flutter build ios --simulator --debug --config-only --no-pub -t integration_test/neug_mobile_test.dart
         sed -i '' -e 's/RunnerTests\.swift/RunnerTests.m/g' -e '/RunnerTests\.m/s/sourcecode.swift/sourcecode.c.objc/' ios/Runner.xcodeproj/project.pbxproj
         cat > ios/RunnerTests/RunnerTests.m <<'EOF'
         @import XCTest;
