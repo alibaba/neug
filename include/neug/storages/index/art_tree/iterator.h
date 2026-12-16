@@ -68,22 +68,65 @@ class IteratorKey {
 // Scan Output Policies
 //===--------------------------------------------------------------------===//
 
-//! Output policy for scanning row IDs only into a set.
-struct RowIdSetOutput {
-  set<row_t>& row_ids;
+//! Collect directly into the result buffer. Normalize only when the raw buffer
+//! fills, so duplicate entries cannot consume the unique-ID budget. The adapter
+//! also normalizes completed results before exposing ascending, unique IDs.
+struct RowIdOutput {
+  vector<index_id_t>& row_ids;
   const idx_t capacity;
+  bool sorted = false;
 
-  RowIdSetOutput(set<row_t>& row_ids, const idx_t capacity)
+  RowIdOutput(vector<index_id_t>& row_ids, const idx_t capacity)
       : row_ids(row_ids), capacity(capacity) {}
 
-  bool IsFull() const {
-    D_ASSERT(row_ids.size() <= capacity);
-    return row_ids.size() >= capacity;
+  void Normalize() {
+    if (!sorted) {
+      std::sort(row_ids.begin(), row_ids.end());
+      row_ids.erase(std::unique(row_ids.begin(), row_ids.end()), row_ids.end());
+      sorted = true;
+    }
   }
   void SetKey(const IteratorKey&, const idx_t) {
     // No-op: we don't need keys for row ID output.
   }
-  void Add(const row_t rid) { row_ids.insert(rid); }
+  bool Add(const row_t rid) {
+    if (rid < 0 || uint64_t(rid) >= INVALID_INDEX_ID) {
+      throw InternalException("ART value outside NeuG index id range");
+    }
+    const auto id = static_cast<index_id_t>(rid);
+    if (sorted && std::binary_search(row_ids.begin(), row_ids.end(), id)) {
+      return true;
+    }
+    if (row_ids.size() >= capacity) {
+      Normalize();
+      if (std::binary_search(row_ids.begin(), row_ids.end(), id)) {
+        return true;
+      }
+      if (row_ids.size() >= capacity) {
+        return false;
+      }
+    }
+    row_ids.push_back(id);
+    sorted = false;
+    return true;
+  }
+};
+
+// A single key contains each ID once, so point lookups need no deduplication.
+struct RowIdVectorOutput {
+  vector<index_id_t>& row_ids;
+  const idx_t capacity;
+  void SetKey(const IteratorKey&, idx_t) {}
+  bool Add(row_t value) {
+    if (row_ids.size() >= capacity) {
+      return false;
+    }
+    if (value < 0 || uint64_t(value) >= INVALID_INDEX_ID) {
+      throw InternalException("ART value outside NeuG index id range");
+    }
+    row_ids.push_back(static_cast<index_id_t>(value));
+    return true;
+  }
 };
 
 // One bounded output policy preserving both keys and values (no set dedup).
@@ -95,10 +138,14 @@ struct KeyValueOutput {
   void SetKey(const IteratorKey& current, idx_t length) {
     key.assign(current.Data(), current.Data() + length);
   }
-  void Add(row_t value) {
+  bool Add(row_t value) {
+    if (IsFull()) {
+      return false;
+    }
     if (value < 0 || uint64_t(value) >= INVALID_INDEX_ID)
       throw InternalException("ART value outside NeuG index id range");
     rows.push_back({key, static_cast<index_id_t>(value)});
+    return true;
   }
 };
 

@@ -87,6 +87,38 @@ TEST_F(ARTTreeTest, RangeMaxCountReportsIncompleteTraversal) {
             (std::vector<index_id_t>{3, 5}));
 }
 
+TEST_F(ARTTreeTest, CompactCandidatesPreserveOrderDedupAndExactBudget) {
+  ArtTree tree(*checkpoint_);
+  constexpr index_id_t count = 32768;
+  for (index_id_t id = 0; id < count; ++id) {
+    ASSERT_TRUE(tree.Insert(Value::INT64((count - id) % 257), id));
+  }
+  // The generic ART permits the same ID at different keys. Deduplication must
+  // still work when the unique-ID budget has already been reached.
+  ASSERT_TRUE(tree.Insert(Value::INT64(1000), 0));
+  std::vector<index_id_t> expected;
+  for (index_id_t id = 0; id < count; ++id) {
+    expected.push_back(id);
+  }
+  EXPECT_EQ(tree.Range({}, {}, true, true, count), expected);
+  EXPECT_FALSE(tree.Range({}, {}, true, true, count - 1));
+  auto point = tree.Lookup(Value::INT64(0));
+  EXPECT_TRUE(std::is_sorted(point.begin(), point.end()));
+  EXPECT_EQ(std::adjacent_find(point.begin(), point.end()), point.end());
+  ASSERT_FALSE(point.empty());
+  EXPECT_EQ(
+      tree.Range(Value::INT64(0), Value::INT64(0), true, true, point.size()),
+      point);
+  ArtTree duplicates(*checkpoint_);
+  for (index_id_t key = 0; key < 60; ++key) {
+    ASSERT_TRUE(duplicates.Insert(Value::INT64(key), key % 3));
+  }
+  const std::vector<index_id_t> unique_ids{0, 1, 2};
+  EXPECT_EQ(duplicates.Range({}, {}, true, true, 3), unique_ids);
+  EXPECT_EQ(duplicates.Range({}, {}, true, true, 4), unique_ids);
+  EXPECT_FALSE(duplicates.Range({}, {}, true, true, 2));
+}
+
 TEST_F(ARTTreeTest, GrowthNestedLeavesAndRoundTrip) {
   ArtTree tree(*checkpoint_);
   // Force all fanout transitions, nested 7/15/256 leaves and prefix chains.

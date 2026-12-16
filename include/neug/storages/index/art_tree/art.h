@@ -158,16 +158,16 @@ class NEUG_API ArtTree {
 
   OptionalNodePtr FindEncodedKey(const ARTKey& key, bool inserting) const;
   vector<index_id_t> LookupEncodedUnlocked(const ARTKey& key) const;
-  bool FullScan(idx_t max_count, set<row_t>& row_ids) const;
+  bool FullScan(idx_t max_count, vector<index_id_t>& row_ids) const;
   bool SearchEqual(const ARTKey& key, idx_t max_count,
-                   set<row_t>& row_ids) const;
+                   vector<index_id_t>& row_ids) const;
   bool SearchGreater(const ARTKey& key, bool equal, idx_t max_count,
-                     set<row_t>& row_ids) const;
+                     vector<index_id_t>& row_ids) const;
   bool SearchLess(const ARTKey& upper_bound, bool equal, idx_t max_count,
-                  set<row_t>& row_ids) const;
+                  vector<index_id_t>& row_ids) const;
   bool SearchCloseRange(const ARTKey& lower_bound, const ARTKey& upper_bound,
                         bool left_equal, bool right_equal, idx_t max_count,
-                        set<row_t>& row_ids) const;
+                        vector<index_id_t>& row_ids) const;
 
   string ToStringInternal(bool display_ascii);
   void VerifyInternal();
