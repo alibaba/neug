@@ -775,6 +775,29 @@ def test_dynamic_prefix_cached_bounds_and_residuals(tmp_path, threshold):
     db.close()
 
 
+def test_dynamic_prefix_wide_varchar(tmp_path):
+    db = Database(str(tmp_path), mode="w")
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Doc(id INT64, uri VARCHAR(2048), PRIMARY KEY(id))")
+    paths = ["a" * 1023 + "/one", "a" * 512 + "b/two", "a" * 1023 + "/three"]
+    for key, path in enumerate(paths):
+        conn.execute(
+            "CREATE (:Doc {id: $id, uri: $uri})", parameters={"id": key, "uri": path}
+        )
+    assert list(conn.execute("MATCH (n:Doc) RETURN n.uri ORDER BY n.id")) == [
+        [path] for path in paths
+    ]
+    for indexed in [False, True]:
+        if indexed:
+            conn.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
+        for prefix in ["a" * size for size in [255, 256, 257, 512, 513, 1023, 1024]]:
+            assert query(
+                conn, "n.uri STARTS WITH $prefix", {"prefix": prefix}, indexed=indexed
+            ) == [[key] for key, path in enumerate(paths) if path.startswith(prefix)]
+    conn.close()
+    db.close()
+
+
 def test_literal_prefix_range_bounds(tmp_path):
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()

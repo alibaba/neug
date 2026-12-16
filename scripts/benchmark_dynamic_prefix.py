@@ -57,7 +57,7 @@ def benchmark(root, args):
     )
     conn = db.connect()
     conn.execute(
-        "CREATE NODE TABLE Doc(id INT64, uri STRING, x DOUBLE, y DOUBLE, "
+        f"CREATE NODE TABLE Doc(id INT64, uri VARCHAR({max(256, args.length)}), x DOUBLE, y DOUBLE, "
         "z DOUBLE, w DOUBLE, PRIMARY KEY(id))"
     )
     conn.execute(f"COPY Doc FROM '{source}' (HEADER = true, DELIM = ',')")
@@ -108,13 +108,18 @@ def benchmark(root, args):
             )
             parameters = {"prefix": prefix} if form == "parameter" else None
             base = f"MATCH (n:Doc) WHERE {predicate}"
-            assert (
-                list(
-                    conn.execute(
-                        base + " RETURN n.id ORDER BY n.id", parameters=parameters
-                    )
-                )
-                == expected
+            actual = list(
+                conn.execute(base + " RETURN n.id ORDER BY n.id", parameters=parameters)
+            )
+            assert actual == expected, (
+                args.mode,
+                args.length,
+                form,
+                len(prefix),
+                len(actual),
+                len(expected),
+                actual[:10],
+                expected[:10],
             )
             plan = conn.execute(
                 "EXPLAIN " + base + " RETURN count(n)", parameters=parameters
