@@ -268,19 +268,19 @@ void ArtTree::VerifyBuffers() {
   }
 }
 
-bool ArtTree::FullScan(idx_t max_count, set<row_t>& row_ids) const {
+bool ArtTree::FullScan(idx_t max_count, vector<index_id_t>& row_ids) const {
   if (!tree.HasMetadata()) {
     return true;
   }
   Iterator it(*this);
   it.FindMinimum(tree);
   const auto empty_key = ARTKey();
-  RowIdSetOutput output(row_ids, max_count);
+  RowIdOutput output(row_ids, max_count);
   return it.Scan(empty_key, output, false) == ARTScanResult::COMPLETED;
 }
 
 bool ArtTree::SearchEqual(const ARTKey& key, idx_t max_count,
-                          set<row_t>& row_ids) const {
+                          vector<index_id_t>& row_ids) const {
   auto leaf = ARTOperator::Lookup(*this, tree, key, 0);
   if (!leaf) {
     return true;
@@ -289,12 +289,12 @@ bool ArtTree::SearchEqual(const ARTKey& key, idx_t max_count,
   Iterator it(*this);
   it.FindMinimum(leaf.Get());
   const auto empty_key = ARTKey();
-  RowIdSetOutput output(row_ids, max_count);
+  RowIdVectorOutput output{row_ids, max_count};
   return it.Scan(empty_key, output, false) == ARTScanResult::COMPLETED;
 }
 
 bool ArtTree::SearchGreater(const ARTKey& key, bool equal, idx_t max_count,
-                            set<row_t>& row_ids) const {
+                            vector<index_id_t>& row_ids) const {
   if (!tree.HasMetadata()) {
     return true;
   }
@@ -310,12 +310,12 @@ bool ArtTree::SearchGreater(const ARTKey& key, bool equal, idx_t max_count,
 
   // We continue the scan. We do not check the bounds as any value following
   // this value is greater and satisfies our predicate.
-  RowIdSetOutput output(row_ids, max_count);
+  RowIdOutput output(row_ids, max_count);
   return it.Scan(ARTKey(), output, false) == ARTScanResult::COMPLETED;
 }
 
 bool ArtTree::SearchLess(const ARTKey& upper_bound, bool equal, idx_t max_count,
-                         set<row_t>& row_ids) const {
+                         vector<index_id_t>& row_ids) const {
   if (!tree.HasMetadata()) {
     return true;
   }
@@ -330,14 +330,14 @@ bool ArtTree::SearchLess(const ARTKey& upper_bound, bool equal, idx_t max_count,
   }
 
   // Continue the scan until we reach the upper bound.
-  RowIdSetOutput output(row_ids, max_count);
+  RowIdOutput output(row_ids, max_count);
   return it.Scan(upper_bound, output, equal) == ARTScanResult::COMPLETED;
 }
 
 bool ArtTree::SearchCloseRange(const ARTKey& lower_bound,
                                const ARTKey& upper_bound, bool left_equal,
                                bool right_equal, idx_t max_count,
-                               set<row_t>& row_ids) const {
+                               vector<index_id_t>& row_ids) const {
   if (!tree.HasMetadata()) {
     return true;
   }
@@ -352,7 +352,7 @@ bool ArtTree::SearchCloseRange(const ARTKey& lower_bound,
   }
 
   // Continue the scan until we reach the upper bound.
-  RowIdSetOutput output(row_ids, max_count);
+  RowIdOutput output(row_ids, max_count);
   return it.Scan(upper_bound, output, right_equal) == ARTScanResult::COMPLETED;
 }
 
@@ -422,30 +422,30 @@ std::optional<std::vector<index_id_t>> ArtTree::Range(
   if (lower && upper &&
       (lo > hi || (lo == hi && (!lower_inclusive || !upper_inclusive))))
     return result;
-  set<row_t> ids;
+  // Point lookups traverse unique IDs in row-ID order. Collect directly into
+  // the returned buffer, without a set or an intermediate row_t vector.
+  if (lower && upper && lo == hi) {
+    if (!SearchEqual(lo, max_count, result)) {
+      return std::nullopt;
+    }
+    return result;
+  }
   bool complete;
   if (lower && upper) {
-    if (lo == hi)
-      complete = SearchEqual(lo, max_count, ids);
-    else
-      complete = SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive,
-                                  max_count, ids);
+    complete = SearchCloseRange(lo, hi, lower_inclusive, upper_inclusive,
+                                max_count, result);
   } else if (lower) {
-    complete = SearchGreater(lo, lower_inclusive, max_count, ids);
+    complete = SearchGreater(lo, lower_inclusive, max_count, result);
   } else if (upper) {
-    complete = SearchLess(hi, upper_inclusive, max_count, ids);
+    complete = SearchLess(hi, upper_inclusive, max_count, result);
   } else {
-    complete = FullScan(max_count, ids);
+    complete = FullScan(max_count, result);
   }
   if (!complete) {
     return std::nullopt;
   }
-  result.reserve(ids.size());
-  for (auto id : ids) {
-    if (id < 0 || uint64_t(id) >= std::numeric_limits<index_id_t>::max())
-      throw InternalException("ART id outside NeuG index id range");
-    result.push_back(static_cast<index_id_t>(id));
-  }
+  std::sort(result.begin(), result.end());
+  result.erase(std::unique(result.begin(), result.end()), result.end());
   return result;
 }
 
@@ -517,16 +517,17 @@ ARTConflictType ArtTree::Build(unsafe_vector<ARTKey>& keys,
   }
 
 #ifdef DEBUG
-  set<row_t> row_ids_debug;
+  vector<index_id_t> row_ids_debug;
   Iterator it(*this);
   it.FindMinimum(tree);
   ARTKey empty_key = ARTKey();
-  RowIdSetOutput output(row_ids_debug, ARTNumericLimits<idx_t>().Maximum());
+  RowIdOutput output(row_ids_debug, ARTNumericLimits<idx_t>().Maximum());
   it.Scan(empty_key, output, false);
   set<row_t> expected_ids;
   for (idx_t index = 0; index < row_count; ++index)
     expected_ids.insert(row_ids[index].GetRowId());
-  D_ASSERT(expected_ids == row_ids_debug);
+  set<row_t> actual_ids(row_ids_debug.begin(), row_ids_debug.end());
+  D_ASSERT(expected_ids == actual_ids);
 #endif
 
   return ARTConflictType::NO_CONFLICT;
@@ -580,13 +581,7 @@ vector<index_id_t> ArtTree::LookupEncodedUnlocked(const ARTKey& key) const {
   vector<index_id_t> result;
   if (key.Empty() || !key.data || !FindEncodedKey(key, false))
     return result;
-  set<row_t> values;
-  SearchEqual(key, ARTNumericLimits<idx_t>::Maximum(), values);
-  for (auto value : values) {
-    if (value < 0 || uint64_t(value) >= INVALID_INDEX_ID)
-      throw InternalException("ART value outside NeuG index id range");
-    result.push_back(static_cast<index_id_t>(value));
-  }
+  SearchEqual(key, ARTNumericLimits<idx_t>::Maximum(), result);
   return result;
 }
 vector<index_id_t> ArtTree::Lookup(const ARTKey& key) const {
