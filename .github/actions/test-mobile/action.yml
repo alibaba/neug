@@ -34,4 +34,20 @@ runs:
         device_id=$(xcrun simctl list devices available --json | jq -er \
           'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
         xcrun simctl bootstatus "$device_id" -b
-        flutter test --no-pub integration_test/neug_mobile_test.dart -d "$device_id" --reporter expanded --verbose
+        # Use Flutter's XCTest bridge so CI doesn't depend on discovering
+        # the Dart VM service port in the simulator's live log stream.
+        flutter build ios --simulator --debug --config-only --no-pub -t integration_test/neug_mobile_test.dart
+        sed -i '' -e 's/RunnerTests\.swift/RunnerTests.m/g' -e '/RunnerTests\.m/s/sourcecode.swift/sourcecode.c.objc/' ios/Runner.xcodeproj/project.pbxproj
+        cat > ios/RunnerTests/RunnerTests.m <<'EOF'
+        @import XCTest;
+        #import "FLTIntegrationTestRunner.h"
+        #import "IntegrationTestIosTest.h"
+        INTEGRATION_TEST_IOS_RUNNER(RunnerTests)
+        EOF
+        xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+          -resultBundlePath "$RUNNER_TEMP/ios.xcresult" \
+          -destination "platform=iOS Simulator,id=$device_id" -parallel-testing-enabled NO \
+          HEADER_SEARCH_PATHS='$(inherited) $(SRCROOT)/Flutter/ephemeral/Packages/.packages/integration_test/Sources/integration_test/include'
+        # Fail if Xcode only ran the template test or skipped the Dart suite.
+        xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ios.xcresult" |
+          jq -e '.passedTests >= 2 and .skippedTests == 0'
