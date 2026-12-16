@@ -63,6 +63,7 @@ struct PrimaryKey {
 struct RangeIndexScanInfo final : ExtraScanNodeTableInfo {
   std::string indexName;
   binder::expression_vector predicates;
+  bool prefix = false;
 
   ExtraScanNodeTableInfoType getType() const override {
     return ExtraScanNodeTableInfoType::RANGE_INDEX_SCAN;

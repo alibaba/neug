@@ -74,8 +74,10 @@ inequalities. Otherwise, it combines inequalities on one indexed property into
 a range. String comparisons are case-sensitive and literal. A non-empty literal
 `STARTS WITH` prefix also uses this path: for example, `STARTS WITH 'abc'`
 derives `uri >= 'abc' AND uri < 'abd'`. The original predicate remains a filter.
-Empty prefixes and dynamic prefix parameters retain scan plans. `ENDS WITH`
-and `CONTAINS` remain ordinary filters.
+Dynamic prefix parameters, such as `STARTS WITH $prefix`, also use RANGE:
+their bounds are recomputed on every execution. Empty prefixes and candidate
+sets exceeding `scan_threshold` fall back to a scan; NULL prefixes match no
+rows. `ENDS WITH` and `CONTAINS` remain ordinary filters.
 They can also filter candidates selected by another supported indexed predicate.
 Other predicates still filter the results.
 `OR` expressions are not split into separate index searches, but can filter
