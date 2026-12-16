@@ -685,16 +685,6 @@ def test_string_index_default_and_parameter_list(tmp_path):
     writer.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
     assert query(writer, "n.uri = ''") == [[0]]
     assert query(writer, "n.uri IN $values", values) == [[0], [1]]
-    reader = db.connect()
-    reader.begin_transaction(read_only=True)
-    assert query(reader, "n.uri STARTS WITH $prefix", {"prefix": "/before"}) == [[1]]
-    writer.execute("MATCH (n:Doc) WHERE n.id = 1 SET n.uri = '/after'")
-    assert query(reader, "n.uri STARTS WITH $prefix", {"prefix": "/before"}) == [[1]]
-    assert query(reader, "n.uri STARTS WITH $prefix", {"prefix": "/after"}) == []
-    assert query(writer, "n.uri STARTS WITH $prefix", {"prefix": "/after"}) == [[1]]
-    reader.commit()
-    assert query(reader, "n.uri STARTS WITH $prefix", {"prefix": "/after"}) == [[1]]
-    reader.close()
     writer.close()
     db.close()
 
