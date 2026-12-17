@@ -15,3 +15,5 @@ if(MSVC)
 endif()
 set(ALL_OBJECT_FILES ${ALL_OBJECT_FILES} $<TARGET_OBJECTS:neug_execution> PARENT_SCOPE)
 target_include_directories(neug_execution PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>)
+target_include_directories(neug_execution SYSTEM PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/utf8proc/include)

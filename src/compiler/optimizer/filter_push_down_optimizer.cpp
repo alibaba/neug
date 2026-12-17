@@ -458,9 +458,39 @@ static bool tryRewriteRangeIndex(main::ClientContext& context,
     }
     // An all-U+10FFFF prefix has no finite UTF-8 successor: use only >=.
   }
-  return tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan);
+  if (tryRewriteRangeEqual(*stats, tableID, scanPredicates, scan) ||
+      tryRewriteRangeIn(*stats, tableID, scanPredicates, scan) ||
+      tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan)) {
+    return true;
+  }
+  // Runtime prefixes reuse the RANGE path, but their upper bound must be
+  // computed on every execution rather than captured in a cached plan.
+  for (const auto& predicate : originalPredicates) {
+    if (predicate->expressionType != ExpressionType::FUNCTION ||
+        predicate->getNumChildren() != 2 ||
+        predicate->constCast<ScalarFunctionExpression>().getFunction().name !=
+            function::StartsWithFunction::name) {
+      continue;
+    }
+    const auto property = predicate->getChild(0);
+    const auto prefix = predicate->getChild(1);
+    const auto* indexedProperty = getRangeIndexProperty(*property);
+    if (!indexedProperty || !isConstantExpression(prefix) ||
+        prefix->expressionType == ExpressionType::LITERAL ||
+        prefix->getDataType().id() != DataTypeId::kVarchar) {
+      continue;
+    }
+    if (const auto* index = findRangeIndex(*stats, tableID, scan.getAliasName(),
+                                           *indexedProperty)) {
+      auto info = makeRangeIndexScanInfo(*index);
+      info->prefix = true;
+      info->predicates.push_back(
+          binder.getExpressionBinder()->bindComparisonExpression(
+              ExpressionType::GREATER_THAN_EQUALS, {property, prefix}));
+      return rewriteRangeIndexScan(scan, std::move(info));
+    }
+  }
+  return false;
 }
 
 std::shared_ptr<LogicalOperator>

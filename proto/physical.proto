@@ -153,6 +153,8 @@ message Scan {
   message RangeIndexScan {
     string index_name = 1;
     repeated common.Expression predicates = 2;
+    // Derive prefix bounds from the first predicate's value at execution time.
+    bool prefix = 3;
   }
 
   ScanOpt scan_opt = 1;

@@ -531,9 +531,7 @@ def test_temporal_range_index_matches_calendar_oracle(tmp_path, type_name, check
     db.close()
 
 
-def query(conn, predicate, parameters=None, *, indexed=None):
-    if indexed is None:
-        indexed = "STARTS WITH" not in predicate or "$" not in predicate
+def query(conn, predicate, parameters=None, *, indexed=True):
     text = f"MATCH (n:Doc) WHERE {predicate} RETURN n.id ORDER BY n.id"
     result = conn.execute("PROFILE " + text, parameters=parameters)
     rows = list(result)
@@ -574,7 +572,7 @@ def test_string_index_lifecycle(tmp_path, checkpoint, threshold):
                 conn,
                 predicate,
                 {"value": value},
-                indexed="STARTS WITH" not in predicate,
+                indexed=True,
             )
             == expected
         )
@@ -594,18 +592,21 @@ def test_string_index_lifecycle(tmp_path, checkpoint, threshold):
     conn.execute("MATCH (n:Doc) WHERE n.id = 1 SET n.uri = '/aborted'")
     conn.execute("MATCH (n:Doc) WHERE n.id = 2 DELETE n")
     conn.execute("CREATE (:Doc {id: 6, uri: '/aborted/new'})")
-    assert query(conn, "n.uri STARTS WITH '/aborted'") == [[1], [6]]
+    assert query(conn, "n.uri STARTS WITH $prefix", {"prefix": "/aborted"}) == [
+        [1],
+        [6],
+    ]
     conn.rollback()
     assert query(conn, "n.uri = '/aborted'") == []
     assert query(conn, "n.uri = '/aborted/new'") == []
     assert query(conn, "n.uri = '/path/a/file'") == [[2], [3]]
-    assert query(conn, "n.uri STARTS WITH '/aborted'") == []
+    assert query(conn, "n.uri STARTS WITH $prefix", {"prefix": "/aborted"}) == []
     assert query(conn, "n.uri STARTS WITH '/path/a'") == [[1], [2], [3]]
 
     conn.execute("MATCH (n:Doc) WHERE n.id = 1 SET n.uri = '/path/b/moved'")
     conn.execute("MATCH (n:Doc) WHERE n.id = 2 DELETE n")
     conn.execute("CREATE (:Doc {id: 6, uri: '/path/a/new'})")
-    assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6]]
+    assert query(conn, "n.uri STARTS WITH $prefix", {"prefix": "/path/a"}) == [[3], [6]]
     assert query(conn, "n.uri = '/path/a/file'") == [[3]]
     assert query(conn, "n.uri = '/path/a/new'") == [[6]]
     conn.close()
@@ -613,19 +614,25 @@ def test_string_index_lifecycle(tmp_path, checkpoint, threshold):
 
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()
-    assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6]]
+    assert query(conn, "n.uri STARTS WITH $prefix", {"prefix": "/path/a"}) == [[3], [6]]
     assert query(conn, "n.uri = '/path/a/file'") == [[3]]
     assert query(conn, "n.uri = '/path/b/moved'") == [[1]]
     conn.execute("CREATE (:Doc {id: 7, uri: '/path/a/reopened'})")
     assert query(conn, "n.uri = '/path/a/reopened'") == [[7]]
-    assert query(conn, "n.uri STARTS WITH '/path/a'") == [[3], [6], [7]]
+    assert query(conn, "n.uri STARTS WITH $prefix", {"prefix": "/path/a"}) == [
+        [3],
+        [6],
+        [7],
+    ]
     conn.execute("DROP INDEX doc_uri")
-    assert query(conn, "n.uri STARTS WITH '/path/a'", indexed=False) == [[3], [6], [7]]
+    assert query(
+        conn, "n.uri STARTS WITH $prefix", {"prefix": "/path/a"}, indexed=False
+    ) == [[3], [6], [7]]
     conn.close()
     db.close()
 
 
-def test_string_bytes_and_parameter_prefix_scan_fallback(tmp_path):
+def test_string_bytes_and_parameter_prefix_bounds(tmp_path):
     db = Database(str(tmp_path), mode="w")
     conn = db.connect()
     conn.execute("CREATE NODE TABLE Doc(id INT64, uri STRING, PRIMARY KEY(id))")
@@ -656,7 +663,7 @@ def test_string_bytes_and_parameter_prefix_scan_fallback(tmp_path):
                 conn,
                 predicate,
                 {"value": probe},
-                indexed="STARTS WITH" not in predicate,
+                indexed=True,
             )
             == expected
         )
@@ -679,6 +686,115 @@ def test_string_index_default_and_parameter_list(tmp_path):
     assert query(writer, "n.uri = ''") == [[0]]
     assert query(writer, "n.uri IN $values", values) == [[0], [1]]
     writer.close()
+    db.close()
+
+
+@pytest.mark.parametrize("threshold", [0, 2, 3, 10000])
+def test_dynamic_prefix_cached_bounds_and_residuals(tmp_path, threshold):
+    db = Database(str(tmp_path), mode="w")
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Doc(id INT64, uri STRING, PRIMARY KEY(id))")
+    paths = [
+        "",
+        "abc",
+        "abc/file",
+        "abc/file",
+        "abd",
+        "ABC",
+        "a\x00b",
+        "a\x01b",
+        "a.*[x]/file",
+        "文/档",
+        "é/file",
+        "\x7f/file",
+        "\u07ff/file",
+        "\ud7ff/file",
+        "\uffff/file",
+        "\U0010ffff/file",
+        "a\U0010ffff/file",
+    ]
+    for key, path in enumerate(paths):
+        conn.execute(
+            "CREATE (:Doc {id: $id, uri: $uri})", parameters={"id": key, "uri": path}
+        )
+    probes = [
+        "abc",
+        "abd",
+        "",
+        "missing",
+        "a\x00",
+        "a\x01",
+        "a.*[x]/",
+        "文",
+        "é",
+        "\x7f",
+        "\u07ff",
+        "\ud7ff",
+        "\uffff",
+        "\U0010ffff",
+        "a\U0010ffff",
+        "abc",
+    ]
+    predicates = [
+        "n.uri STARTS WITH $prefix",
+        "starts_with(n.uri, $prefix)",
+        "n.uri STARTS WITH CAST($prefix, 'STRING')",
+        "n.uri STARTS WITH $prefix AND n.id <> 2",
+    ]
+    baseline = {}
+    for predicate in predicates:
+        for prefix in probes:
+            expected = [
+                [key]
+                for key, path in enumerate(paths)
+                if path.startswith(prefix) and ("<> 2" not in predicate or key != 2)
+            ]
+            baseline[predicate, prefix] = expected
+            assert query(conn, predicate, {"prefix": prefix}, indexed=False) == expected
+    conn.execute(
+        "CREATE INDEX doc_uri ON Doc USING RANGE (uri) "
+        f"WITH (scan_threshold = {threshold})"
+    )
+    for predicate in predicates:
+        for prefix in probes:
+            assert (
+                query(conn, predicate, {"prefix": prefix})
+                == baseline[predicate, prefix]
+            )
+    assert (
+        query(conn, "n.uri STARTS WITH CAST($prefix, 'STRING')", {"prefix": None}) == []
+    )
+    assert query(
+        conn, "n.uri STARTS WITH $prefix OR n.id = 4", {"prefix": "abc"}, indexed=False
+    ) == [[1], [2], [3], [4]]
+    # A row-dependent prefix must remain a scan.
+    assert query(conn, "n.uri STARTS WITH n.uri", indexed=False) == [
+        [key] for key in range(len(paths))
+    ]
+    conn.close()
+    db.close()
+
+
+def test_dynamic_prefix_wide_varchar(tmp_path):
+    db = Database(str(tmp_path), mode="w")
+    conn = db.connect()
+    conn.execute("CREATE NODE TABLE Doc(id INT64, uri VARCHAR(2048), PRIMARY KEY(id))")
+    paths = ["a" * 1023 + "/one", "a" * 512 + "b/two", "a" * 1023 + "/three"]
+    for key, path in enumerate(paths):
+        conn.execute(
+            "CREATE (:Doc {id: $id, uri: $uri})", parameters={"id": key, "uri": path}
+        )
+    assert list(conn.execute("MATCH (n:Doc) RETURN n.uri ORDER BY n.id")) == [
+        [path] for path in paths
+    ]
+    for indexed in [False, True]:
+        if indexed:
+            conn.execute("CREATE INDEX doc_uri ON Doc USING RANGE (uri)")
+        for prefix in ["a" * size for size in [255, 256, 257, 512, 513, 1023, 1024]]:
+            assert query(
+                conn, "n.uri STARTS WITH $prefix", {"prefix": prefix}, indexed=indexed
+            ) == [[key] for key, path in enumerate(paths) if path.startswith(prefix)]
+    conn.close()
     db.close()
 
 
@@ -729,7 +845,7 @@ def test_literal_prefix_range_bounds(tmp_path):
     for prefix in ["abc", "abd", "文", "", "missing"]:
         expected = [[i] for i, path in enumerate(paths) if path.startswith(prefix)]
         assert (
-            query(conn, "n.uri STARTS WITH $prefix", {"prefix": prefix}, indexed=False)
+            query(conn, "n.uri STARTS WITH $prefix", {"prefix": prefix}, indexed=True)
             == expected
         )
     assert query(conn, "n.uri STARTS WITH 'abc' AND n.uri < 'abcfile'") == [
