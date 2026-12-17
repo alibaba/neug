@@ -21,9 +21,7 @@
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/utils/api.h"
 
-extern "C" {
-
-NEUG_EXTENSION_API void Init() {
+void neug::fts_ext::RegisterExtension() {
   neug::extension::ExtensionAPI::registerFunction<
       neug::fts_ext::FTSBM25Function>(
       neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
@@ -39,6 +37,12 @@ NEUG_EXTENSION_API void Init() {
           "Provides FTS indexes and full-text search."});
 }
 
+#ifndef NEUG_STATIC_EXTENSION
+extern "C" {
+
+NEUG_EXTENSION_API void Init() { neug::fts_ext::RegisterExtension(); }
+
 NEUG_EXTENSION_API const char* Name() { return neug::fts_ext::kExtensionName; }
 
 }  // extern "C"
+#endif

@@ -1,0 +1,68 @@
+name: Test NeuG on a mobile simulator
+description: Run the Flutter example and rollback test with a checked out or unpacked SDK.
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.47.2'
+        cache: true
+    - name: Prepare the public Flutter example and its integration tests
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/dart-sdk/integration_test/prepare.sh" "$RUNNER_TEMP/neug_mobile_demo"
+
+    - name: Enable Android emulator acceleration
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo chmod a+rw /dev/kvm
+
+    - name: Test on Android
+      if: runner.os == 'Linux'
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 35
+        arch: x86_64
+        emulator-port: 5554
+        working-directory: ${{ runner.temp }}/neug_mobile_demo
+        script: flutter test --no-pub integration_test/neug_mobile_test.dart -d emulator-5554 --reporter expanded
+
+    - name: Test on iPhone
+      if: runner.os == 'macOS'
+      working-directory: ${{ runner.temp }}/neug_mobile_demo
+      shell: bash
+      run: |
+        device_id=$(xcrun simctl list devices available --json | jq -er \
+          'first(.devices[][] | select(.name | startswith("iPhone")) | .udid)')
+        xcrun simctl bootstatus "$device_id" -b
+        # XCTest can enable accessibility during the first test. Establish
+        # that state before Flutter records the initial semantics handle count.
+        cat > integration_test/ios_test.dart <<'EOF'
+        import 'package:flutter_test/flutter_test.dart';
+        import 'package:integration_test/integration_test.dart';
+        import 'neug_mobile_test.dart' as suite;
+
+        void main() {
+          final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+          binding.platformDispatcher.semanticsEnabledTestValue = true;
+          tearDownAll(binding.platformDispatcher.clearSemanticsEnabledTestValue);
+          suite.main();
+        }
+        EOF
+        flutter build ios --simulator --debug --config-only --no-pub -t integration_test/ios_test.dart
+
+        # Use Flutter's XCTest bridge so CI doesn't depend on discovering
+        # the Dart VM service port in the simulator's live log stream.
+        sed -i '' -e 's/RunnerTests\.swift/RunnerTests.m/g' -e '/RunnerTests\.m/s/sourcecode.swift/sourcecode.c.objc/' ios/Runner.xcodeproj/project.pbxproj
+        cat > ios/RunnerTests/RunnerTests.m <<'EOF'
+        @import XCTest;
+        #import "FLTIntegrationTestRunner.h"
+        #import "IntegrationTestIosTest.h"
+        INTEGRATION_TEST_IOS_RUNNER(RunnerTests)
+        EOF
+        xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+          -resultBundlePath "$RUNNER_TEMP/ios.xcresult" \
+          -destination "platform=iOS Simulator,id=$device_id" -parallel-testing-enabled NO \
+          HEADER_SEARCH_PATHS='$(inherited) $(SRCROOT)/Flutter/ephemeral/Packages/.packages/integration_test/Sources/integration_test/include'
+        # Fail if Xcode only ran the template test or skipped the Dart suite.
+        xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ios.xcresult" |
+          jq -e '.passedTests >= 2 and .skippedTests == 0'

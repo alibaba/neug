@@ -32,7 +32,6 @@
 #include <cassert>
 #include <functional>
 #include <iostream>
-#include <map>
 #include <regex>
 #include <string>
 #include <vector>
@@ -152,20 +151,11 @@ static inline std::string translate(const std::string& pattern) {
       // '-' (a range in character set)
       // '&', '~', (extended character set operations)
       // '#' (comment) and WHITESPACE (ignored) in verbose mode
-      static std::string special_characters = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
-      static std::map<int, std::string> special_characters_map;
-      if (special_characters_map.empty()) {
-        for (auto& sc : special_characters) {
-          special_characters_map.insert(std::make_pair(
-              static_cast<int>(sc), std::string{"\\"} + std::string(1, sc)));
-        }
-      }
-
+      static const std::string special_characters = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
       if (special_characters.find(c) != std::string::npos) {
-        result_string += special_characters_map[static_cast<int>(c)];
-      } else {
-        result_string += c;
+        result_string += '\\';
       }
+      result_string += c;
     }
   }
   return std::string{"(("} + result_string + std::string{R"()|[\r\n])$)"};
@@ -218,8 +208,8 @@ static inline bool has_magic(const std::string& pathname) {
 }
 
 static inline bool is_hidden(const std::string& pathname) {
-  static const auto check = RE2("^(.*\\/)*\\.[^\\.\\/]+\\/*$");
-  return RE2::FullMatch(pathname, check);
+  const auto name = fs::path(pathname).filename().string();
+  return !name.empty() && name.front() == '.';
 }
 
 static inline bool is_recursive(const std::string& pattern) {
@@ -298,7 +288,7 @@ static inline std::vector<fs::path> glob1(const fs::path& dirname,
   auto names = iter_directory(dirname, dironly);
   std::vector<fs::path> filtered_names;
   for (auto& n : names) {
-    if (!is_hidden(n.string())) {
+    if (!is_hidden(n.string()) || (!pattern.empty() && pattern.front() == '.')) {
       filtered_names.push_back(n.filename());
       // if (n.is_relative()) {
       //   // std::cout << "Filtered (Relative): " << n << "\n";

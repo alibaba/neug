@@ -224,7 +224,7 @@ TEST_F(ExtensionConfigTest, BuildSettingControlsInstaller) {
 }
 
 TEST_F(ExtensionConfigTest, LocalLoadDoesNotAttemptInstallation) {
-  auto result = connection_->Query("LOAD gds");
+  auto result = connection_->Query("LOAD missing_test_extension");
   ASSERT_FALSE(result);
   if (!NEUG_LITE) {
     EXPECT_EQ(result.error().error_code(), neug::StatusCode::ERR_IO_ERROR);

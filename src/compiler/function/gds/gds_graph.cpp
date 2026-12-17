@@ -153,19 +153,18 @@ BoundGraphEntryTableInfo GDSFunction::bindRelEntry(
   if (!relEntry || relEntry->get_entry_type() != SchemaEntryType::REL) {
     THROW_BINDER_EXCEPTION(stringFormat("{} is not a REL table.", tableName));
   }
-  auto relLabel = relEntry->get_label();
+  const auto& edge = static_cast<const EdgeSchema&>(*relEntry);
+  // Bind only the endpoint tables of this projection. Unrelated labels can
+  // have properties with the same name and different types.
+  auto cypher =
+      stringFormat("MATCH (:`{}`)-[r:`{}`]->(:`{}`) RETURN r",
+                   edge.src_label_name, tableName, edge.dst_label_name);
   if (!predicate.empty()) {
-    auto cypher =
-        stringFormat("MATCH ()-[r:`{}`]->() RETURN r, {}", relLabel, predicate);
-    auto columns = getResultColumns(cypher, &context);
-    NEUG_ASSERT(columns.size() == 2);
-    return {relEntry, columns[0], columns[1]};
-  } else {
-    auto cypher = stringFormat("MATCH ()-[r:`{}`]->() RETURN r", relLabel);
-    auto columns = getResultColumns(cypher, &context);
-    NEUG_ASSERT(columns.size() == 1);
-    return {relEntry, columns[0], nullptr /* empty predicate */};
+    cypher += ", " + predicate;
   }
+  auto columns = getResultColumns(cypher, &context);
+  NEUG_ASSERT(columns.size() == (predicate.empty() ? 1 : 2));
+  return {relEntry, columns[0], predicate.empty() ? nullptr : columns[1]};
 }
 
 std::shared_ptr<NodeExpression> GDSFunction::bindNodeOutput(
