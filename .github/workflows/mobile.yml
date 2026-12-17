@@ -7,22 +7,8 @@ on:
       - '.github/workflows/mobile.yml'
       - '.github/actions/checkout-dart-sdk/**'
       - '.github/actions/test-mobile/**'
-      - 'tests/c_api/smoke.c'
       - 'scripts/build_android.sh'
       - 'scripts/build_ios.sh'
-      - 'CMakeLists.txt'
-      - 'NEUG_VERSION'
-      - 'cmake/**'
-      - 'include/**'
-      - 'src/**'
-      - 'proto/**'
-      - 'tools/CMakeLists.txt'
-      - 'tools/utils/**'
-      - 'extension/CMakeLists.txt'
-      - 'extension/fts/**'
-      - 'extension/gds/**'
-      - '.gitmodules'
-      - 'third_party/**'
   workflow_dispatch:
 
 permissions:
