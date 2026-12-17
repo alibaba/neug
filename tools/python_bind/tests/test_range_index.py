@@ -3,6 +3,7 @@ import json
 import random
 
 import pytest
+from conftest import cypher_path
 
 from neug.database import Database
 
@@ -76,7 +77,7 @@ def test_large_candidates_match_scan_after_updates_and_deletes(tmp_path, thresho
     conn.execute("CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id))")
     source = tmp_path / "person.csv"
     source.write_text("id,age\n" + "".join(f"{i},{1023 - i}\n" for i in range(1024)))
-    conn.execute(f"COPY Person FROM '{source}' (HEADER = true, DELIM = ',')")
+    conn.execute(f"COPY Person FROM {cypher_path(source)} (HEADER = true, DELIM = ',')")
     conn.execute(
         "CREATE INDEX person_age ON Person USING RANGE (age) "
         f"WITH (scan_threshold = {threshold})"
