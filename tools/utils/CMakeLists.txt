@@ -1,6 +1,6 @@
-# bulk_loader is a POSIX-heavy utility executable; skip it on Windows when
-# executables are disabled for the core build.
-if(NOT WIN32 OR BUILD_EXECUTABLES)
+# iOS library builds do not package the command-line bulk loader.
+# Keep the existing desktop and Android defaults.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND (NOT WIN32 OR BUILD_EXECUTABLES))
     add_executable(bulk_loader bulk_loader.cc)
     target_link_libraries(bulk_loader PRIVATE neug ${GLOG_LIBRARIES})
 

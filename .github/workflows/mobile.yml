@@ -1,0 +1,64 @@
+name: Mobile SDK tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mobile.yml'
+      - '.github/actions/checkout-dart-sdk/**'
+      - '.github/actions/test-mobile/**'
+      - 'scripts/build_android.sh'
+      - 'scripts/build_ios.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: ${{ matrix.platform }} Flutter integration
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            runner: ubuntu-24.04
+          - platform: iOS
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/checkout-dart-sdk
+
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK components
+        if: runner.os == 'Linux'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-36"'
+
+      - name: Build Android x86_64 library
+        if: runner.os == 'Linux'
+        env:
+          ANDROID_ABI: x86_64
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android.sh
+
+      - name: Build iPhone simulator library
+        if: runner.os == 'macOS'
+        run: bash scripts/build_ios.sh simulator
+
+      - uses: ./.github/actions/test-mobile
+        timeout-minutes: 30

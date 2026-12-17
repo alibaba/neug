@@ -107,6 +107,24 @@ function(build_extension_lib ext_name)
     endif()
 endfunction()
 
+# Object libraries retain extension module initializers in libneug, including
+# the FTS index factory used to reopen checkpoints.
+function(build_embeddable_extension ext_name)
+    set(target neug_${ext_name}_extension)
+    if(ext_name IN_LIST NEUG_LINKED_EXTENSIONS)
+        string(TOUPPER "${ext_name}" ext_upper)
+        add_library(${target} OBJECT ${${ext_upper}_EXTENSION_OBJECT_FILES})
+        add_dependencies(${target} neug_proto)
+        target_include_directories(${target} PRIVATE ${CMAKE_BINARY_DIR}/src/compiler)
+        target_compile_definitions(${target} PRIVATE NEUG_STATIC_EXTENSION)
+        target_link_libraries(${target} PUBLIC ${ARGN})
+        target_link_libraries(neug PRIVATE ${target})
+    else()
+        build_extension_lib("${ext_name}")
+        target_link_libraries(${target} PRIVATE neug ${ARGN})
+    endif()
+endfunction()
+
 # Build test executable by compiling extension sources directly (no link to
 # neug_<ext>_extension .so). Call from extension's CMakeLists after building
 # the extension lib and setting <EXT>_EXTENSION_OBJECT_FILES.

@@ -11,6 +11,7 @@ This section contains the complete API reference for NeuG.
    Node.js API <nodejs_api/index>
    Java API <java_api/index>
    Rust API <rust_api/index>
+   Dart SDK <dart_api/index>
    C API <c_api/index>
    C++ API <cpp_api/index>
 
@@ -33,6 +34,12 @@ Rust API
 --------
 
 The Rust API embeds NeuG through the ``neug`` crate and the prebuilt Lite C SDK.
+
+Dart SDK
+--------
+
+The Dart SDK embeds NeuG in Android and iOS Flutter applications. The mobile
+quickstart runs a transactional write, full-text search, and a graph query.
 
 C API
 -----

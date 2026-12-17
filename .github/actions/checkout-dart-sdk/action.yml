@@ -1,0 +1,11 @@
+name: Checkout Dart SDK
+description: Check out the SDK for core integration tests.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: main
+        path: dart-sdk
+        persist-credentials: false

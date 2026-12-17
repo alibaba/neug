@@ -231,22 +231,25 @@ void WCC::compute() {
 
   // Map each component root to the minimum external vertex id (LDBC semantics).
   const int64_t kMax = std::numeric_limits<int64_t>::max();
-  std::unique_ptr<int64_t[]> min_label(new int64_t[vertices_.size()]);
+  auto min_label = std::make_unique<std::atomic<int64_t>[]>(
+      graph_.GetVertexSet(vertex_label_).size());
   ParallelUtils::parallel_for(
       vertices_.data(), vertices_.size(),
-      [&](vid_t v, int tid) { min_label[v] = kMax; }, concurrency_);
+      [&](vid_t v, int tid) {
+        min_label[v].store(kMax, std::memory_order_relaxed);
+      },
+      concurrency_);
 
   ParallelUtils::parallel_for(
       vertices_.data(), vertices_.size(),
       [&](vid_t v, int tid) {
         vid_t root = parent_[v].load(std::memory_order_relaxed);
         int64_t id = ext_id_[v];
-        int64_t* slot = &min_label[root];
-        int64_t old = std::atomic_ref{*slot}.load(std::memory_order_acquire);
+        auto& slot = min_label[root];
+        int64_t old = slot.load(std::memory_order_acquire);
         while (id < old) {
-          if (std::atomic_ref{*slot}.compare_exchange_weak(
-                  old, id, std::memory_order_release,
-                  std::memory_order_acquire)) {
+          if (slot.compare_exchange_weak(old, id, std::memory_order_release,
+                                         std::memory_order_acquire)) {
             return;
           }
         }
@@ -257,7 +260,7 @@ void WCC::compute() {
       vertices_.data(), vertices_.size(),
       [&](vid_t v, int tid) {
         vid_t root = parent_[v].load(std::memory_order_relaxed);
-        comps_[v] = min_label[root];
+        comps_[v] = min_label[root].load(std::memory_order_relaxed);
       },
       concurrency_);
 }

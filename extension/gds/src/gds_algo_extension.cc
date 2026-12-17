@@ -17,13 +17,12 @@
 #include <string>
 
 #include "gds_algo_function_collection.h"
+#include "gds_extension.h"
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/utils/api.h"
 #include "neug/utils/exception/exception.h"
 
-extern "C" {
-
-NEUG_EXTENSION_API void Init() {
+void neug::gds::RegisterExtension() {
   try {
     // Register GDS CALL table functions.
     neug::extension::ExtensionAPI::registerFunction<neug::gds::CDLPFunction>(
@@ -58,6 +57,12 @@ NEUG_EXTENSION_API void Init() {
   }
 }
 
+#ifndef NEUG_STATIC_EXTENSION
+extern "C" {
+
+NEUG_EXTENSION_API void Init() { neug::gds::RegisterExtension(); }
+
 NEUG_EXTENSION_API const char* Name() { return "GDS"; }
 
 }  // extern "C"
+#endif

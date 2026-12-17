@@ -91,7 +91,34 @@ target_include_directories(neug PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/compiler>
     $<INSTALL_INTERFACE:include/neug/compiler>)
 
-neug_apply_symbol_visibility(neug)
+if((ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND NEUG_LITE AND BUILD_COMPILER)
+    # Derive the mobile export list from the public header, including multiline declarations.
+    set(_header "${CMAKE_CURRENT_SOURCE_DIR}/../include/neug/c/neug.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_header}")
+    file(READ "${_header}" _api)
+    string(REGEX MATCHALL "\nNEUG_C_API[ \t\r\n]+[^();]+\\(" _declarations "${_api}")
+    if(NOT _declarations)
+        message(FATAL_ERROR "No C API declarations found in ${_header}")
+    endif()
+    list(TRANSFORM _declarations REPLACE "^.*[ \t\r\n*](neug_[a-zA-Z0-9_]+)[ \t\r\n]*\\($" "\\1")
+    list(JOIN _declarations "\n" _symbols)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/c_api.symbols" CONTENT "${_symbols}\n")
+endif()
+
+if(ANDROID AND NEUG_LITE AND BUILD_COMPILER)
+    # The Android SDK uses the C API; hide all internal C++ and static libc++ symbols.
+    list(JOIN _declarations ";\n    " _symbols)
+    set(_mobile_exports "${CMAKE_CURRENT_BINARY_DIR}/c_api.exports.map")
+    file(GENERATE OUTPUT "${_mobile_exports}" CONTENT "{\n  global:\n    ${_symbols};\n  local: *;\n};\n")
+    target_link_options(neug PRIVATE
+        "LINKER:--version-script,${_mobile_exports}"
+        # Keep linker-generated protobuf section boundary symbols private as well.
+        "LINKER:-z,start-stop-visibility=hidden"
+        "LINKER:--no-undefined-version")
+    set_property(TARGET neug APPEND PROPERTY LINK_DEPENDS "${_mobile_exports}")
+else()
+    neug_apply_symbol_visibility(neug)
+endif()
 
 install_neug_target(neug)
 if (ENABLE_BACKTRACES)
