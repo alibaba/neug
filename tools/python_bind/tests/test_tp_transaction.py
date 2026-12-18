@@ -19,6 +19,7 @@ import json
 import queue
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from conftest import wait_for_server_ready
@@ -153,6 +154,49 @@ def test_tp_explicit_transaction_lifecycle_schema_and_close(tp_endpoint):
         setup.close()
         transaction.close()
         observer.close()
+
+
+def test_text_index_snapshot_across_insert_and_rollback(tp_endpoint):
+    reader = Session.open(tp_endpoint)
+    writer = Session.open(tp_endpoint)
+
+    def matches(session):
+        result = session.execute(
+            "PROFILE MATCH (n:Doc) WHERE n.uri CONTAINS 'abcd' RETURN n.id ORDER BY n.id",
+            "read",
+        )
+        rows = list(result)
+        assert "TextIndexScanOpr" in result.get_profile_text()
+        return rows
+
+    try:
+        writer.execute(
+            "CREATE NODE TABLE Doc(id INT64 PRIMARY KEY, uri STRING)", "schema"
+        )
+        writer.execute("CREATE (:Doc {id: 0, uri: 'abcd'})", "insert")
+        writer.execute("CREATE INDEX doc_text ON Doc USING TEXT (uri)", "schema")
+        reader.begin_transaction(read_only=True)
+        assert matches(reader) == [[0]]
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            insert = pool.submit(
+                writer.execute, "CREATE (:Doc {id: 1, uri: 'xabcd'})", "insert"
+            )
+            assert matches(reader) == [[0]]
+            insert.result()
+        assert matches(writer) == [[0], [1]]
+        assert matches(reader) == [[0]]
+
+        writer.begin_transaction()
+        writer.execute("CREATE (:Doc {id: 2, uri: 'abcdx'})", "update")
+        assert matches(writer) == [[0], [1], [2]]
+        assert matches(reader) == [[0]]
+        writer.rollback()
+        reader.commit()
+        assert matches(reader) == [[0], [1]]
+    finally:
+        reader.close()
+        writer.close()
 
 
 def test_tp_explicit_transaction_read_only_failure_requires_rollback(tp_endpoint):
