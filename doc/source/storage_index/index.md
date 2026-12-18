@@ -130,29 +130,6 @@ three-character tokens, both PDF paths contain `abc` and `bcd`. NeuG
 checks the original property and excludes page 2 from the first result
 because the extra `X` breaks the substring `abcd`.
 
-### Choose between TEXT and RANGE
-
-You can add a RANGE index on the same property. For example, run the
-following statements after the example above.
-
-```cypher
-CREATE INDEX page_range ON Page USING RANGE (path);
-MATCH (p:Page) WHERE p.path = '/docs/abcd.pdf' RETURN p.id;
-MATCH (p:Page) WHERE p.path IN ['/docs/abcd.pdf', '/docs/图数据库.html']
-RETURN p.id ORDER BY p.id;
-MATCH (p:Page) WHERE p.path STARTS WITH '/docs/' RETURN p.id ORDER BY p.id;
-```
-
-For a single predicate on a single node label, NeuG uses the following
-preferences. The pattern length limits below apply to TEXT lookups.
-
-| Predicate | TEXT only | RANGE only | Both |
-| --- | --- | --- | --- |
-| `=`, `IN` | TEXT | RANGE | RANGE |
-| `STARTS WITH` | TEXT | RANGE | RANGE |
-| `ENDS WITH`, `CONTAINS` | TEXT | Scan | TEXT |
-| `<`, `<=`, `>`, `>=` | Scan | RANGE | RANGE |
-
 ### Configure token length and scan fallback
 
 Both options are optional. To support two-character patterns in the example,
@@ -183,6 +160,44 @@ use TEXT for short values because the index stores those values whole.
 NeuG checks the bound pattern on each execution, including for parameters
 such as `p.path CONTAINS $keyword`. A plan showing `TextIndexScanOpr` can
 therefore fall back to a scan at runtime.
+
+## Index Priority
+
+Multiple indexes on the same property can accelerate the same predicate.
+When more than one index is eligible, NeuG uses a fixed priority order to
+prefer the index that is typically more efficient for that predicate.
+
+For example, both `RANGE` and `TEXT` can accelerate `=`, `IN`, and
+`STARTS WITH` on a string property. NeuG prefers `RANGE` for all three
+because it can look up exact values or scan a prefix range directly,
+avoiding the work of intersecting n-gram postings. For `ENDS WITH` and
+`CONTAINS`, NeuG uses `TEXT` when eligible.
+
+The table shows the default choice for a single predicate on one node label.
+
+| Predicate | TEXT only | RANGE only | Both |
+| --- | --- | --- | --- |
+| `=`, `IN` | TEXT | RANGE | RANGE |
+| `STARTS WITH` | TEXT | RANGE | RANGE |
+| `ENDS WITH`, `CONTAINS` | TEXT | Scan | TEXT |
+| `<`, `<=`, `>`, `>=` | Scan | RANGE | RANGE |
+
+For example, create both indexes on `Asset.path`. The first three queries
+use RANGE. The last two use TEXT.
+
+```cypher
+CREATE NODE TABLE Asset(id INT64, path STRING, PRIMARY KEY(id));
+CREATE (:Asset {id: 1, path: '/docs/guide.pdf'}),
+       (:Asset {id: 2, path: '/images/guide.png'});
+CREATE INDEX asset_range ON Asset USING RANGE (path);
+CREATE INDEX asset_text ON Asset USING TEXT (path);
+
+MATCH (a:Asset) WHERE a.path = '/docs/guide.pdf' RETURN a.id;
+MATCH (a:Asset) WHERE a.path IN ['/docs/guide.pdf', '/images/guide.png'] RETURN a.id;
+MATCH (a:Asset) WHERE a.path STARTS WITH '/docs/' RETURN a.id;
+MATCH (a:Asset) WHERE a.path ENDS WITH '.pdf' RETURN a.id;
+MATCH (a:Asset) WHERE a.path CONTAINS 'guide' RETURN a.id;
+```
 
 ## Drop an Index
 
