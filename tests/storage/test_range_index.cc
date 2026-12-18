@@ -21,6 +21,7 @@
 #include <memory>
 
 #include "neug/storages/graph/vertex_table.h"
+#include "neug/storages/index/index_query_params.h"
 #include "neug/storages/index/range_index.h"
 #include "unittest/utils.h"
 

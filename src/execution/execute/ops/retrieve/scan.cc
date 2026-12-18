@@ -26,6 +26,7 @@
 #include "neug/execution/execute/ops/retrieve/scan_utils.h"
 #include "neug/execution/expression/predicates.h"
 #include "neug/execution/utils/params.h"
+#include "neug/storages/index/index_query_params.h"
 #include "neug/storages/index/range_index.h"
 #include "neug/utils/property/types.h"
 #include "utf8proc_wrapper.h"
@@ -191,21 +192,30 @@ class ScanWithGPredOpr : public IOperator {
   std::unique_ptr<neug::execution::ExprBase> pred_;
 };
 
-class RangeIndexScanOpr : public IOperator {
+class PropertyIndexScanOpr : public IOperator {
+  using PropertyIndexScan = physical::Scan::PropertyIndexScan;
+
  public:
-  RangeIndexScanOpr(
-      const Schema& schema, ScanParams params, std::string index_name,
-      const google::protobuf::RepeatedPtrField<::common::Expression>&
-          predicates,
-      bool prefix, std::unique_ptr<ExprBase> pred,
-      std::optional<SpecialPredicateConfig> fallback_config)
+  PropertyIndexScanOpr(const Schema& schema, ScanParams params,
+                       const PropertyIndexScan& index,
+                       std::unique_ptr<ExprBase> pred,
+                       std::optional<SpecialPredicateConfig> fallback_config)
       : params_(std::move(params)),
-        index_name_(std::move(index_name)),
-        key_type_(
-            GetKeyType(schema, params_.tables.front(), predicates.Get(0))),
-        prefix_(prefix),
+        index_name_(index.index_name()),
+        index_type_(index.index_type()),
         pred_(std::move(pred)),
         fallback_config_(std::move(fallback_config)) {
+    const auto& predicates = index.predicates();
+    const auto& first = predicates.Get(0);
+    // RANGE only accepts STARTS WITH here. TEXT accepts all three patterns.
+    if (first.operators_size() == 1 && first.operators(0).has_scalar_func()) {
+      const auto& pattern = first.operators(0).scalar_func().parameters(1);
+      pattern_ = parse_expression(pattern, ContextMeta{}, VarType::kRecord);
+      return;
+    }
+    if (index_type_ == PropertyIndexScan::RANGE) {
+      key_type_ = GetKeyType(schema, params_.tables.front(), first);
+    }
     predicates_.reserve(predicates.size());
     for (const auto& expression : predicates) {
       predicates_.push_back(PreparePredicate(expression));
@@ -253,7 +263,10 @@ class RangeIndexScanOpr : public IOperator {
     return ctx;
   }
 
-  std::string get_operator_name() const override { return "RangeIndexScanOpr"; }
+  std::string get_operator_name() const override {
+    return index_type_ == PropertyIndexScan::TEXT ? "TextIndexScanOpr"
+                                                  : "RangeIndexScanOpr";
+  }
 
  private:
   struct IndexPredicate {
@@ -379,10 +392,20 @@ class RangeIndexScanOpr : public IOperator {
       return Status::OK();
     };
 
-    const auto& first = predicates_.front();
-    if (prefix_) {
-      GS_AUTO(value, EvalBound(first, params));
+    if (pattern_) {
+      auto bound = pattern_->bind(nullptr, params);
+      if (!bound) {
+        RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
+                            "Index pattern unavailable");
+      }
+      auto value = bound->Cast<RecordExprBase>().eval_record(DataChunk{}, 0);
       if (value.IsNull()) {
+        return matches;
+      }
+      if (index_type_ == PropertyIndexScan::TEXT) {
+        TextPatternParams query;
+        query.pattern = std::move(value);
+        RETURN_STATUS_ERROR_IF_NOT_OK(collect(query));
         return matches;
       }
       if (value.type().id() != DataTypeId::kVarchar) {
@@ -405,6 +428,7 @@ class RangeIndexScanOpr : public IOperator {
       RETURN_STATUS_ERROR_IF_NOT_OK(collect(range));
       return matches;
     }
+    const auto& first = predicates_.front();
     if (first.compare == ::common::EQ) {
       GS_AUTO(value, EvalBound(first, params));
       if (!RangeIndex::IsOrdered(value)) {
@@ -478,8 +502,9 @@ class RangeIndexScanOpr : public IOperator {
 
   ScanParams params_;
   std::string index_name_;
-  DataTypeId key_type_;
-  bool prefix_;
+  DataTypeId key_type_ = DataTypeId::kVarchar;
+  PropertyIndexScan::IndexType index_type_;
+  std::unique_ptr<ExprBase> pattern_;
   std::vector<IndexPredicate> predicates_;
   std::unique_ptr<ExprBase> pred_;
   std::optional<SpecialPredicateConfig> fallback_config_;
@@ -511,8 +536,8 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
     scan_params.tables.emplace_back(table.id());
   }
 
-  if (const auto& range_index = scan_opr.range_index();
-      !range_index.index_name().empty() && !range_index.predicates().empty()) {
+  if (const auto& index = scan_opr.property_index();
+      !index.index_name().empty() && !index.predicates().empty()) {
     std::optional<SpecialPredicateConfig> fallback_config;
     SpecialPredicateConfig config;
     if (scan_opr.params().has_predicate() &&
@@ -524,12 +549,10 @@ neug::result<OpBuildResultT> ScanOprBuilder::Build(
                     ? parse_expression(scan_opr.params().predicate(), ctx_meta,
                                        VarType::kVertex)
                     : nullptr;
-    return std::make_pair(
-        std::make_unique<RangeIndexScanOpr>(
-            schema, std::move(scan_params), range_index.index_name(),
-            range_index.predicates(), range_index.prefix(), std::move(pred),
-            std::move(fallback_config)),
-        ret_meta);
+    return std::make_pair(std::make_unique<PropertyIndexScanOpr>(
+                              schema, std::move(scan_params), index,
+                              std::move(pred), std::move(fallback_config)),
+                          ret_meta);
   }
 
   if (scan_opr.has_idx_predicate()) {
