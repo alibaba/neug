@@ -362,8 +362,9 @@ TEST_F(TextIndexTest, MalformedUtf8RemainsACandidateWithoutMatchingGrams) {
   restored.Open(*published, *descriptor, MemoryLevel::kInMemory);
   check_candidates(restored, "abcd", 1);
 
-  ASSERT_TRUE(index.Delete(0).ok());
-  check_candidates(index, "abcd", 0);
+  // Dump consumes the original ID mapping, so continue on the reopened index.
+  ASSERT_TRUE(restored.Delete(0).ok());
+  check_candidates(restored, "abcd", 0);
 }
 
 }  // namespace
