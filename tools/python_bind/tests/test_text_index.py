@@ -95,7 +95,9 @@ def test_text_index_routing_and_residuals(tmp_path):
     db.close()
 
 
-@pytest.mark.parametrize("checkpoint, threshold", [(True, 10000), (False, 1)])
+@pytest.mark.parametrize(
+    "checkpoint, threshold", [(True, 10000), (False, 10000), (False, 1)]
+)
 def test_text_index_mutation_and_reopen(tmp_path, checkpoint, threshold):
     db = Database(str(tmp_path), mode="w", checkpoint_on_close=checkpoint)
     conn = db.connect()

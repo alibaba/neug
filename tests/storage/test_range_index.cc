@@ -23,6 +23,7 @@
 #include "neug/storages/graph/vertex_table.h"
 #include "neug/storages/index/index_query_params.h"
 #include "neug/storages/index/range_index.h"
+#include "neug/storages/index/text_index.h"
 #include "unittest/utils.h"
 
 namespace neug {
@@ -307,6 +308,62 @@ TEST_F(RangeIndexTest,
   auto over = index.Search(point);
   ASSERT_FALSE(over);
   EXPECT_EQ(over.error().error_code(), StatusCode::ERR_NOT_FOUND);
+}
+
+using TextIndexTest = RangeIndexTest;
+
+TEST_F(TextIndexTest, MalformedUtf8RemainsACandidateWithoutMatchingGrams) {
+  TextIndex index;
+  auto meta = std::make_unique<IndexMeta>();
+  meta->name = "doc_text";
+  meta->type = TextIndex::type_name();
+  meta->schema.columns.push_back({"uri", Value::STRING("").type()});
+  ASSERT_TRUE(
+      index.Init(std::move(meta), std::make_unique<DefaultIndexIDAccessor>())
+          .ok());
+  index.Open(*checkpoint_, ModuleDescriptor{}, MemoryLevel::kInMemory);
+  index.Resize(8, 8);
+
+  const auto check_candidates = [](TextIndex& target,
+                                   const std::string& pattern, size_t count) {
+    TextPatternParams query;
+    query.pattern = Value::STRING(pattern);
+    auto matches = target.Search(query);
+    ASSERT_TRUE(matches) << matches.error().ToString();
+    ASSERT_EQ(matches->size(), count);
+    if (count) {
+      EXPECT_EQ(matches->front().vid, 0);
+    }
+  };
+
+  // Malformed values produce no ordinary grams. Even with empty "abc" and
+  // "bcd" postings, CONTAINS 'abcd' must still find the matching suffix.
+  const auto malformed = Value::STRING(std::string("\xff") + "abcd");
+  ASSERT_TRUE(index.Upsert(0, {0, malformed}).ok());
+  check_candidates(index, "abcd", 1);
+  // The reserved posting also yields candidates for unrelated patterns.
+  // The executor applies the original predicate to reject these rows.
+  check_candidates(index, "xyz", 1);
+
+  ASSERT_TRUE(index.Upsert(0, {0, Value::STRING("valid")}).ok());
+  check_candidates(index, "abcd", 0);
+  ASSERT_TRUE(index.Upsert(0, {0, malformed}).ok());
+  check_candidates(index, "abcd", 1);
+
+  auto staging = manager_.CreateStaging();
+  CheckpointManifest manifest;
+  manifest.SetSchema(Schema());
+  index.Dump(*staging.checkpoint(), manifest, "doc_text");
+  staging.checkpoint()->SetManifest(std::move(manifest));
+  auto published = staging.Publish();
+  const auto* descriptor = published->manifest().FindModule("doc_text");
+  ASSERT_NE(descriptor, nullptr);
+  TextIndex restored;
+  restored.Open(*published, *descriptor, MemoryLevel::kInMemory);
+  check_candidates(restored, "abcd", 1);
+
+  ASSERT_TRUE(index.Delete(0).ok());
+  check_candidates(index, "abcd", 0);
 }
 
 }  // namespace
