@@ -1,11 +1,15 @@
 name: Checkout Node.js SDK
 description: Check out the SDK for core integration tests.
+inputs:
+  ref:
+    description: SDK revision to test (release dry-runs must use the release pin).
+    default: main
 runs:
   using: composite
   steps:
     - uses: actions/checkout@v4
       with:
         repository: neug-ai/neug-nodejs
-        ref: main
+        ref: ${{ inputs.ref }}
         path: tools/nodejs_bind
         persist-credentials: false

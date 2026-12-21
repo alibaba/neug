@@ -494,9 +494,175 @@ jobs:
   # ========================================
   # Check build and verification results, summarize them, and send the configured notification.
   # ========================================
+  nodejs-sdk:
+    name: Node.js SDK / ${{ matrix.platform }}
+    needs: [initialize, linux-full-sdk, macos, windows]
+    if: ${{ !cancelled() && !inputs.c_api_only && needs.initialize.result == 'success' && (needs.linux-full-sdk.result == 'success' || needs.linux-full-sdk.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && fromJSON(needs.initialize.outputs.plan).matrix[0] != null }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.initialize.outputs.plan).matrix }}
+    runs-on: ${{ matrix.build_runner }}
+    container: ${{ matrix.node_image || '' }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NEUG_TEST_EXTENSIONS: ${{ matrix.extensions }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Resolve the release's Node.js source pin
+      id: pin
+      run: |
+        pin=$(sed -n 's|.*uses: neug-ai/neug-nodejs/.github/workflows/release.yml@\([0-9a-f]\{40\}\)$|\1|p' .github/workflows/release.yml)
+        [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+        echo "ref=$pin" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/checkout-nodejs-sdk
+      with:
+        ref: ${{ steps.pin.outputs.ref }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+    - uses: actions/setup-python@v5
+      if: runner.os != 'Linux'
+      with:
+        python-version: '3.11'
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: full-sdk-${{ matrix.platform }}-${{ github.run_id }}
+        path: node-sdk-download
+    - name: Extract the matching full SDK
+      run: |
+        set -euo pipefail
+        python=python
+        if [[ "$RUNNER_OS" == Linux ]]; then python=/opt/python/cp313-cp313/bin/python; fi
+        "$python" - <<'PY'
+        import os
+        from pathlib import Path
+        from scripts.package_c_api import extract_package
+        archive, = Path('node-sdk-download').glob('*.tar.gz')
+        root = extract_package(archive, Path('node-sdk-unpacked')).resolve()
+        with open(os.environ['GITHUB_ENV'], 'a') as output:
+            output.write(f'NEUG_C_SDK_DIR={root.as_posix()}\n')
+            output.write(f'FLEX_DATA_DIR={Path("example_dataset/modern_graph").resolve().as_posix()}\n')
+        PY
+    - name: Build and test the pinned addon with local extensions
+      working-directory: tools/nodejs_bind
+      env:
+        SDK_PLATFORM: ${{ matrix.platform }}
+        NEUG_RUN_EXTENSION_TESTS: 'true'
+        MACOSX_DEPLOYMENT_TARGET: '11.0'
+      run: |
+        set -euo pipefail
+        npm ci
+        npm version "$(cat ../../NEUG_VERSION)" --no-git-tag-version --allow-same-version
+        node scripts/generate_proto.js "$NEUG_C_SDK_DIR/proto/error.proto"
+        args=()
+        runtime=lib
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          node_version=$(node -p 'process.versions.node')
+          node_arch=$(node -p 'process.arch')
+          node_dev="$PWD/node-dev"
+          mkdir -p "$node_dev"
+          url="https://nodejs.org/dist/v$node_version"
+          curl -fsSL --retry 3 "$url/node-v$node_version-headers.tar.gz" -o "$node_dev/headers.tar.gz"
+          tar -xzf "$node_dev/headers.tar.gz" -C "$node_dev" --strip-components=1
+          curl -fsSL --retry 3 "$url/win-$node_arch/node.lib" -o "$node_dev/node.lib"
+          args=(-G Ninja "-DNODE_INCLUDE_DIR=$node_dev/include/node" "-DNODE_IMPORT_LIB=$node_dev/node.lib")
+          runtime=bin
+        fi
+        cmake -S . -B build/addon "${args[@]}" -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
+        cmake --build build/addon --config Release --parallel 2
+        stage="$PWD/build/Release/${SDK_PLATFORM//-/_}"
+        cmake --install build/addon --config Release --prefix "$stage"
+        cp -R "$NEUG_C_SDK_DIR/$runtime/." "$stage"
+        export NEUG_TEST_GRAPH_DIR="$PWD/modern-graph-db"
+        mkdir -p "$NEUG_TEST_GRAPH_DIR"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          NEUG_TEST_GRAPH_DIR=$(cygpath -m "$NEUG_TEST_GRAPH_DIR")
+        fi
+        if [[ "$RUNNER_OS" == Linux && "$(id -u)" == 0 ]]; then
+          chown neug:neug "$NEUG_TEST_GRAPH_DIR"
+          runuser -u neug -- "$(command -v node)" -e 'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+          runuser -u neug -- "$(command -v node)" tests/test-shim.js
+        else
+          node -e 'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+          npm test
+        fi
+    - name: Restore Linux workspace ownership
+      if: always() && runner.os == 'Linux'
+      run: |
+        if [[ "$(id -u)" == 0 ]]; then chown -R neug:neug "$GITHUB_WORKSPACE"; fi
+
+  rust-sdk:
+    name: Rust SDK / ${{ matrix.platform }}
+    needs: [initialize, c-api]
+    if: ${{ !inputs.c_api_only && fromJSON(needs.initialize.outputs.plan).c_api_matrix[0] != null }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.initialize.outputs.plan).c_api_matrix }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Resolve the release's Rust source pin
+      id: pin
+      run: |
+        python - <<'PY'
+        import os, re
+        from pathlib import Path
+        source = Path('.github/workflows/release.yml').read_text()
+        pins = re.findall(r'uses: neug-ai/neug-rust/\.github/workflows/release.yml@([0-9a-f]{40})\b', source)
+        if len(pins) != 1:
+            raise RuntimeError('Expected exactly one immutable Rust release pin')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'ref={pins[0]}\n')
+        PY
+    - uses: ./.github/actions/checkout-rust-sdk
+      with:
+        ref: ${{ steps.pin.outputs.ref }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: c-api-${{ matrix.platform }}-${{ github.run_id }}
+        path: rust-sdk-download
+    - name: Extract the matching Lite SDK
+      run: |
+        python - <<'PY'
+        import os
+        from pathlib import Path
+        from scripts.package_c_api import extract_package
+        archive, = Path('rust-sdk-download').glob('*.tar.gz')
+        root = extract_package(archive, Path('rust-sdk-unpacked')).resolve()
+        with open(os.environ['GITHUB_ENV'], 'a') as output:
+            output.write(f'NEUG_C_API_DIR={root.as_posix()}\n')
+        PY
+    - name: Test the pinned crate against the upcoming core
+      run: |
+        set -euo pipefail
+        rustup toolchain install 1.85.0 --profile minimal
+        version="v$(cat NEUG_VERSION)"
+        (cd rust-sdk && python scripts/set-release-version.py "$version")
+        export LD_LIBRARY_PATH="$NEUG_C_API_DIR/lib"
+        export DYLD_LIBRARY_PATH="$NEUG_C_API_DIR/lib"
+        export PATH="$NEUG_C_API_DIR/bin:$PATH"
+        cargo +1.85.0 test --locked --manifest-path rust-sdk/Cargo.toml -- --test-threads=1
+        cargo +1.85.0 run --locked --manifest-path rust-sdk/Cargo.toml --example basic
+        cargo +1.85.0 run --locked --manifest-path rust-sdk/Cargo.toml --example petgraph
+        cargo +1.85.0 package --locked --allow-dirty --manifest-path rust-sdk/Cargo.toml
+
   complete:
     if: always()
-    needs: [version-check, initialize, linux_wheel, linux-full-sdk, macos, windows, java, c-api, verify]
+    needs: [version-check, initialize, linux_wheel, linux-full-sdk, macos, windows, java, c-api, verify, rust-sdk, nodejs-sdk]
     runs-on: ubuntu-22.04
     steps:
 

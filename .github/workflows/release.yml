@@ -356,7 +356,7 @@ jobs:
 
   publish_npm:
     needs: [ci-plan, publish_c_api, publish_full_sdk, publish_extension]
-    uses: neug-ai/neug-nodejs/.github/workflows/release.yml@d13170b4db2a19f216ddfdc929281e89594fb100
+    uses: neug-ai/neug-nodejs/.github/workflows/release.yml@0160a1aafbaf2f730605128eaaf3f44c7a23ed2b
     with:
       version: ${{ github.event.release.tag_name }}
       matrix: ${{ toJSON(fromJSON(needs.ci-plan.outputs.plan).matrix) }}
@@ -373,7 +373,7 @@ jobs:
 
   publish_crate:
     needs: [publish_c_api, publish_full_sdk, publish_extension]
-    uses: neug-ai/neug-rust/.github/workflows/release.yml@4219fe11ee48be8ce2740e605a379680507f797e
+    uses: neug-ai/neug-rust/.github/workflows/release.yml@b557b5da05d462ecf9d98197e521f00558af1074
     with:
       version: ${{ github.event.release.tag_name }}
     secrets:
