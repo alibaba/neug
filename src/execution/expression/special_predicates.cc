@@ -173,7 +173,9 @@ bool is_special_vertex_predicate(const Schema& schema,
                                  const common::Expression& expr,
                                  SpecialPredicateConfig& config) {
   if (expr.operators_size() == 3) {
-    const common::ExprOpr& op0 = expr.operators(0);
+    // Normalize to property op parameter before selecting the comparator.
+    const bool reversed = expr.operators(0).has_param();
+    const common::ExprOpr& op0 = expr.operators(reversed ? 2 : 0);
     if (!op0.has_var()) {
       return false;
     }
@@ -207,15 +209,19 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     SPPredicateType ptype;
     if (op1.logical() == common::Logical::LT) {
-      ptype = SPPredicateType::kPropertyLT;
+      ptype = reversed ? SPPredicateType::kPropertyGT
+                       : SPPredicateType::kPropertyLT;
     } else if (op1.logical() == common::Logical::GT) {
-      ptype = SPPredicateType::kPropertyGT;
+      ptype = reversed ? SPPredicateType::kPropertyLT
+                       : SPPredicateType::kPropertyGT;
     } else if (op1.logical() == common::Logical::EQ) {
       ptype = SPPredicateType::kPropertyEQ;
     } else if (op1.logical() == common::Logical::LE) {
-      ptype = SPPredicateType::kPropertyLE;
+      ptype = reversed ? SPPredicateType::kPropertyGE
+                       : SPPredicateType::kPropertyLE;
     } else if (op1.logical() == common::Logical::GE) {
-      ptype = SPPredicateType::kPropertyGE;
+      ptype = reversed ? SPPredicateType::kPropertyLE
+                       : SPPredicateType::kPropertyGE;
     } else if (op1.logical() == common::Logical::NE) {
       ptype = SPPredicateType::kPropertyNE;
     } else {
@@ -223,7 +229,7 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     config.ptype = ptype;
 
-    const common::ExprOpr& op2 = expr.operators(2);
+    const common::ExprOpr& op2 = expr.operators(reversed ? 0 : 2);
     if (!op2.has_param()) {
       return false;
     }

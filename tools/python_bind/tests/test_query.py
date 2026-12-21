@@ -107,6 +107,30 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
+def test_vertex_scan_comparison_operand_order(empty_db):
+    _, conn = empty_db
+    conn.execute("CREATE NODE TABLE Item(id INT64 PRIMARY KEY, uri STRING)")
+    conn.execute(
+        "CREATE (:Item {id: 1, uri: 'a'}), (:Item {id: 2, uri: 'b'}), "
+        "(:Item {id: 3, uri: 'c'})"
+    )
+    for op, reverse, expected in [
+        ("=", "=", [[2]]),
+        ("<>", "<>", [[1], [3]]),
+        ("<", ">", [[1]]),
+        ("<=", ">=", [[1], [2]]),
+        (">", "<", [[3]]),
+        (">=", "<=", [[2], [3]]),
+    ]:
+        for predicate in (f"n.uri {op} $v", f"$v {reverse} n.uri"):
+            result = conn.execute(
+                f"PROFILE MATCH (n:Item) WHERE {predicate} RETURN n.id ORDER BY n.id",
+                parameters={"v": "b"},
+            )
+            assert list(result) == expected, predicate
+            assert "ScanWithSPredOpr" in result.get_profile_text(), predicate
+
+
 def test_datetime_public_type_returns_python_datetime(empty_db):
     _, conn = empty_db
     conn.execute(
