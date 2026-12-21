@@ -168,6 +168,25 @@ bool is_special_edge_predicate(const Schema& schema,
   return false;
 }
 
+static bool is_special_vertex_predicate_type(DataTypeId type) {
+  switch (type) {
+  case DataTypeId::kInt32:
+  case DataTypeId::kInt64:
+  case DataTypeId::kUInt32:
+  case DataTypeId::kUInt64:
+  case DataTypeId::kFloat:
+  case DataTypeId::kDouble:
+  case DataTypeId::kBoolean:
+  case DataTypeId::kTimestampMs:
+  case DataTypeId::kDate:
+  case DataTypeId::kInterval:
+  case DataTypeId::kVarchar:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool is_special_vertex_predicate(const Schema& schema,
                                  const std::vector<label_t>& labels,
                                  const common::Expression& expr,
@@ -248,10 +267,7 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     config.param_names.push_back(op2.param().name());
     config.param_type = parse_from_ir_data_type(op2.param().data_type()).id();
-    return config.param_type == DataTypeId::kInt64 ||
-           config.param_type == DataTypeId::kInt32 ||
-           config.param_type == DataTypeId::kTimestampMs ||
-           config.param_type == DataTypeId::kVarchar;
+    return is_special_vertex_predicate_type(config.param_type);
   } else if (expr.operators_size() == 7) {
     // between
     const common::ExprOpr& op0 = expr.operators(0);
@@ -345,10 +361,7 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     config.ptype = SPPredicateType::kPropertyBetween;
     config.param_type = type.id();
-    return config.param_type == DataTypeId::kInt64 ||
-           config.param_type == DataTypeId::kInt32 ||
-           config.param_type == DataTypeId::kTimestampMs ||
-           config.param_type == DataTypeId::kVarchar;
+    return is_special_vertex_predicate_type(config.param_type);
   }
   return false;
 }

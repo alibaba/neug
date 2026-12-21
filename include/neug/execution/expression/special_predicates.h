@@ -238,7 +238,7 @@ class GECmp {
 
   GECmp() = default;
   explicit GECmp(const T& target) : target_(target) {}
-  bool operator()(const T& v) const { return !(v < target_); }
+  bool operator()(const T& v) const { return v >= target_; }
 
   void reset(const std::vector<T>& targets) { target_ = targets[0]; }
 
@@ -253,7 +253,7 @@ class LECmp {
 
   LECmp() = default;
   explicit LECmp(const T& target) : target_(target) {}
-  bool operator()(const T& v) const { return !(target_ < v); }
+  bool operator()(const T& v) const { return v <= target_; }
 
   void reset(const std::vector<T>& targets) { target_ = targets[0]; }
 
@@ -284,7 +284,7 @@ class BetweenCmp {
   BetweenCmp() = default;
   BetweenCmp(const T& from, const T& to) : from_(from), to_(to) {}
 
-  bool operator()(const T& v) const { return (v < to_) && !(v < from_); }
+  bool operator()(const T& v) const { return v >= from_ && v < to_; }
 
   void reset(const std::vector<T>& targets) {
     from_ = targets[0];
@@ -473,9 +473,7 @@ neug::result<ContextChunk> dispatch_vertex_predicate(
   case DataTypeId::enum_val:                                 \
     return dispatch_vertex_predicate_impl_typed<OP_T, type>( \
         graph, expected_labels, config, params, std::forward<Args>(args)...);
-    TYPE_DISPATCHER(kInt32, int32_t)
-    TYPE_DISPATCHER(kInt64, int64_t)
-    TYPE_DISPATCHER(kTimestampMs, DateTime)
+    FOR_EACH_DATA_TYPE_NO_STRING(TYPE_DISPATCHER)
     TYPE_DISPATCHER(kVarchar, std::string_view)
 #undef TYPE_DISPATCHER
   default:

@@ -256,6 +256,12 @@ bool Date::operator<(const Date& rhs) const {
 bool Date::operator>(const Date& rhs) const {
   return this->to_u32() > rhs.to_u32();
 }
+bool Date::operator<=(const Date& rhs) const {
+  return this->to_u32() <= rhs.to_u32();
+}
+bool Date::operator>=(const Date& rhs) const {
+  return this->to_u32() >= rhs.to_u32();
+}
 bool Date::operator==(const Date& rhs) const {
   return this->to_u32() == rhs.to_u32();
 }
