@@ -123,6 +123,15 @@ class BindedBinaryLogicalExpr : public VertexExprBase,
       return Value::BOOLEAN(lhs_val == rhs_val);
     case ::common::Logical::NE:
       return Value::BOOLEAN(!(lhs_val == rhs_val));
+    case ::common::Logical::STARTSWITH:
+      return Value::BOOLEAN(
+          StringValue::Get(lhs_val).starts_with(StringValue::Get(rhs_val)));
+    case ::common::Logical::ENDSWITH:
+      return Value::BOOLEAN(
+          StringValue::Get(lhs_val).ends_with(StringValue::Get(rhs_val)));
+    case ::common::Logical::CONTAINS:
+      return Value::BOOLEAN(StringValue::Get(lhs_val).find(StringValue::Get(
+                                rhs_val)) != std::string::npos);
     case ::common::Logical::REGEX:
       return evaluate_regex(lhs_val, rhs_val);
     default:

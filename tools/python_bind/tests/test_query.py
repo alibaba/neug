@@ -107,28 +107,61 @@ def test_property_scans_preserve_label_ids(empty_db, check_label_hole_property_s
     check_label_hole_property_scans(conn)
 
 
-def test_vertex_scan_comparison_operand_order(empty_db):
+@pytest.fixture
+def vertex_scan_items(empty_db):
     _, conn = empty_db
     conn.execute("CREATE NODE TABLE Item(id INT64 PRIMARY KEY, uri STRING)")
     conn.execute(
-        "CREATE (:Item {id: 1, uri: 'a'}), (:Item {id: 2, uri: 'b'}), "
-        "(:Item {id: 3, uri: 'c'})"
+        "CREATE (:Item {id: 1, uri: ''}), (:Item {id: 2, uri: 'a猫'}), "
+        "(:Item {id: 3, uri: 'a猫b'}), (:Item {id: 4, uri: '猫a'})"
     )
-    for op, reverse, expected in [
-        ("=", "=", [[2]]),
-        ("<>", "<>", [[1], [3]]),
-        ("<", ">", [[1]]),
-        ("<=", ">=", [[1], [2]]),
-        (">", "<", [[3]]),
-        (">=", "<=", [[2], [3]]),
-    ]:
-        for predicate in (f"n.uri {op} $v", f"$v {reverse} n.uri"):
-            result = conn.execute(
-                f"PROFILE MATCH (n:Item) WHERE {predicate} RETURN n.id ORDER BY n.id",
-                parameters={"v": "b"},
-            )
-            assert list(result) == expected, predicate
-            assert "ScanWithSPredOpr" in result.get_profile_text(), predicate
+    return conn
+
+
+@pytest.mark.parametrize(
+    "predicate,value,expected",
+    [
+        ("n.uri = $v", "a猫", [[2]]),
+        ("$v = n.uri", "a猫", [[2]]),
+        ("n.uri <> $v", "a猫", [[1], [3], [4]]),
+        ("$v <> n.uri", "a猫", [[1], [3], [4]]),
+        ("n.uri < $v", "a猫", [[1]]),
+        ("$v > n.uri", "a猫", [[1]]),
+        ("n.uri <= $v", "a猫", [[1], [2]]),
+        ("$v >= n.uri", "a猫", [[1], [2]]),
+        ("n.uri > $v", "a猫", [[3], [4]]),
+        ("$v < n.uri", "a猫", [[3], [4]]),
+        ("n.uri >= $v", "a猫", [[2], [3], [4]]),
+        ("$v <= n.uri", "a猫", [[2], [3], [4]]),
+        ("n.uri >= $lo AND n.uri < $hi", {"lo": "a猫", "hi": "猫a"}, [[2], [3]]),
+        ("n.uri < $hi AND n.uri >= $lo", {"lo": "a猫", "hi": "猫a"}, [[2], [3]]),
+        ("n.uri STARTS WITH $v", "猫", [[4]]),
+        ("n.uri ENDS WITH $v", "猫", [[2]]),
+        ("n.uri CONTAINS $v", "猫", [[2], [3], [4]]),
+        ("n.uri STARTS WITH $v", "", [[1], [2], [3], [4]]),
+        ("n.uri ENDS WITH $v", "", [[1], [2], [3], [4]]),
+        ("n.uri CONTAINS $v", "", [[1], [2], [3], [4]]),
+        ("n.uri STARTS WITH $v", "missing", []),
+        ("n.uri ENDS WITH $v", "missing", []),
+        ("n.uri CONTAINS $v", "missing", []),
+    ],
+)
+def test_vertex_scan_special_predicates(vertex_scan_items, predicate, value, expected):
+    query = f"MATCH (n:Item) WHERE {predicate} RETURN n.id ORDER BY n.id"
+    params = value if isinstance(value, dict) else {"v": value}
+    plan = vertex_scan_items.execute("PROFILE " + query, parameters=params)
+    assert list(plan) == expected
+    assert "ScanWithSPredOpr" in plan.get_profile_text()
+
+
+@pytest.mark.parametrize(
+    "predicate", ["$v STARTS WITH n.uri", "$v ENDS WITH n.uri", "$v CONTAINS n.uri"]
+)
+def test_vertex_scan_reversed_string_predicates(vertex_scan_items, predicate):
+    query = f"MATCH (n:Item) WHERE {predicate} RETURN n.id"
+    plan = vertex_scan_items.execute("PROFILE " + query, parameters={"v": "猫"})
+    assert list(plan) == [[1]]
+    assert "ScanWithGPredOpr" in plan.get_profile_text()
 
 
 def test_datetime_public_type_returns_python_datetime(empty_db):

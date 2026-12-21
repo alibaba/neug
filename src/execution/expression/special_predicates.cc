@@ -224,6 +224,12 @@ bool is_special_vertex_predicate(const Schema& schema,
                        : SPPredicateType::kPropertyGE;
     } else if (op1.logical() == common::Logical::NE) {
       ptype = SPPredicateType::kPropertyNE;
+    } else if (!reversed && op1.logical() == common::Logical::STARTSWITH) {
+      ptype = SPPredicateType::kStartsWith;
+    } else if (!reversed && op1.logical() == common::Logical::ENDSWITH) {
+      ptype = SPPredicateType::kEndsWith;
+    } else if (!reversed && op1.logical() == common::Logical::CONTAINS) {
+      ptype = SPPredicateType::kContains;
     } else {
       return false;
     }

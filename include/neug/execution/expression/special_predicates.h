@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include <string_view>
+
 #include "neug/execution/utils/pb_parse_utils.h"
 
 #include "neug/execution/common/context.h"
@@ -42,6 +44,9 @@ enum class SPPredicateType {
   kPropertyNE,
   kPropertyBetween,
   kWithIn,
+  kStartsWith,
+  kEndsWith,
+  kContains,
   kUnknown
 };
 
@@ -140,6 +145,8 @@ class MLVertexPropertyGetter {
     const auto& graph = dynamic_cast<const StorageReadInterface&>(gi);
     for (label_t i = 0; i < graph.schema().vertex_label_frontier(); ++i) {
       if (!graph.schema().is_vertex_label_valid(i)) {
+        // get() indexes columns by the original label ID.
+        columns_.emplace_back(nullptr);
         continue;
       }
       columns_.emplace_back(
@@ -201,6 +208,27 @@ class EQCmp {
 
  private:
   T target_;
+};
+
+template <SPPredicateType Op>
+class StringCmp {
+ public:
+  using data_t = std::string_view;
+
+  explicit StringCmp(data_t target) : target_(target) {}
+  bool operator()(data_t v) const {
+    if constexpr (Op == SPPredicateType::kStartsWith) {
+      return v.starts_with(target_);
+    } else if constexpr (Op == SPPredicateType::kEndsWith) {
+      return v.ends_with(target_);
+    } else {
+      static_assert(Op == SPPredicateType::kContains);
+      return v.find(target_) != data_t::npos;
+    }
+  }
+
+ private:
+  data_t target_;
 };
 
 template <typename T>
@@ -408,6 +436,26 @@ static neug::result<ContextChunk> dispatch_vertex_predicate_impl_typed(
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
+  } else if constexpr (std::is_same_v<T, std::string_view>) {
+    if (config.ptype == SPPredicateType::kStartsWith) {
+      using CMP_T = StringCmp<SPPredicateType::kStartsWith>;
+      auto cmp_val = CMP_T(get_value(config.param_names[0]));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    } else if (config.ptype == SPPredicateType::kEndsWith) {
+      using CMP_T = StringCmp<SPPredicateType::kEndsWith>;
+      auto cmp_val = CMP_T(get_value(config.param_names[0]));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    } else if (config.ptype == SPPredicateType::kContains) {
+      using CMP_T = StringCmp<SPPredicateType::kContains>;
+      auto cmp_val = CMP_T(get_value(config.param_names[0]));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    }
   }
   LOG(ERROR) << "Unsupported predicate type for special vertex predicate: "
              << static_cast<int>(config.ptype);
