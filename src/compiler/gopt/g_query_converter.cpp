@@ -407,12 +407,15 @@ void GQueryConvertor::convertScan(const planner::LogicalScanNodeTable& scan,
             ->convertPrimaryKey(pkOpt->key, *pkOpt->value->key,
                                 pkOpt->value->compare)
             .release());
-  } else if (auto range = scan.getRangeIndexScanInfo()) {
-    auto* rangePB = scanPB->mutable_range_index();
-    rangePB->set_index_name(range->indexName);
-    rangePB->set_prefix(range->prefix);
-    for (const auto& predicate : range->predicates) {
-      rangePB->mutable_predicates()->AddAllocated(
+  } else if (auto info = scan.getPropertyIndexScanInfo()) {
+    auto* indexPB = scanPB->mutable_property_index();
+    indexPB->set_index_name(info->indexName);
+    indexPB->set_index_type(
+        scan.getScanType() == planner::LogicalScanNodeTableType::TEXT_INDEX_SCAN
+            ? ::physical::Scan::PropertyIndexScan::TEXT
+            : ::physical::Scan::PropertyIndexScan::RANGE);
+    for (const auto& predicate : info->predicates) {
+      indexPB->mutable_predicates()->AddAllocated(
           exprConvertor->convert(*predicate, {}).release());
     }
   }
