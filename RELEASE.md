@@ -23,12 +23,12 @@ for a core release. Keep the SDK versions in lockstep for v0.4.1.
    republish assets or rerun publication jobs without explicit authorization.
 6. After publication, require `verify_published` to succeed: Rust must build and
    run a fresh crates.io consumer, and the full C SDK must compile/link/run a
-   consumer and load the planned extensions on each release platform, in addition
+   consumer and load the planned extensions on each release platform. Dart must
+   download the published archive and checksum and pass `package_mobile.py verify`
+   using the published core tag and its pinned Dart sources, in addition
    to the existing wheel, npm, Java and Lite C SDK checks.
 
-## Incomplete coverage
-
-Dart post-publish archive/checksum and `package_mobile.py verify` integration is
-still pending. The Dart workflow and verifier must be inspected before wiring
-their inputs into the core release gate. Until that is completed, this checklist
-does not certify full coverage of Issue #1312.
+For manual post-publish verification, enable `verify_crate` and `verify_mobile`
+for releases starting at v0.4.1. They default off to allow verification of older
+releases that did not publish these SDKs. Mobile structural validation does not
+replace the Android/iOS runtime smoke tests required by the Dart dry-run.

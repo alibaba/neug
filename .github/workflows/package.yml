@@ -654,7 +654,9 @@ jobs:
         (cd rust-sdk && python scripts/set-release-version.py "$version")
         export LD_LIBRARY_PATH="$NEUG_C_API_DIR/lib"
         export DYLD_LIBRARY_PATH="$NEUG_C_API_DIR/lib"
-        export PATH="$NEUG_C_API_DIR/bin:$PATH"
+        runtime="$NEUG_C_API_DIR/bin"
+        if [[ "$RUNNER_OS" == Windows ]]; then runtime=$(cygpath -u "$runtime"); fi
+        export PATH="$runtime:$PATH"
         cargo +1.85.0 test --locked --manifest-path rust-sdk/Cargo.toml -- --test-threads=1
         cargo +1.85.0 run --locked --manifest-path rust-sdk/Cargo.toml --example basic
         cargo +1.85.0 run --locked --manifest-path rust-sdk/Cargo.toml --example petgraph

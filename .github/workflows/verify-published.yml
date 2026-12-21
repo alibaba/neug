@@ -35,6 +35,10 @@ on:
         description: Build and run a consumer of the published Rust crate.
         type: boolean
         default: false
+      verify_mobile:
+        description: Validate the published Dart mobile SDK (v0.4.1 and later).
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -47,6 +51,9 @@ on:
         type: string
         default: all
       verify_crate:
+        type: boolean
+        default: false
+      verify_mobile:
         type: boolean
         default: false
 
@@ -73,6 +80,58 @@ jobs:
     with:
       plan: ${{ needs.ci-plan.outputs.plan }}
       release_version: ${{ inputs.version }}
+
+  dart:
+    name: Published Dart Mobile SDK
+    if: inputs.verify_mobile
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Resolve the published tag
+      id: release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [[ "$VERSION" != latest ]]; then args+=("v${VERSION#v}"); fi
+        tag=$(gh release view "${args[@]}" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+        [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ steps.release.outputs.tag }}
+        persist-credentials: false
+    - name: Resolve the published Dart source pin
+      id: pin
+      run: |
+        python3 - <<'PY'
+        import os, re
+        from pathlib import Path
+        source = Path('.github/workflows/release.yml').read_text()
+        pins = re.findall(r'uses: neug-ai/neug-dart/\.github/workflows/release.yml@([0-9a-f]{40})\b', source)
+        if len(pins) != 1:
+            raise RuntimeError('Expected exactly one immutable Dart release pin')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'ref={pins[0]}\n')
+        PY
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: ${{ steps.pin.outputs.ref }}
+        path: dart-sdk
+        persist-credentials: false
+    - name: Download and structurally verify the published mobile SDK
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ steps.release.outputs.tag }}
+      run: |
+        set -euo pipefail
+        archive="neug-dart-sdk-${RELEASE_TAG#v}-mobile.tar.gz"
+        gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+          --pattern "$archive" --pattern "$archive.sha256" --dir build/mobile-dist
+        # Checks archive SHA256, exact source commits, file hashes and all four
+        # native library architectures; also performs safe extraction.
+        python3 dart-sdk/tool/package_mobile.py verify --extract-to "$RUNNER_TEMP/mobile-sdk"
 
   rust:
     name: Published Rust Crate

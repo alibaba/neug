@@ -397,6 +397,7 @@ jobs:
       version: ${{ github.event.release.tag_name }}
       plan: ${{ needs.ci-plan.outputs.plan }}
       verify_crate: true
+      verify_mobile: true
 
   report:
     if: always()
