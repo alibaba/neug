@@ -90,12 +90,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ matrix.cache-dir }}
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-${{ github.ref_name }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-${{ github.ref_name }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'proto/**', '.github/workflows/mobile.yml', 'scripts/build_android.sh', 'scripts/build_ios.sh', 'extension/fts/**') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-${{ github.ref_name }}-
             ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-main-
 
       - name: Configure ccache
+        id: configure-ccache
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             cache_dir="$HOME/.cache/ccache"
@@ -128,5 +129,5 @@ jobs:
         timeout-minutes: 30
 
       - name: Show ccache statistics
-        if: always() && steps.toolchain.outcome == 'success'
+        if: always() && steps.configure-ccache.outcome == 'success'
         run: ccache --show-stats
