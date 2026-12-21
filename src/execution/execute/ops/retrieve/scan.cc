@@ -207,12 +207,6 @@ class PropertyIndexScanOpr : public IOperator {
         fallback_config_(std::move(fallback_config)) {
     const auto& predicates = index.predicates();
     const auto& first = predicates.Get(0);
-    // RANGE only accepts STARTS WITH here. TEXT accepts all three patterns.
-    if (first.operators_size() == 1 && first.operators(0).has_scalar_func()) {
-      const auto& pattern = first.operators(0).scalar_func().parameters(1);
-      pattern_ = parse_expression(pattern, ContextMeta{}, VarType::kRecord);
-      return;
-    }
     if (index_type_ == PropertyIndexScan::RANGE) {
       key_type_ = GetKeyType(schema, params_.tables.front(), first);
     }
@@ -298,7 +292,7 @@ class PropertyIndexScanOpr : public IOperator {
     auto bound = predicate.value->bind(nullptr, params);
     if (!bound) {
       RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
-                          "RANGE index bound is not available");
+                          "Index bound is not available");
     }
     return bound->Cast<RecordExprBase>().eval_record(DataChunk{}, 0);
   }
@@ -392,13 +386,12 @@ class PropertyIndexScanOpr : public IOperator {
       return Status::OK();
     };
 
-    if (pattern_) {
-      auto bound = pattern_->bind(nullptr, params);
-      if (!bound) {
-        RETURN_STATUS_ERROR(StatusCode::ERR_NOT_FOUND,
-                            "Index pattern unavailable");
-      }
-      auto value = bound->Cast<RecordExprBase>().eval_record(DataChunk{}, 0);
+    const auto& first = predicates_.front();
+    // RANGE only accepts STARTS WITH here. TEXT accepts all three patterns.
+    if (first.compare == ::common::STARTSWITH ||
+        first.compare == ::common::ENDSWITH ||
+        first.compare == ::common::CONTAINS) {
+      GS_AUTO(value, EvalBound(first, params));
       if (value.IsNull()) {
         return matches;
       }
@@ -428,7 +421,6 @@ class PropertyIndexScanOpr : public IOperator {
       RETURN_STATUS_ERROR_IF_NOT_OK(collect(range));
       return matches;
     }
-    const auto& first = predicates_.front();
     if (first.compare == ::common::EQ) {
       GS_AUTO(value, EvalBound(first, params));
       if (!RangeIndex::IsOrdered(value)) {
@@ -504,7 +496,6 @@ class PropertyIndexScanOpr : public IOperator {
   std::string index_name_;
   DataTypeId key_type_ = DataTypeId::kVarchar;
   PropertyIndexScan::IndexType index_type_;
-  std::unique_ptr<ExprBase> pattern_;
   std::vector<IndexPredicate> predicates_;
   std::unique_ptr<ExprBase> pred_;
   std::optional<SpecialPredicateConfig> fallback_config_;

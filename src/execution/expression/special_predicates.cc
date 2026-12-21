@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include "neug/execution/expression/special_predicates.h"
+#include "neug/execution/expression/exprs/variable.h"
 #include "neug/generated/proto/plan/expr.pb.h"
 
 namespace neug {
@@ -168,12 +169,33 @@ bool is_special_edge_predicate(const Schema& schema,
   return false;
 }
 
+static bool is_special_vertex_predicate_type(DataTypeId type) {
+  switch (type) {
+  case DataTypeId::kInt32:
+  case DataTypeId::kInt64:
+  case DataTypeId::kUInt32:
+  case DataTypeId::kUInt64:
+  case DataTypeId::kFloat:
+  case DataTypeId::kDouble:
+  case DataTypeId::kBoolean:
+  case DataTypeId::kTimestampMs:
+  case DataTypeId::kDate:
+  case DataTypeId::kInterval:
+  case DataTypeId::kVarchar:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool is_special_vertex_predicate(const Schema& schema,
                                  const std::vector<label_t>& labels,
                                  const common::Expression& expr,
                                  SpecialPredicateConfig& config) {
   if (expr.operators_size() == 3) {
-    const common::ExprOpr& op0 = expr.operators(0);
+    // Normalize comparisons to put the property on the left.
+    const bool reversed = expr.operators(2).has_var();
+    const common::ExprOpr& op0 = expr.operators(reversed ? 2 : 0);
     if (!op0.has_var()) {
       return false;
     }
@@ -207,25 +229,51 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     SPPredicateType ptype;
     if (op1.logical() == common::Logical::LT) {
-      ptype = SPPredicateType::kPropertyLT;
+      ptype = reversed ? SPPredicateType::kPropertyGT
+                       : SPPredicateType::kPropertyLT;
     } else if (op1.logical() == common::Logical::GT) {
-      ptype = SPPredicateType::kPropertyGT;
+      ptype = reversed ? SPPredicateType::kPropertyLT
+                       : SPPredicateType::kPropertyGT;
     } else if (op1.logical() == common::Logical::EQ) {
       ptype = SPPredicateType::kPropertyEQ;
     } else if (op1.logical() == common::Logical::LE) {
-      ptype = SPPredicateType::kPropertyLE;
+      ptype = reversed ? SPPredicateType::kPropertyGE
+                       : SPPredicateType::kPropertyLE;
     } else if (op1.logical() == common::Logical::GE) {
-      ptype = SPPredicateType::kPropertyGE;
+      ptype = reversed ? SPPredicateType::kPropertyLE
+                       : SPPredicateType::kPropertyGE;
     } else if (op1.logical() == common::Logical::NE) {
       ptype = SPPredicateType::kPropertyNE;
+    } else if (!reversed && op1.logical() == common::Logical::STARTSWITH) {
+      ptype = SPPredicateType::kStartsWith;
+    } else if (!reversed && op1.logical() == common::Logical::ENDSWITH) {
+      ptype = SPPredicateType::kEndsWith;
+    } else if (!reversed && op1.logical() == common::Logical::CONTAINS) {
+      ptype = SPPredicateType::kContains;
     } else {
       return false;
     }
     config.ptype = ptype;
 
-    const common::ExprOpr& op2 = expr.operators(2);
+    const common::ExprOpr& op2 = expr.operators(reversed ? 0 : 2);
     if (!op2.has_param()) {
-      return false;
+      // TODO: Unify literal conversion so predicates need not handle temporal
+      // IR operators separately from constants.
+      if (op2.has_const_()) {
+        config.literal = from_const(op2.const_());
+      } else if (op2.has_to_date()) {
+        config.literal = Value::DATE(Date(op2.to_date().date_str()));
+      } else if (op2.has_to_datetime()) {
+        config.literal =
+            Value::TIMESTAMPMS(DateTime(op2.to_datetime().datetime_str()));
+      } else if (op2.has_to_interval()) {
+        config.literal =
+            Value::INTERVAL(Interval(op2.to_interval().interval_str()));
+      } else {
+        return false;
+      }
+      config.param_type = config.literal->type().id();
+      return is_special_vertex_predicate_type(config.param_type);
     }
     if (!op2.param().has_data_type()) {
       return false;
@@ -236,10 +284,7 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     config.param_names.push_back(op2.param().name());
     config.param_type = parse_from_ir_data_type(op2.param().data_type()).id();
-    return config.param_type == DataTypeId::kInt64 ||
-           config.param_type == DataTypeId::kInt32 ||
-           config.param_type == DataTypeId::kTimestampMs ||
-           config.param_type == DataTypeId::kVarchar;
+    return is_special_vertex_predicate_type(config.param_type);
   } else if (expr.operators_size() == 7) {
     // between
     const common::ExprOpr& op0 = expr.operators(0);
@@ -333,10 +378,7 @@ bool is_special_vertex_predicate(const Schema& schema,
     }
     config.ptype = SPPredicateType::kPropertyBetween;
     config.param_type = type.id();
-    return config.param_type == DataTypeId::kInt64 ||
-           config.param_type == DataTypeId::kInt32 ||
-           config.param_type == DataTypeId::kTimestampMs ||
-           config.param_type == DataTypeId::kVarchar;
+    return is_special_vertex_predicate_type(config.param_type);
   }
   return false;
 }

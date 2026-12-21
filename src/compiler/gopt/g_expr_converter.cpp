@@ -801,7 +801,8 @@ std::unique_ptr<::common::Expression> GExprConverter::convertScalarFunc(
     const binder::Expression& expr,
     const std::vector<std::string>& schemaAlias) {
   GScalarType scalarType{expr};
-  if (scalarType.isArithmetic()) {
+  if (scalarType.isArithmetic() || scalarType.getType() == STARTS_WITH ||
+      scalarType.getType() == ENDS_WITH || scalarType.getType() == CONTAINS) {
     return convertChildren(expr, schemaAlias);
   } else if (scalarType.getType() == CAST && !expr.getChildren().empty()) {
     return convertCast(expr, schemaAlias);
@@ -951,9 +952,13 @@ std::unique_ptr<::common::ExprOpr> GExprConverter::convertOperator(
       result->set_arith(::common::Arithmetic::MOD);
       break;
     case ScalarType::STARTS_WITH:
+      result->set_logical(::common::Logical::STARTSWITH);
+      break;
     case ScalarType::ENDS_WITH:
+      result->set_logical(::common::Logical::ENDSWITH);
+      break;
     case ScalarType::CONTAINS:
-      result->set_logical(::common::Logical::REGEX);
+      result->set_logical(::common::Logical::CONTAINS);
       break;
     case ScalarType::LIST_CONTAINS:
       result->set_logical(::common::Logical::WITHIN);

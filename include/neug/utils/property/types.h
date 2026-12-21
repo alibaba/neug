@@ -352,6 +352,8 @@ struct NEUG_API Date {
 
   bool operator<(const Date& rhs) const;
   bool operator>(const Date& rhs) const;
+  bool operator<=(const Date& rhs) const;
+  bool operator>=(const Date& rhs) const;
   bool operator==(const Date& rhs) const;
 
   Date operator+(const Interval& interval) const;
@@ -391,6 +393,14 @@ struct NEUG_API DateTime {
 
   inline bool operator<(const DateTime& rhs) const {
     return milli_second < rhs.milli_second;
+  }
+
+  inline bool operator>=(const DateTime& rhs) const {
+    return milli_second >= rhs.milli_second;
+  }
+
+  inline bool operator<=(const DateTime& rhs) const {
+    return milli_second <= rhs.milli_second;
   }
 
   inline bool operator==(const DateTime& rhs) const {
