@@ -31,6 +31,14 @@ on:
         description: JSON array of Python versions to verify.
         type: string
         default: '["3.8","3.9","3.10","3.11","3.12","3.13","3.14"]'
+      verify_crate:
+        description: Build and run a consumer of the published Rust crate.
+        type: boolean
+        default: false
+      verify_mobile:
+        description: Validate the published Dart mobile SDK (v0.4.1 and later).
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -43,6 +51,9 @@ on:
         type: string
         default: all
       verify_crate:
+        type: boolean
+        default: false
+      verify_mobile:
         type: boolean
         default: false
 
@@ -70,12 +81,66 @@ jobs:
       plan: ${{ needs.ci-plan.outputs.plan }}
       release_version: ${{ inputs.version }}
 
+  dart:
+    name: Published Dart Mobile SDK
+    if: inputs.verify_mobile
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Resolve the published tag
+      id: release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [[ "$VERSION" != latest ]]; then args+=("v${VERSION#v}"); fi
+        tag=$(gh release view "${args[@]}" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+        [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ steps.release.outputs.tag }}
+        persist-credentials: false
+    - name: Resolve the published Dart source pin
+      id: pin
+      run: |
+        python3 - <<'PY'
+        import os, re
+        from pathlib import Path
+        source = Path('.github/workflows/release.yml').read_text()
+        pins = re.findall(r'uses: neug-ai/neug-dart/\.github/workflows/release.yml@([0-9a-f]{40})\b', source)
+        if len(pins) != 1:
+            raise RuntimeError('Expected exactly one immutable Dart release pin')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'ref={pins[0]}\n')
+        PY
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: ${{ steps.pin.outputs.ref }}
+        path: dart-sdk
+        persist-credentials: false
+    - name: Download and structurally verify the published mobile SDK
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ steps.release.outputs.tag }}
+      run: |
+        set -euo pipefail
+        archive="neug-dart-sdk-${RELEASE_TAG#v}-mobile.tar.gz"
+        gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+          --pattern "$archive" --pattern "$archive.sha256" --dir build/mobile-dist
+        # Checks archive SHA256, exact source commits, file hashes and all four
+        # native library architectures; also performs safe extraction.
+        python3 dart-sdk/tool/package_mobile.py verify --extract-to "$RUNNER_TEMP/mobile-sdk"
+
   rust:
     name: Published Rust Crate
     if: inputs.verify_crate
     runs-on: ubuntu-22.04
     permissions: {}
     steps:
+    - name: Install Rust
+      run: rustup toolchain install 1.85.0 --profile minimal
     - name: Verify the crates.io index and download
       shell: bash
       run: |
@@ -98,6 +163,90 @@ jobs:
         done
         echo "::error::neug $crate_version is not available in the crates.io index and CDN"
         exit 1
+
+    - name: Build and run an independent registry consumer
+      shell: bash
+      run: |
+        set -euo pipefail
+        unset NEUG_C_API_DIR NEUG_BUILD_DIR CARGO_NET_OFFLINE NEUG_DOWNLOAD_LIB
+        consumer=$(mktemp -d "$RUNNER_TEMP/neug-rust-published.XXXXXX")
+        cd "$consumer"
+        crate_version="${VERSION#v}"
+        # The index check above requires an explicit release version.
+        cat > Cargo.toml <<TOML
+        [package]
+        name = "published-neug-consumer"
+        version = "0.0.0"
+        edition = "2021"
+        [dependencies]
+        neug = "=$crate_version"
+        TOML
+        mkdir src
+        cat > src/main.rs <<'RS'
+        use neug::{Database, Result};
+        fn main() -> Result<()> {
+            let mut db = Database::temporary()?;
+            {
+                let mut conn = db.connect()?;
+                let result = conn.query("RETURN 1")?;
+                let mut rows = result.rows()?;
+                assert_eq!(rows.next().expect("one row").get::<i64>(0)?, 1);
+                assert!(rows.next().is_none());
+            }
+            db.close()?;
+            Ok(())
+        }
+        RS
+        cargo +1.85.0 run
+
+  full-sdk:
+    needs: ci-plan
+    if: fromJSON(needs.ci-plan.outputs.plan).matrix[0] != null
+    name: Published Full SDK / ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.ci-plan.outputs.plan).matrix }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ startsWith(matrix.platform, 'linux-') && 'ubuntu:22.04' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Prepare Independent Linux Image
+      if: runner.os == 'Linux'
+      run: |
+        apt-get update
+        apt-get install -y git ca-certificates python3 python-is-python3 cmake build-essential binutils
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      if: runner.os != 'Linux'
+      with:
+        python-version: '3.11'
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+    - name: Download Published Full SDK
+      env:
+        SDK_PLATFORM: ${{ matrix.platform }}
+      run: |
+        python scripts/release_c_api.py download --variant full \
+          --repo "$GITHUB_REPOSITORY" --version "$VERSION" \
+          --platforms "$SDK_PLATFORM" --directory full-sdk-download
+    - name: Compile, link, run and load the planned extensions
+      env:
+        SDK_PLATFORM: ${{ matrix.platform }}
+        EXTENSIONS: ${{ matrix.extensions }}
+      run: |
+        python scripts/verify_full_sdk.py --directory full-sdk-download \
+          --platform "$SDK_PLATFORM" --extensions "$EXTENSIONS"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: published-full-sdk-verification-${{ matrix.platform }}-${{ github.run_id }}
+        path: build/full-sdk-verify/verification.json
+        if-no-files-found: ignore
 
   # ========================================
   # Verify published wheel, npm, and extension packages in independent environments.
