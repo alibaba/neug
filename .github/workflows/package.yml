@@ -496,6 +496,7 @@ jobs:
   # ========================================
   nodejs-sdk:
     name: Node.js SDK / ${{ matrix.platform }}
+    timeout-minutes: 120
     needs: [initialize, linux-full-sdk, macos, windows]
     if: ${{ !cancelled() && !inputs.c_api_only && needs.initialize.result == 'success' && (needs.linux-full-sdk.result == 'success' || needs.linux-full-sdk.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') && fromJSON(needs.initialize.outputs.plan).matrix[0] != null }}
     strategy:
@@ -600,6 +601,7 @@ jobs:
 
   rust-sdk:
     name: Rust SDK / ${{ matrix.platform }}
+    timeout-minutes: 120
     needs: [initialize, c-api]
     if: ${{ !inputs.c_api_only && fromJSON(needs.initialize.outputs.plan).c_api_matrix[0] != null }}
     strategy:
@@ -628,6 +630,10 @@ jobs:
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'ref={pins[0]}\n')
         PY
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
     - uses: ./.github/actions/checkout-rust-sdk
       with:
         ref: ${{ steps.pin.outputs.ref }}
@@ -709,23 +715,26 @@ jobs:
         STATUS_WINDOWS="${{ needs.windows.result }}"
         STATUS_JAVA="${{ needs.java.result }}"
         STATUS_C_API="${{ needs.c-api.result }}"
+        STATUS_RUST_SDK="${{ needs.rust-sdk.result }}"
+        STATUS_NODEJS_SDK="${{ needs.nodejs-sdk.result }}"
         STATUS_VERIFY="${{ needs.verify.result }}"
         # A package run passes unless a stage actually failed or was cancelled;
         # a legitimately skipped stage (a platform not selected by the plan)
         # must not be reported as a failure.
-        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_FULL_SDK $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_C_API $STATUS_VERIFY "
+        STATUSES=" $STATUS_VERSION_CHECK $STATUS_INITIALIZE $STATUS_LINUX_WHEEL $STATUS_LINUX_FULL_SDK $STATUS_MACOS $STATUS_WINDOWS $STATUS_JAVA $STATUS_C_API $STATUS_RUST_SDK $STATUS_NODEJS_SDK $STATUS_VERIFY "
         if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
           TITLE="[Package Report] NeuG CI Failed"
         else
           TITLE="[Package Report] NeuG CI Passed"
         fi
+        SDK_SUMMARY="- **rust-sdk**: $STATUS_RUST_SDK\\n- **nodejs-sdk**: $STATUS_NODEJS_SDK"
         RESP=$(curl -s -X POST "$WEBHOOK_URL" \
           -H 'Content-Type: application/json' \
           -d "{
             \"msgtype\": \"markdown\",
             \"markdown\": {
               \"title\": \"$TITLE\",
-              \"text\": \"## $TITLE\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-full-sdk**: ${STATUS_LINUX_FULL_SDK}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **c-api**: ${STATUS_C_API}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
+              \"text\": \"## $TITLE\\n\\n$SDK_SUMMARY\\n\\n- **version-check**: ${STATUS_VERSION_CHECK}\\n- **initialize**: ${STATUS_INITIALIZE}\\n- **linux_wheel**: ${STATUS_LINUX_WHEEL}\\n- **linux-full-sdk**: ${STATUS_LINUX_FULL_SDK}\\n- **macos**: ${STATUS_MACOS}\\n- **windows**: ${STATUS_WINDOWS}\\n- **java**: ${STATUS_JAVA}\\n- **c-api**: ${STATUS_C_API}\\n- **verify**: ${STATUS_VERIFY}\\n- **Repo**: ${{ github.repository }}\\n- **Branch**: ${{ github.ref_name }}\\n- **Commit**: ${{ github.sha }}\\n- [View Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"
             }
           }")
         echo "DingTalk response: $RESP"
