@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include "neug/execution/expression/special_predicates.h"
+#include "neug/execution/expression/exprs/variable.h"
 #include "neug/generated/proto/plan/expr.pb.h"
 
 namespace neug {
@@ -192,8 +193,8 @@ bool is_special_vertex_predicate(const Schema& schema,
                                  const common::Expression& expr,
                                  SpecialPredicateConfig& config) {
   if (expr.operators_size() == 3) {
-    // Normalize to property op parameter before selecting the comparator.
-    const bool reversed = expr.operators(0).has_param();
+    // Normalize comparisons to put the property on the left.
+    const bool reversed = expr.operators(2).has_var();
     const common::ExprOpr& op0 = expr.operators(reversed ? 2 : 0);
     if (!op0.has_var()) {
       return false;
@@ -256,7 +257,23 @@ bool is_special_vertex_predicate(const Schema& schema,
 
     const common::ExprOpr& op2 = expr.operators(reversed ? 0 : 2);
     if (!op2.has_param()) {
-      return false;
+      // TODO: Unify literal conversion so predicates need not handle temporal
+      // IR operators separately from constants.
+      if (op2.has_const_()) {
+        config.literal = from_const(op2.const_());
+      } else if (op2.has_to_date()) {
+        config.literal = Value::DATE(Date(op2.to_date().date_str()));
+      } else if (op2.has_to_datetime()) {
+        config.literal =
+            Value::TIMESTAMPMS(DateTime(op2.to_datetime().datetime_str()));
+      } else if (op2.has_to_interval()) {
+        config.literal =
+            Value::INTERVAL(Interval(op2.to_interval().interval_str()));
+      } else {
+        return false;
+      }
+      config.param_type = config.literal->type().id();
+      return is_special_vertex_predicate_type(config.param_type);
     }
     if (!op2.param().has_data_type()) {
       return false;

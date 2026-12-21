@@ -144,6 +144,12 @@ def vertex_scan_items(empty_db):
         ("n.uri STARTS WITH $v", "missing", []),
         ("n.uri ENDS WITH $v", "missing", []),
         ("n.uri CONTAINS $v", "missing", []),
+        ("n.uri = 'a猫'", {}, [[2]]),
+        ("'a猫' = n.uri", {}, [[2]]),
+        ("n.uri STARTS WITH '猫'", {}, [[4]]),
+        ("n.uri ENDS WITH '猫'", {}, [[2]]),
+        ("n.uri CONTAINS '猫'", {}, [[2], [3], [4]]),
+        ("n.uri CONTAINS ''", {}, [[1], [2], [3], [4]]),
     ],
 )
 def test_vertex_scan_special_predicates(vertex_scan_items, predicate, value, expected):
@@ -184,6 +190,13 @@ def test_vertex_scan_reversed_string_predicates(vertex_scan_items, predicate):
         ("n.duration > $v", "2 days", [[3], [4]]),
         ("n.stamp <= $v", datetime.datetime(2024, 1, 2), [[1], [2]]),
         ("n.stamp >= $v", datetime.datetime(2024, 1, 4), [[4]]),
+        ("n.rank64 = 2", {}, [[2]]),
+        ("3 > n.rank64", {}, [[1], [2]]),
+        ("n.cost >= 2.5", {}, [[2], [3], [4]]),
+        ("n.active = true", {}, [[2], [4]]),
+        ("n.day <= date('2024-01-02')", {}, [[1], [2]]),
+        ("n.stamp >= datetime('2024-01-04')", {}, [[4]]),
+        ("n.duration > interval('2 days')", {}, [[3], [4]]),
     ],
 )
 def test_vertex_scan_special_predicate_types(empty_db, predicate, value, expected):

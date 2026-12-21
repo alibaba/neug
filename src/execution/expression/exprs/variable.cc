@@ -25,7 +25,7 @@
 namespace neug {
 namespace execution {
 
-static Value from_const(const ::common::Value& const_val) {
+Value from_const(const ::common::Value& const_val) {
   switch (const_val.item_case()) {
   case common::Value::kI32:
     return Value::INT32(const_val.i32());
