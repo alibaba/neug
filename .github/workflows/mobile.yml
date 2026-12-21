@@ -27,15 +27,36 @@ jobs:
         include:
           - platform: Android
             runner: ubuntu-24.04
+            target: android-x64
+            build-jobs: 4
+            cache-dir: ~/.cache/ccache
           - platform: iOS
             runner: macos-26
+            target: ios-simulator
+            build-jobs: 3
+            cache-dir: ~/Library/Caches/ccache
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
+    env:
+      BUILD_JOBS: ${{ matrix.build-jobs }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      NDK_VERSION: 28.2.13676358
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           persist-credentials: false
+
+      - name: Fetch Lite and FTS dependencies
+        run: |
+          git submodule update --init --recursive --depth 1 --jobs 2 -- \
+            third_party/parallel-hashmap third_party/glog third_party/yaml-cpp \
+            third_party/protobuf third_party/rapidjson third_party/HowardHinnant/date \
+            third_party/gflags third_party/abseil-cpp \
+            third_party/sqlite third_party/cppjieba
 
       - uses: ./.github/actions/checkout-dart-sdk
 
@@ -47,14 +68,57 @@ jobs:
 
       - name: Install Android SDK components
         if: runner.os == 'Linux'
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-36"'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-36"'
+
+      - name: Install ccache and identify toolchain
+        id: toolchain
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y ccache
+            echo "version=ndk-$NDK_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            brew install ccache
+            # Match the Xcode selection made by build_ios.sh.
+            if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
+              export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+            fi
+            echo "version=xcode-$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.cache-dir }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-${{ github.ref_name }}-
+            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.toolchain.outputs.version }}-ccache-main-
+
+      - name: Configure ccache
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cache_dir="$HOME/.cache/ccache"
+          else
+            cache_dir="$HOME/Library/Caches/ccache"
+          fi
+          mkdir -p "$cache_dir"
+          {
+            echo "CCACHE_DIR=$cache_dir"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_COMPRESS=true"
+            echo "CCACHE_COMPRESSLEVEL=6"
+            echo "CCACHE_MAXSIZE=5G"
+            echo "CCACHE_COMPILERCHECK=content"
+          } >> "$GITHUB_ENV"
+          CCACHE_DIR="$cache_dir" ccache --zero-stats
 
       - name: Build Android x86_64 library
         if: runner.os == 'Linux'
         env:
           ANDROID_ABI: x86_64
         run: |
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android.sh
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" bash scripts/build_android.sh
 
       - name: Build iPhone simulator library
         if: runner.os == 'macOS'
@@ -62,3 +126,7 @@ jobs:
 
       - uses: ./.github/actions/test-mobile
         timeout-minutes: 30
+
+      - name: Show ccache statistics
+        if: always() && steps.toolchain.outcome == 'success'
+        run: ccache --show-stats
