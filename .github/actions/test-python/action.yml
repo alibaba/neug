@@ -56,7 +56,7 @@ runs:
       # the same vertex time out.
       if [[ "$RUNNER_OS" != Windows ]]; then
         python -m pytest -sv tests/test_tp_service.py
-        python -m pytest -sv tests/test_tp_transaction.py -k test_text_index_snapshot_across_insert_and_rollback
+        python -m pytest -sv tests/test_tp_transaction.py
       fi
       python -m pytest -sv tests/test_load.py
       python -m pytest -sv tests/test_load_array.py
