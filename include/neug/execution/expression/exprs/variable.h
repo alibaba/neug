@@ -26,6 +26,8 @@ namespace neug {
 namespace execution {
 class ContextMeta;
 
+Value from_const(const ::common::Value& const_val);
+
 std::unique_ptr<ExprBase> parse_const(const ::common::Value& const_val);
 
 std::unique_ptr<ExprBase> parse_param(const ::common::DynamicParam& param);

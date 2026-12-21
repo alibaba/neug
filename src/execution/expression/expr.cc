@@ -381,6 +381,9 @@ static inline int get_proiority(const ::common::ExprOpr& opr) {
     case ::common::Logical::NOT:
     case ::common::Logical::WITHIN:
     case ::common::Logical::WITHOUT:
+    case ::common::Logical::STARTSWITH:
+    case ::common::Logical::ENDSWITH:
+    case ::common::Logical::CONTAINS:
     case ::common::Logical::REGEX:
       return 2;
     case ::common::Logical::EQ:

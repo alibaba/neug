@@ -15,6 +15,9 @@
  */
 #pragma once
 
+#include <optional>
+#include <string_view>
+
 #include "neug/execution/utils/pb_parse_utils.h"
 
 #include "neug/execution/common/context.h"
@@ -42,6 +45,9 @@ enum class SPPredicateType {
   kPropertyNE,
   kPropertyBetween,
   kWithIn,
+  kStartsWith,
+  kEndsWith,
+  kContains,
   kUnknown
 };
 
@@ -140,6 +146,8 @@ class MLVertexPropertyGetter {
     const auto& graph = dynamic_cast<const StorageReadInterface&>(gi);
     for (label_t i = 0; i < graph.schema().vertex_label_frontier(); ++i) {
       if (!graph.schema().is_vertex_label_valid(i)) {
+        // get() indexes columns by the original label ID.
+        columns_.emplace_back(nullptr);
         continue;
       }
       columns_.emplace_back(
@@ -203,6 +211,30 @@ class EQCmp {
   T target_;
 };
 
+template <SPPredicateType Op>
+class StringCmp {
+ public:
+  using data_t = std::string_view;
+
+  StringCmp() = default;
+  explicit StringCmp(data_t target) : target_(target) {}
+  bool operator()(data_t v) const {
+    if constexpr (Op == SPPredicateType::kStartsWith) {
+      return v.starts_with(target_);
+    } else if constexpr (Op == SPPredicateType::kEndsWith) {
+      return v.ends_with(target_);
+    } else {
+      static_assert(Op == SPPredicateType::kContains);
+      return v.find(target_) != data_t::npos;
+    }
+  }
+
+  void reset(const std::vector<data_t>& targets) { target_ = targets[0]; }
+
+ private:
+  data_t target_;
+};
+
 template <typename T>
 class GECmp {
  public:
@@ -210,7 +242,7 @@ class GECmp {
 
   GECmp() = default;
   explicit GECmp(const T& target) : target_(target) {}
-  bool operator()(const T& v) const { return !(v < target_); }
+  bool operator()(const T& v) const { return v >= target_; }
 
   void reset(const std::vector<T>& targets) { target_ = targets[0]; }
 
@@ -225,7 +257,7 @@ class LECmp {
 
   LECmp() = default;
   explicit LECmp(const T& target) : target_(target) {}
-  bool operator()(const T& v) const { return !(target_ < v); }
+  bool operator()(const T& v) const { return v <= target_; }
 
   void reset(const std::vector<T>& targets) { target_ = targets[0]; }
 
@@ -256,7 +288,7 @@ class BetweenCmp {
   BetweenCmp() = default;
   BetweenCmp(const T& from, const T& to) : from_(from), to_(to) {}
 
-  bool operator()(const T& v) const { return (v < to_) && !(v < from_); }
+  bool operator()(const T& v) const { return v >= from_ && v < to_; }
 
   void reset(const std::vector<T>& targets) {
     from_ = targets[0];
@@ -313,6 +345,7 @@ struct SpecialPredicateConfig {
   SPPredicateType ptype;
   std::vector<std::string> param_names;
   DataTypeId param_type;
+  std::optional<Value> literal;
 };
 
 bool is_special_edge_predicate(const Schema& schema,
@@ -357,57 +390,73 @@ static neug::result<ContextChunk> dispatch_vertex_predicate_impl_typed(
     const IStorageInterface& graph, const std::set<label_t>& expected_labels,
     const SpecialPredicateConfig& config, const ParamsMap& params,
     Args&&... args) {
-  auto get_value = [&](const std::string& param_name) -> T {
-    if constexpr (std::is_same<T, std::string_view>::value) {
-      std::string_view sw = StringValue::Get(params.at(param_name));
-      return sw;
-    } else {
-      return params.at(param_name).template GetValue<T>();
-    }
+  auto get_value = [&](size_t index) -> T {
+    const auto& value =
+        config.literal ? *config.literal : params.at(config.param_names[index]);
+    return value.GetValue<T>();
   };
   if (config.ptype == SPPredicateType::kPropertyLT) {
     using CMP_T = LTCmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyGT) {
     using CMP_T = GTCmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyEQ) {
     using CMP_T = EQCmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyLE) {
     using CMP_T = LECmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyGE) {
     using CMP_T = GECmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyNE) {
     using CMP_T = NECmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]));
+    auto cmp_val = CMP_T(get_value(0));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
   } else if (config.ptype == SPPredicateType::kPropertyBetween) {
     using CMP_T = BetweenCmp<T>;
-    auto cmp_val = CMP_T(get_value(config.param_names[0]),
-                         get_value(config.param_names[1]));
+    auto cmp_val = CMP_T(get_value(0), get_value(1));
     return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
         graph, expected_labels, config, params, cmp_val,
         std::forward<Args>(args)...);
+  } else if constexpr (std::is_same_v<T, std::string_view>) {
+    if (config.ptype == SPPredicateType::kStartsWith) {
+      using CMP_T = StringCmp<SPPredicateType::kStartsWith>;
+      auto cmp_val = CMP_T(get_value(0));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    } else if (config.ptype == SPPredicateType::kEndsWith) {
+      using CMP_T = StringCmp<SPPredicateType::kEndsWith>;
+      auto cmp_val = CMP_T(get_value(0));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    } else if (config.ptype == SPPredicateType::kContains) {
+      using CMP_T = StringCmp<SPPredicateType::kContains>;
+      auto cmp_val = CMP_T(get_value(0));
+      return dispatch_vertex_predicate_impl_cmp_type<OP_T, CMP_T>(
+          graph, expected_labels, config, params, cmp_val,
+          std::forward<Args>(args)...);
+    }
   }
   LOG(ERROR) << "Unsupported predicate type for special vertex predicate: "
              << static_cast<int>(config.ptype);
@@ -425,9 +474,7 @@ neug::result<ContextChunk> dispatch_vertex_predicate(
   case DataTypeId::enum_val:                                 \
     return dispatch_vertex_predicate_impl_typed<OP_T, type>( \
         graph, expected_labels, config, params, std::forward<Args>(args)...);
-    TYPE_DISPATCHER(kInt32, int32_t)
-    TYPE_DISPATCHER(kInt64, int64_t)
-    TYPE_DISPATCHER(kTimestampMs, DateTime)
+    FOR_EACH_DATA_TYPE_NO_STRING(TYPE_DISPATCHER)
     TYPE_DISPATCHER(kVarchar, std::string_view)
 #undef TYPE_DISPATCHER
   default:
