@@ -216,6 +216,7 @@ class StringCmp {
  public:
   using data_t = std::string_view;
 
+  StringCmp() = default;
   explicit StringCmp(data_t target) : target_(target) {}
   bool operator()(data_t v) const {
     if constexpr (Op == SPPredicateType::kStartsWith) {
@@ -227,6 +228,8 @@ class StringCmp {
       return v.find(target_) != data_t::npos;
     }
   }
+
+  void reset(const std::vector<data_t>& targets) { target_ = targets[0]; }
 
  private:
   data_t target_;
