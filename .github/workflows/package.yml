@@ -576,7 +576,8 @@ jobs:
           args=(-G Ninja "-DNODE_INCLUDE_DIR=$node_dev/include/node" "-DNODE_IMPORT_LIB=$node_dev/node.lib")
           runtime=bin
         fi
-        cmake -S . -B build/addon "${args[@]}" -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
+        # macOS ships Bash 3.2, where an empty array is unset under nounset.
+        cmake -S . -B build/addon ${args[@]+"${args[@]}"} -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
         cmake --build build/addon --config Release --parallel 2
         stage="$PWD/build/Release/${SDK_PLATFORM//-/_}"
         cmake --install build/addon --config Release --prefix "$stage"
@@ -634,6 +635,17 @@ jobs:
       if: runner.os == 'Windows'
       with:
         arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+    - name: Pin the MSVC linker before entering Git Bash
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        # Git Bash prepends /usr/bin, whose link.exe is not the MSVC linker.
+        $linker = (Get-Command link.exe -CommandType Application).Source
+        if (!$env:VCToolsInstallDir -or $linker -notlike "$env:VCToolsInstallDir*") {
+          throw "Expected the MSVC linker, got $linker"
+        }
+        $target = if ('${{ matrix.arch }}' -eq 'arm64') { 'AARCH64' } else { 'X86_64' }
+        "CARGO_TARGET_${target}_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
     - uses: ./.github/actions/checkout-rust-sdk
       with:
         ref: ${{ steps.pin.outputs.ref }}
