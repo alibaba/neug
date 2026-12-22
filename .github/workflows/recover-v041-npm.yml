@@ -1,0 +1,283 @@
+name: Recover v0.4.1 npm packages
+# One-off port of neug-ai/neug-nodejs release.yml at 0160a1aafbaf2f730605128eaaf3f44c7a23ed2b.
+# Keep the frozen SDK sources and original build/install/extension tests.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Published core GitHub Release tag.
+        required: true
+        type: string
+      matrix:
+        description: Core release platform matrix.
+        required: true
+        type: string
+    secrets:
+      registry_token:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    if: github.repository == 'alibaba/neug' && inputs.version == 'v0.4.1'
+    runs-on: ${{ matrix.build_runner }}
+    container: ${{ matrix.node_image || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      NEUG_TEST_EXTENSIONS: ${{ matrix.extensions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: 0160a1aafbaf2f730605128eaaf3f44c7a23ed2b
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: alibaba/neug
+          ref: 4cbe982dbdce73120c5354b016faad980e22d5e8
+          path: core
+          sparse-checkout: |
+            scripts/package_c_api.py
+            scripts/release_c_api.py
+            example_dataset/modern_graph
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.11'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+
+      - name: Download the matching full C SDK
+        run: |
+          set -euo pipefail
+          python=python
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python=/opt/python/cp313-cp313/bin/python
+          fi
+          "$python" core/scripts/release_c_api.py download --variant full \
+            --repo alibaba/neug --version "$RELEASE_TAG" --platforms "$PLATFORM" \
+            --directory sdk-download --extract-to sdk
+          sdk_dir="$PWD/sdk/neug-c-api-${RELEASE_TAG#v}-full-$PLATFORM"
+          data_dir="$PWD/core/example_dataset/modern_graph"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            sdk_dir=$(cygpath -m "$sdk_dir")
+            data_dir=$(cygpath -m "$data_dir")
+          fi
+          echo "NEUG_C_SDK_DIR=$sdk_dir" >> "$GITHUB_ENV"
+          echo "FLEX_DATA_DIR=$data_dir" >> "$GITHUB_ENV"
+
+      - name: Configure and build the addon
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          npm ci
+          npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/generate_proto.js "$NEUG_C_SDK_DIR/proto/error.proto"
+          args=()
+          runtime=lib
+          case "$RUNNER_OS" in
+            Windows)
+              node_version=$(node -p 'process.versions.node')
+              node_arch=$(node -p 'process.arch')
+              node_dev="$PWD/node-dev"
+              mkdir -p "$node_dev"
+              url="https://nodejs.org/dist/v$node_version"
+              curl -fsSL --retry 3 "$url/node-v$node_version-headers.tar.gz" -o "$node_dev/headers.tar.gz"
+              tar -xzf "$node_dev/headers.tar.gz" -C "$node_dev" --strip-components=1
+              curl -fsSL --retry 3 "$url/win-$node_arch/node.lib" -o "$node_dev/node.lib"
+              args=(-G Ninja "-DNODE_INCLUDE_DIR=$node_dev/include/node" "-DNODE_IMPORT_LIB=$node_dev/node.lib")
+              runtime=bin
+              ;;
+          esac
+          cmake -S . -B build/addon ${args[@]+"${args[@]}"} -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/addon --config Release --parallel 2
+          stage="$PWD/build/Release/${PLATFORM//-/_}"
+          cmake --install build/addon --config Release --prefix "$stage"
+          cp -R "$NEUG_C_SDK_DIR/$runtime/." "$stage"
+
+      - name: Test the addon and local extensions
+        env:
+          NEUG_RUN_EXTENSION_TESTS: 'true'
+        run: |
+          set -euo pipefail
+          export NEUG_TEST_GRAPH_DIR="$PWD/modern-graph-db"
+          mkdir -p "$NEUG_TEST_GRAPH_DIR"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            NEUG_TEST_GRAPH_DIR=$(cygpath -m "$NEUG_TEST_GRAPH_DIR")
+          fi
+          if [[ "$RUNNER_OS" == Linux && "$(id -u)" == 0 ]]; then
+            chown neug:neug "$NEUG_TEST_GRAPH_DIR"
+            runuser -u neug -- "$(command -v node)" -e \
+              'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+            runuser -u neug -- "$(command -v node)" tests/test-shim.js
+          else
+            node -e 'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+            npm test
+          fi
+
+      - name: Pack the tested addon
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          node scripts/pack-release.js "$PLATFORM"
+          export npm_config_cache="$(mktemp -d "$RUNNER_TEMP/neug-npm-cache.XXXXXX")"
+          npm pack --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-${{ matrix.platform }}
+          path: dist/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Restore Linux workspace ownership
+        if: always() && runner.os == 'Linux'
+        run: |
+          if [[ "$(id -u)" == 0 ]]; then
+            chown -R neug:neug "$GITHUB_WORKSPACE"
+          fi
+
+  package-entry:
+    name: Pack the npm entry package
+    if: github.repository == 'alibaba/neug' && inputs.version == 'v0.4.1'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: 0160a1aafbaf2f730605128eaaf3f44c7a23ed2b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Pack the entry tarball
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/pack-release.js
+          npm pack ./dist/entry --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-entry
+          path: dist/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  test-installed:
+    name: Test installed package (${{ matrix.target.platform }}, Node ${{ matrix.node }})
+    needs: [package, package-entry]
+    runs-on: ${{ matrix.target.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.matrix) }}
+        node: ['20', '22', '24']
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.target.platform }}
+      NEUG_TEST_EXTENSIONS: ${{ matrix.target.extensions }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-${{ matrix.target.platform }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-entry
+          path: dist
+      - name: Install the entry and platform tarballs and load every extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir=$(mktemp -d)
+          version="${RELEASE_TAG#v}"
+          entry="$PWD/dist/neug-ai-neug-$version.tgz"
+          platform_tarball="$PWD/dist/neug-ai-$PLATFORM-$version.tgz"
+          cd "$install_dir"
+          npm install "$entry" "$platform_tarball" --no-audit --no-fund
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { Database } = require('@neug-ai/neug');
+          assert.equal(Database, require(`@neug-ai/${process.env.PLATFORM}`).Database);
+          const db = new Database({ databasePath: '', mode: 'w' });
+          const conn = db.connect();
+          try {
+            for (const extension of process.env.NEUG_TEST_EXTENSIONS.split(';').filter(Boolean)) {
+              conn.execute(`INSTALL ${extension}`).close();
+              conn.execute(`LOAD EXTENSION ${extension}`).close();
+            }
+            const result = conn.execute('RETURN 1');
+            try {
+              assert.equal(Number(result.getNext()[0]), 1);
+            } finally {
+              result.close();
+            }
+          } finally {
+            conn.close();
+            db.close();
+          }
+          JS
+
+  publish:
+    needs: test-installed
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: 0160a1aafbaf2f730605128eaaf3f44c7a23ed2b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sdk-npm-${{ inputs.version }}-*
+          path: dist/packages
+      - name: Validate the tested npm tarballs
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+          MATRIX: ${{ inputs.matrix }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          optional=()
+          mapfile -t platforms < <(jq -er '.[].platform' <<< "$MATRIX")
+          for platform in "${platforms[@]}"; do
+            platform_dir="dist/packages/sdk-npm-$RELEASE_TAG-$platform"
+            python3 scripts/validate_npm_version.py \
+              "$platform_dir/neug-ai-$platform-$version.tgz" "@neug-ai/$platform" "$version"
+            optional+=(--optional-dependency "@neug-ai/$platform")
+          done
+          python3 scripts/validate_npm_version.py \
+            "dist/packages/sdk-npm-$RELEASE_TAG-entry/neug-ai-neug-$version.tgz" \
+            '@neug-ai/neug' "$version" "${optional[@]}"
+      - name: Publish the tested npm packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.registry_token }}
+        run: node scripts/publish-release.js dist/packages

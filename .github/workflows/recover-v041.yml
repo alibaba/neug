@@ -1,0 +1,197 @@
+name: Recover v0.4.1 SDK publication
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Explicitly authorize missing npm, Rust and mobile SDK publication.
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: recover-v0.4.1-sdk
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'alibaba/neug' && inputs.publish
+    runs-on: ubuntu-22.04
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 4cbe982dbdce73120c5354b016faad980e22d5e8
+    - name: Validate frozen release, SDK pins and successful source runs
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import json
+        import subprocess
+        def api(path):
+            return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
+        core = '4cbe982dbdce73120c5354b016faad980e22d5e8'
+        pins = {
+            'neug-nodejs': '0160a1aafbaf2f730605128eaaf3f44c7a23ed2b',
+            'neug-rust': 'b557b5da05d462ecf9d98197e521f00558af1074',
+            'neug-dart': 'eebdae04c77aced0fde4f54b12e3c0b98f270c89',
+        }
+        release = api('repos/alibaba/neug/releases/tags/v0.4.1')
+        assert not release['draft'] and not release['prerelease']
+        assert api('repos/alibaba/neug/git/ref/tags/v0.4.1')['object']['sha'] == core
+        for repo, pin in pins.items():
+            assert api(f'repos/neug-ai/{repo}/git/ref/tags/v0.4.1')['object']['sha'] == pin
+        for repo, run, sha, path in (
+            ('alibaba/neug', 51009191148, core, '.github/workflows/package.yml'),
+            ('neug-ai/neug-dart', 51009221266, pins['neug-dart'], '.github/workflows/release.yml'),
+        ):
+            data = api(f'repos/{repo}/actions/runs/{run}')
+            assert data['conclusion'] == 'success' and data['status'] == 'completed'
+            assert data['event'] == 'workflow_dispatch' and data['head_sha'] == sha
+            assert data['path'] == path
+        PY
+    - name: Download the original full-platform plan
+      uses: actions/download-artifact@v4
+      with:
+        name: reuse-manifest-51009191148
+        run-id: 51009191148
+        github-token: ${{ github.token }}
+        path: plan
+    - name: Validate the complete plan
+      id: plan
+      run: |
+        python3 - <<'PY'
+        import json
+        import os
+        from pathlib import Path
+        plan = json.loads(Path('plan/plan.json').read_text())
+        platforms = {'linux-x86_64', 'linux-arm64', 'osx-arm64', 'windows-x86_64', 'windows-arm64'}
+        assert set(plan['platforms']) == platforms
+        assert {row['platform'] for row in plan['matrix']} == platforms
+        assert set(plan['python_versions']) == {'3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14'}
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            print('plan=' + json.dumps(plan), file=out)
+            print('matrix=' + json.dumps(plan['matrix']), file=out)
+        PY
+
+  npm:
+    needs: prepare
+    uses: ./.github/workflows/recover-v041-npm.yml
+    with:
+      version: v0.4.1
+      matrix: ${{ needs.prepare.outputs.matrix }}
+    secrets:
+      registry_token: ${{ secrets.NPM_TOKEN }}
+
+  rust:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: v0.4.1
+      RUST_TOOLCHAIN: '1.85.0'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-rust
+        ref: b557b5da05d462ecf9d98197e521f00558af1074
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Test and package the frozen Rust SDK
+      run: |
+        set -euo pipefail
+        python3 scripts/set-release-version.py "$RELEASE_TAG"
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+        cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" run --locked --example basic
+        cargo "+$RUST_TOOLCHAIN" run --locked --example petgraph
+        cargo "+$RUST_TOOLCHAIN" package --allow-dirty --locked
+    - name: Publish or verify the identical crate
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      run: python3 scripts/publish_release.py "$RELEASE_TAG" --toolchain "$RUST_TOOLCHAIN"
+
+  mobile:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: eebdae04c77aced0fde4f54b12e3c0b98f270c89
+        path: dart-sdk
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: 4cbe982dbdce73120c5354b016faad980e22d5e8
+        path: core
+        persist-credentials: false
+    - name: Download the verified mobile archive
+      uses: actions/download-artifact@v4
+      with:
+        repository: neug-ai/neug-dart
+        run-id: 51009221266
+        name: mobile-sdk-51009221266
+        github-token: ${{ github.token }}
+        path: core/build/mobile-dist
+    - name: Validate the original mobile package
+      working-directory: core
+      env:
+        NEUG_ROOT: ${{ github.workspace }}/core
+      run: python3 ../dart-sdk/tool/package_mobile.py verify
+    - name: Upload only missing assets, refusing conflicting existing content
+      working-directory: core/build/mobile-dist
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        archive=neug-dart-sdk-0.4.1-mobile.tar.gz
+        sha256sum -c "$archive.sha256"
+        assets=$(gh release view v0.4.1 --repo alibaba/neug --json assets --jq '.assets[].name')
+        for asset in "$archive" "$archive.sha256"; do
+          if grep -Fxq "$asset" <<< "$assets"; then
+            gh release download v0.4.1 --repo alibaba/neug --pattern "$asset" --dir "$RUNNER_TEMP/existing"
+            cmp "$asset" "$RUNNER_TEMP/existing/$asset"
+          else
+            gh release upload v0.4.1 "$asset" --repo alibaba/neug
+          fi
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://github.com/alibaba/neug/releases/download/v0.4.1/$asset" -o "$RUNNER_TEMP/$asset"
+          cmp "$asset" "$RUNNER_TEMP/$asset"
+        done
+
+  verify_published:
+    needs: [prepare, npm, rust, mobile]
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: v0.4.1
+      plan: ${{ needs.prepare.outputs.plan }}
+      verify_crate: true
+      verify_mobile: true
+
+  complete:
+    if: always()
+    needs: [prepare, npm, rust, mobile, verify_published]
+    runs-on: ubuntu-22.04
+    steps:
+    - env:
+        RESULTS: ${{ toJSON(needs) }}
+      run: |
+        python3 - <<'PY'
+        import json
+        import os
+        results = json.loads(os.environ['RESULTS'])
+        assert all(job['result'] == 'success' for job in results.values()), results
+        PY

@@ -32,3 +32,41 @@ For manual post-publish verification, enable `verify_crate` and `verify_mobile`
 for releases starting at v0.4.1. They default off to allow verification of older
 releases that did not publish these SDKs. Mobile structural validation does not
 replace the Android/iOS runtime smoke tests required by the Dart dry-run.
+
+## One-time v0.4.1 SDK publication recovery
+
+The original v0.4.1 release reused its successful package dry-run, but skipped
+the npm, Rust and mobile SDK publication jobs and final verification. Rerunning
+that frozen Release does not load workflow fixes from main. Do not move its tag
+or repeat successful wheel, Java, extension or C SDK publication.
+
+After explicit human authorization, use the one-time recovery entry point from
+the merged recovery workflow revision:
+
+```sh
+gh workflow run recover-v041.yml --repo alibaba/neug --ref main -f publish=true
+```
+
+The entry point validates the public core tag, all three SDK tags, and the
+successful original core and Dart dry-runs. It uses the full original plan,
+the frozen SDK commits and published C SDKs. The npm recovery workflow is a
+local port of the pinned SDK workflow because its release-event-only guard
+cannot be used from a manual recovery run. It retains the platform build,
+addon tests and installed-package/extension tests on Node 20, 22 and 24.
+Its only build adjustments are Bash 3.2-compatible empty-array expansion and
+an isolated npm packaging cache.
+
+Rust retains the pinned workflow's tests, examples and package validation. The
+mobile job validates and uploads the exact archive from successful Dart run
+51009221266, refusing to replace conflicting existing assets. The artifact must
+still be within its seven-day retention period. Dart distribution here means
+the mobile SDK archive on the core GitHub Release; it does not publish to
+pub.dev (`publish_to: none` in the pinned package).
+
+Only missing SDK publications are attempted. Existing npm/crate versions are
+accepted only when their publication scripts confirm identical content. The
+final published-package verification enables both Rust consumers and mobile
+verification; the completion gate rejects any skipped or unsuccessful job.
+Any further retry, publication or upload still requires explicit authorization.
+Keep the one-time workflow pinned to v0.4.1; do not repurpose it for later
+versions or update SDK pins without a new release validation plan.
