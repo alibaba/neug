@@ -152,6 +152,8 @@ runs:
       p.cpu = [process.arch];
       fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
       JS
+      # Container tests use an unprivileged user; do not reuse their HOME cache.
+      export npm_config_cache="$(mktemp -d "$RUNNER_TEMP/neug-npm-pack-cache.XXXXXX")"
       npm pack
 
   - name: Validate npm Package
@@ -164,6 +166,7 @@ runs:
       set -euo pipefail
       test_dir=$(mktemp -d "$RUNNER_TEMP/neug-npm-validate.XXXXXX")
       cd "$test_dir"
+      export npm_config_cache="$(mktemp -d "$RUNNER_TEMP/neug-npm-validate-cache.XXXXXX")"
       npm install "$GITHUB_WORKSPACE/tools/nodejs_bind/neug-ai-${ARTIFACT_PLATFORM}-"*.tgz
       node <<'JS'
       const fs = require('fs');
