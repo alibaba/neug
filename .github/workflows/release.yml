@@ -356,6 +356,11 @@ jobs:
 
   publish_npm:
     needs: [ci-plan, publish_c_api, publish_full_sdk, publish_extension]
+    if: >-
+      !cancelled() && needs.ci-plan.result == 'success' &&
+      needs.publish_c_api.result == 'success' &&
+      needs.publish_full_sdk.result == 'success' &&
+      needs.publish_extension.result == 'success'
     uses: neug-ai/neug-nodejs/.github/workflows/release.yml@0160a1aafbaf2f730605128eaaf3f44c7a23ed2b
     with:
       version: ${{ github.event.release.tag_name }}
@@ -365,6 +370,10 @@ jobs:
 
   publish_dart:
     needs: [publish_c_api, publish_full_sdk, publish_extension]
+    if: >-
+      !cancelled() && needs.publish_c_api.result == 'success' &&
+      needs.publish_full_sdk.result == 'success' &&
+      needs.publish_extension.result == 'success'
     permissions:
       contents: write
     uses: neug-ai/neug-dart/.github/workflows/release.yml@eebdae04c77aced0fde4f54b12e3c0b98f270c89
@@ -373,6 +382,10 @@ jobs:
 
   publish_crate:
     needs: [publish_c_api, publish_full_sdk, publish_extension]
+    if: >-
+      !cancelled() && needs.publish_c_api.result == 'success' &&
+      needs.publish_full_sdk.result == 'success' &&
+      needs.publish_extension.result == 'success'
     uses: neug-ai/neug-rust/.github/workflows/release.yml@b557b5da05d462ecf9d98197e521f00558af1074
     with:
       version: ${{ github.event.release.tag_name }}
@@ -419,12 +432,26 @@ jobs:
     steps:
 
     - name: Summarize Results
+      id: summary
       shell: bash
       env:
         RESULTS: ${{ toJSON(needs) }}
       run: |
         set -euo pipefail
         printf '## CI result\n```json\n%s\n```\n' "$RESULTS" >> "$GITHUB_STEP_SUMMARY"
+        python3 - <<'PY'
+        import json
+        import os
+        results = json.loads(os.environ['RESULTS'])
+        incomplete = {
+            job: data['result'] for job, data in results.items()
+            if data['result'] not in (
+                ('success', 'skipped') if job == 'package' else ('success',)
+            )
+        }
+        if incomplete:
+            raise SystemExit(f'Release incomplete: {incomplete}')
+        PY
 
     - name: Send DingTalk notification
       if: always() && github.repository == 'alibaba/neug'
@@ -449,15 +476,10 @@ jobs:
         STATUS_DART="${{ needs.publish_dart.result }}"
         STATUS_CRATE="${{ needs.publish_crate.result }}"
         STATUS_VERIFY="${{ needs.verify_published.result }}"
-        # A release passes unless a stage actually failed or was cancelled; a
-        # legitimately skipped stage (e.g. package when reusing dry-run
-        # artifacts) must not be reported as a failure. Check the setup jobs
-        # as well so a failure there propagates to the release status.
-        STATUSES=" $STATUS_VERSION $STATUS_PLAN $STATUS_PACKAGE $STATUS_WHEEL $STATUS_NPM $STATUS_EXTENSION $STATUS_JAVA $STATUS_C_API $STATUS_FULL_SDK $STATUS_DART $STATUS_CRATE $STATUS_VERIFY "
-        if [[ "$STATUSES" == *" failure "* || "$STATUSES" == *" cancelled "* ]]; then
-          TITLE="[Release Report] NeuG $TAG Failed"
-        else
+        if [[ "${{ steps.summary.outcome }}" == success ]]; then
           TITLE="[Release Report] NeuG $TAG Passed"
+        else
+          TITLE="[Release Report] NeuG $TAG Failed"
         fi
         RESP=$(curl -s -X POST "$WEBHOOK_URL" \
           -H 'Content-Type: application/json' \
