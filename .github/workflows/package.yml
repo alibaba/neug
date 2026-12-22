@@ -640,9 +640,12 @@ jobs:
       shell: pwsh
       run: |
         # Git Bash prepends /usr/bin, whose link.exe is not the MSVC linker.
-        $linker = (Get-Command link.exe -CommandType Application).Source
-        if (!$env:VCToolsInstallDir -or $linker -notlike "$env:VCToolsInstallDir*") {
-          throw "Expected the MSVC linker, got $linker"
+        if (!$env:VCToolsInstallDir) { throw 'MSVC developer environment is not initialized' }
+        $linker = Get-Command link.exe -CommandType Application -All |
+          Where-Object { $_.Source -like "$env:VCToolsInstallDir*" } |
+          Select-Object -First 1 -ExpandProperty Source
+        if (!$linker) {
+          throw 'No MSVC linker found in the developer environment'
         }
         $target = if ('${{ matrix.arch }}' -eq 'arm64') { 'AARCH64' } else { 'X86_64' }
         "CARGO_TARGET_${target}_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
