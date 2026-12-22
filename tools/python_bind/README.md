@@ -141,7 +141,7 @@ neug-cli --version
 This should display:
 
 ```
-neug-cli, version 0.4.0
+neug-cli, version 0.4.1
 ```
 
 ### Usage
