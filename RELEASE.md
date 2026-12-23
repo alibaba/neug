@@ -32,3 +32,37 @@ For manual post-publish verification, enable `verify_crate` and `verify_mobile`
 for releases starting at v0.4.1. They default off to allow verification of older
 releases that did not publish these SDKs. Mobile structural validation does not
 replace the Android/iOS runtime smoke tests required by the Dart dry-run.
+
+## Recover missing SDK publications
+
+The existing `release.yml` also accepts a manual dispatch for an already public
+release. Obtain explicit publication authorization first, then run from the
+reviewed main revision containing the recovery entry point:
+
+```sh
+gh workflow run release.yml --repo alibaba/neug --ref main \
+  -f version=v0.4.1 -f package_run=51009191148 \
+  -f mobile_run=51009221266 -f confirm_publish=true
+```
+
+This path publishes missing npm/Rust packages and the mobile SDK archive, then
+runs full published-package verification. It never republishes wheels, Java,
+extensions or C SDKs, changes existing download URLs, or moves release tags.
+Existing npm/crate versions must have identical content; conflicting mobile
+assets are rejected rather than overwritten. Dart distribution here is one
+mobile SDK archive and its checksum on the core Release, not pub.dev.
+
+The dispatcher resolves the frozen core tag and SDK pins from that version's
+release workflow, checks the matching SDK tags and successful original dry-runs,
+and requires the original full-platform/all-Python plan. The mobile archive is
+validated against both frozen source checkouts before upload. Original artifacts
+must remain available within their retention period. The completion gate fails
+on skipped or unsuccessful recovery jobs. Further retries require fresh human
+authorization.
+
+Recovery jobs port the pinned Node.js/Rust publisher steps into the existing
+core workflow because those SDK workflow callers require a release-published
+event. The Node.js port preserves platform addon tests and installed-package
+extension tests on Node 20/22/24. Update these recovery steps deliberately if
+future SDK publisher contracts change; immutable pins remain authoritative for
+SDK source code. Name public Releases consistently as `NeuG vX.Y.Z`.

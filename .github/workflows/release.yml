@@ -1,6 +1,25 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing public version whose missing SDKs should be published (vX.Y.Z).
+        type: string
+        required: true
+      package_run:
+        description: Successful all-platform/all-Python package dry-run on that release commit.
+        type: string
+        required: true
+      mobile_run:
+        description: Successful Dart dry-run on the release-pinned SDK and core commit.
+        type: string
+        required: true
+      confirm_publish:
+        description: Authorize missing SDK publication and final verification.
+        type: boolean
+        required: true
+        default: false
   release:
     types:
       - published
@@ -12,13 +31,13 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ci-release-${{ github.ref }}
+  group: ci-release-${{ inputs.version || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   check-release-version:
     name: Check Release Version
-    if: github.repository == 'alibaba/neug'
+    if: github.repository == 'alibaba/neug' && github.event_name == 'release'
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -40,7 +59,7 @@ jobs:
   ci-plan:
     needs: check-release-version
     if: >-
-      !cancelled() &&
+      !cancelled() && github.event_name == 'release' &&
       (needs.check-release-version.result == 'success' || needs.check-release-version.result == 'skipped')
     uses: ./.github/workflows/ci-plan.yml
 
@@ -413,7 +432,7 @@ jobs:
       verify_mobile: true
 
   report:
-    if: always()
+    if: always() && github.event_name == 'release'
     needs:
       - check-release-version
       - ci-plan
@@ -498,3 +517,450 @@ jobs:
         if ! echo "$RESP" | grep -q '"errcode":0'; then
           echo "::warning::DingTalk rejected the notification: $RESP"
         fi
+
+  # Manual recovery uses frozen SDK sources; successful core publications are untouched.
+
+  recover_prepare:
+    if: github.repository == 'alibaba/neug' && github.event_name == 'workflow_dispatch' && inputs.confirm_publish
+    runs-on: ubuntu-22.04
+    outputs:
+      core: ${{ steps.source.outputs.core }}
+      node: ${{ steps.source.outputs.node }}
+      rust: ${{ steps.source.outputs.rust }}
+      dart: ${{ steps.source.outputs.dart }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Validate release and original source runs
+      id: source
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+        PACKAGE_RUN: ${{ inputs.package_run }}
+        MOBILE_RUN: ${{ inputs.mobile_run }}
+      run: |
+        python3 - <<'PY'
+        import base64
+        import json
+        import os
+        import re
+        import subprocess
+        def api(path):
+            return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
+        version = os.environ['VERSION']
+        assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', version)
+        assert all(os.environ[k].isdigit() for k in ('PACKAGE_RUN', 'MOBILE_RUN'))
+        release = api(f'repos/alibaba/neug/releases/tags/{version}')
+        assert not release['draft'] and not release['prerelease']
+        core = api(f'repos/alibaba/neug/commits/{version}')['sha']
+        encoded = api(f'repos/alibaba/neug/contents/.github/workflows/release.yml?ref={core}')['content']
+        workflow = base64.b64decode(encoded).decode()
+        pins = {}
+        for name, repo in [('node', 'neug-nodejs'), ('rust', 'neug-rust'), ('dart', 'neug-dart')]:
+            found = re.findall(r'uses: neug-ai/' + repo + r'/\.github/workflows/release.yml@([0-9a-f]{40})\b', workflow)
+            assert len(found) == 1, repo
+            pins[name] = found[0]
+            assert api(f'repos/neug-ai/{repo}/commits/{version}')['sha'] == found[0]
+        for repo, run, sha, path in (
+            ('alibaba/neug', os.environ['PACKAGE_RUN'], core, '.github/workflows/package.yml'),
+            ('neug-ai/neug-dart', os.environ['MOBILE_RUN'], pins['dart'], '.github/workflows/release.yml'),
+        ):
+            data = api(f'repos/{repo}/actions/runs/{run}')
+            assert data['status'] == 'completed' and data['conclusion'] == 'success'
+            assert data['event'] == 'workflow_dispatch' and data['head_sha'] == sha
+            assert data['path'] == path
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            for key, value in dict(core=core, **pins).items():
+                print(f'{key}={value}', file=output)
+        PY
+    - uses: actions/download-artifact@v4
+      with:
+        name: reuse-manifest-${{ inputs.package_run }}
+        run-id: ${{ inputs.package_run }}
+        github-token: ${{ github.token }}
+        path: plan
+    - name: Validate complete original plan
+      id: plan
+      run: |
+        python3 - <<'PY'
+        import json
+        import os
+        from pathlib import Path
+        plan = json.loads(Path('plan/plan.json').read_text())
+        platforms = {'linux-x86_64', 'linux-arm64', 'osx-arm64', 'windows-x86_64', 'windows-arm64'}
+        assert set(plan['platforms']) == platforms
+        assert {row['platform'] for row in plan['matrix']} == platforms
+        assert len(plan['matrix']) == len(platforms)
+        assert set(plan['python_versions']) == {'3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14'}
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('plan=' + json.dumps(plan), file=output)
+            print('matrix=' + json.dumps(plan['matrix']), file=output)
+        PY
+
+  recover_npm_package:
+    name: Package ${{ matrix.platform }}
+    needs: recover_prepare
+    runs-on: ${{ matrix.build_runner }}
+    container: ${{ matrix.node_image || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.recover_prepare.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      NEUG_TEST_EXTENSIONS: ${{ matrix.extensions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: ${{ needs.recover_prepare.outputs.node }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: alibaba/neug
+          ref: ${{ needs.recover_prepare.outputs.core }}
+          path: core
+          sparse-checkout: |
+            scripts/package_c_api.py
+            scripts/release_c_api.py
+            example_dataset/modern_graph
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.11'
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+
+      - name: Download the matching full C SDK
+        run: |
+          set -euo pipefail
+          python=python
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python=/opt/python/cp313-cp313/bin/python
+          fi
+          "$python" core/scripts/release_c_api.py download --variant full \
+            --repo alibaba/neug --version "$RELEASE_TAG" --platforms "$PLATFORM" \
+            --directory sdk-download --extract-to sdk
+          sdk_dir="$PWD/sdk/neug-c-api-${RELEASE_TAG#v}-full-$PLATFORM"
+          data_dir="$PWD/core/example_dataset/modern_graph"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            sdk_dir=$(cygpath -m "$sdk_dir")
+            data_dir=$(cygpath -m "$data_dir")
+          fi
+          echo "NEUG_C_SDK_DIR=$sdk_dir" >> "$GITHUB_ENV"
+          echo "FLEX_DATA_DIR=$data_dir" >> "$GITHUB_ENV"
+
+      - name: Configure and build the addon
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          npm ci
+          npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/generate_proto.js "$NEUG_C_SDK_DIR/proto/error.proto"
+          args=()
+          runtime=lib
+          case "$RUNNER_OS" in
+            Windows)
+              node_version=$(node -p 'process.versions.node')
+              node_arch=$(node -p 'process.arch')
+              node_dev="$PWD/node-dev"
+              mkdir -p "$node_dev"
+              url="https://nodejs.org/dist/v$node_version"
+              curl -fsSL --retry 3 "$url/node-v$node_version-headers.tar.gz" -o "$node_dev/headers.tar.gz"
+              tar -xzf "$node_dev/headers.tar.gz" -C "$node_dev" --strip-components=1
+              curl -fsSL --retry 3 "$url/win-$node_arch/node.lib" -o "$node_dev/node.lib"
+              args=(-G Ninja "-DNODE_INCLUDE_DIR=$node_dev/include/node" "-DNODE_IMPORT_LIB=$node_dev/node.lib")
+              runtime=bin
+              ;;
+          esac
+          cmake -S . -B build/addon ${args[@]+"${args[@]}"} -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/addon --config Release --parallel 2
+          stage="$PWD/build/Release/${PLATFORM//-/_}"
+          cmake --install build/addon --config Release --prefix "$stage"
+          cp -R "$NEUG_C_SDK_DIR/$runtime/." "$stage"
+
+      - name: Test the addon and local extensions
+        env:
+          NEUG_RUN_EXTENSION_TESTS: 'true'
+        run: |
+          set -euo pipefail
+          export NEUG_TEST_GRAPH_DIR="$PWD/modern-graph-db"
+          mkdir -p "$NEUG_TEST_GRAPH_DIR"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            NEUG_TEST_GRAPH_DIR=$(cygpath -m "$NEUG_TEST_GRAPH_DIR")
+          fi
+          if [[ "$RUNNER_OS" == Linux && "$(id -u)" == 0 ]]; then
+            chown neug:neug "$NEUG_TEST_GRAPH_DIR"
+            runuser -u neug -- "$(command -v node)" -e \
+              'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+            runuser -u neug -- "$(command -v node)" tests/test-shim.js
+          else
+            node -e 'require("./tests/test-shim").prepareModernGraphDataset(require("./lib").Database)'
+            npm test
+          fi
+
+      - name: Pack the tested addon
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          node scripts/pack-release.js "$PLATFORM"
+          export npm_config_cache="$(mktemp -d "$RUNNER_TEMP/neug-npm-cache.XXXXXX")"
+          npm pack --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-${{ matrix.platform }}
+          path: dist/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Restore Linux workspace ownership
+        if: always() && runner.os == 'Linux'
+        run: |
+          if [[ "$(id -u)" == 0 ]]; then
+            chown -R neug:neug "$GITHUB_WORKSPACE"
+          fi
+
+  recover_npm_entry:
+    name: Pack the npm entry package
+    needs: recover_prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: ${{ needs.recover_prepare.outputs.node }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Pack the entry tarball
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/pack-release.js
+          npm pack ./dist/entry --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-entry
+          path: dist/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  recover_npm_test:
+    name: Test installed package (${{ matrix.target.platform }}, Node ${{ matrix.node }})
+    needs: [recover_prepare, recover_npm_package, recover_npm_entry]
+    runs-on: ${{ matrix.target.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.recover_prepare.outputs.matrix) }}
+        node: ['20', '22', '24']
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.target.platform }}
+      NEUG_TEST_EXTENSIONS: ${{ matrix.target.extensions }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-${{ matrix.target.platform }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-npm-${{ inputs.version }}-entry
+          path: dist
+      - name: Install the entry and platform tarballs and load every extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir=$(mktemp -d)
+          version="${RELEASE_TAG#v}"
+          entry="$PWD/dist/neug-ai-neug-$version.tgz"
+          platform_tarball="$PWD/dist/neug-ai-$PLATFORM-$version.tgz"
+          cd "$install_dir"
+          npm install "$entry" "$platform_tarball" --no-audit --no-fund
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { Database } = require('@neug-ai/neug');
+          assert.equal(Database, require(`@neug-ai/${process.env.PLATFORM}`).Database);
+          const db = new Database({ databasePath: '', mode: 'w' });
+          const conn = db.connect();
+          try {
+            for (const extension of process.env.NEUG_TEST_EXTENSIONS.split(';').filter(Boolean)) {
+              conn.execute(`INSTALL ${extension}`).close();
+              conn.execute(`LOAD EXTENSION ${extension}`).close();
+            }
+            const result = conn.execute('RETURN 1');
+            try {
+              assert.equal(Number(result.getNext()[0]), 1);
+            } finally {
+              result.close();
+            }
+          } finally {
+            conn.close();
+            db.close();
+          }
+          JS
+
+  recover_npm_publish:
+    needs: [recover_prepare, recover_npm_test]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: neug-ai/neug-nodejs
+          ref: ${{ needs.recover_prepare.outputs.node }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sdk-npm-${{ inputs.version }}-*
+          path: dist/packages
+      - name: Validate the tested npm tarballs
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+          MATRIX: ${{ needs.recover_prepare.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          optional=()
+          mapfile -t platforms < <(jq -er '.[].platform' <<< "$MATRIX")
+          for platform in "${platforms[@]}"; do
+            platform_dir="dist/packages/sdk-npm-$RELEASE_TAG-$platform"
+            python3 scripts/validate_npm_version.py \
+              "$platform_dir/neug-ai-$platform-$version.tgz" "@neug-ai/$platform" "$version"
+            optional+=(--optional-dependency "@neug-ai/$platform")
+          done
+          python3 scripts/validate_npm_version.py \
+            "dist/packages/sdk-npm-$RELEASE_TAG-entry/neug-ai-neug-$version.tgz" \
+            '@neug-ai/neug' "$version" "${optional[@]}"
+      - name: Publish the tested npm packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-release.js dist/packages
+
+  recover_rust:
+    needs: recover_prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      RUST_TOOLCHAIN: '1.85.0'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-rust
+        ref: ${{ needs.recover_prepare.outputs.rust }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Test and package the frozen Rust SDK
+      run: |
+        set -euo pipefail
+        python3 scripts/set-release-version.py "$RELEASE_TAG"
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+        cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
+        cargo "+$RUST_TOOLCHAIN" run --locked --example basic
+        cargo "+$RUST_TOOLCHAIN" run --locked --example petgraph
+        cargo "+$RUST_TOOLCHAIN" package --allow-dirty --locked
+    - name: Publish or verify the identical crate
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      run: python3 scripts/publish_release.py "$RELEASE_TAG" --toolchain "$RUST_TOOLCHAIN"
+
+  recover_mobile:
+    needs: recover_prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: neug-ai/neug-dart
+        ref: ${{ needs.recover_prepare.outputs.dart }}
+        path: dart-sdk
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.recover_prepare.outputs.core }}
+        path: core
+        persist-credentials: false
+    - name: Download the verified mobile archive
+      uses: actions/download-artifact@v4
+      with:
+        repository: neug-ai/neug-dart
+        run-id: ${{ inputs.mobile_run }}
+        name: mobile-sdk-${{ inputs.mobile_run }}
+        github-token: ${{ github.token }}
+        path: core/build/mobile-dist
+    - name: Validate the original mobile package
+      working-directory: core
+      env:
+        NEUG_ROOT: ${{ github.workspace }}/core
+      run: python3 ../dart-sdk/tool/package_mobile.py verify
+    - name: Upload only missing assets, refusing conflicting existing content
+      working-directory: core/build/mobile-dist
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        archive="neug-dart-sdk-${VERSION#v}-mobile.tar.gz"
+        sha256sum -c "$archive.sha256"
+        assets=$(gh release view "$VERSION" --repo alibaba/neug --json assets --jq '.assets[].name')
+        for asset in "$archive" "$archive.sha256"; do
+          if grep -Fxq "$asset" <<< "$assets"; then
+            gh release download "$VERSION" --repo alibaba/neug --pattern "$asset" --dir "$RUNNER_TEMP/existing"
+            cmp "$asset" "$RUNNER_TEMP/existing/$asset"
+          else
+            gh release upload "$VERSION" "$asset" --repo alibaba/neug
+          fi
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://github.com/alibaba/neug/releases/download/$VERSION/$asset" -o "$RUNNER_TEMP/$asset"
+          cmp "$asset" "$RUNNER_TEMP/$asset"
+        done
+
+  recover_verify:
+    needs: [recover_prepare, recover_npm_publish, recover_rust, recover_mobile]
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      version: ${{ inputs.version }}
+      plan: ${{ needs.recover_prepare.outputs.plan }}
+      verify_crate: true
+      verify_mobile: true
+
+  recover_complete:
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: [recover_prepare, recover_npm_publish, recover_rust, recover_mobile, recover_verify]
+    runs-on: ubuntu-22.04
+    steps:
+    - env:
+        RESULTS: ${{ toJSON(needs) }}
+      run: |
+        python3 - <<'PY'
+        import json
+        import os
+        results = json.loads(os.environ['RESULTS'])
+        assert all(job['result'] == 'success' for job in results.values()), results
+        PY
