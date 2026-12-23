@@ -2,12 +2,12 @@
 
 **NeuG** is a high-performance, graph-native transactional database that runs embedded in your application or behind a service. It provides durable storage, explicit transactions, Cypher-native querying, and in-place graph analytics.
 
-NeuG provides a storage-index framework with HNSW vector search and BM25 full-text search. Together with NeuG's native graph structure, these capabilities make NeuG **the one data index for your agentic applications**—bringing structure, semantics, and exact keywords together over the same managed data. For questions and community support, visit the [NeuG repository](https://github.com/alibaba/neug).
+NeuG lets you traverse relationships, filter properties, find similar vectors, and rank text matches in the same graph. For questions and community support, visit the [NeuG repository](https://github.com/alibaba/neug).
 
 ## Key Capabilities
 
 - **Graph-native data management** — Store entities, relationships, and properties with durable storage, explicit transactions, checkpoints, and write-ahead logging.
-- **Unified retrieval** — Query graph structure natively and use HNSW and BM25 indexes for semantic and keyword retrieval over the same data.
+- **Unified retrieval** — Combine graph traversal with indexed property filters, vector similarity search, and full-text ranking.
 - **Cypher query and graph analytics** — Traverse and filter with Cypher, then run algorithms such as PageRank, Leiden, and shortest path without exporting the graph to another system.
 - **Embedded or service deployment** — Run NeuG in-process for low-overhead local workflows, or expose the same database as a service for concurrent applications. See the [dual-mode benchmark](../../tutorials/benchmark-neug-dual-mode) for reproducible results.
 - **Extensible and interoperable** — Add capabilities through extensions and exchange data through formats and systems such as Apache Arrow, Parquet, S3, and OSS.
@@ -19,12 +19,14 @@ NeuG provides complementary access paths over one graph:
 | | What is indexed | What it enables |
 |---|---|---|
 | **Structure** | Entities, relationships, and topology | Cypher traversal, pattern matching, and structural analysis with algorithms such as PageRank, Leiden, shortest paths, and community detection |
+| **Ranges** | Numeric, string, and temporal node properties | `RANGE` accelerates equality, membership, ordered comparisons, and string prefix searches |
+| **Literal text** | String node properties | `TEXT` accelerates substring, suffix, and prefix matching with Unicode n-grams |
 | **Semantics** | Dense vector properties | HNSW-based similarity retrieval using cosine, L2, or inner-product distance |
 | **Keywords** | Natural-language text | Full-text retrieval with BM25 ranking, phrase queries, prefix queries, and Boolean operators |
 
-Structure is native to NeuG's graph storage; graph algorithms are another way to use and analyze that structure, not a separate index. Vector and full-text retrieval are provided by storage indexes integrated with NeuG's query and transaction model.
+NeuG stores graph structure directly. The built-in RANGE and TEXT indexes and the HNSW and FTS extensions share the same [storage index lifecycle](../storage_index/index.md).
 
-All three operate over the same underlying data. Inserts, updates, and deletes maintain graph properties and their vector or full-text indexes atomically. Committed index state is persisted and recovered with the graph through checkpoints and the write-ahead log.
+Inserts, updates, and deletes maintain properties and their indexes atomically. Checkpoints and the write-ahead log recover committed changes together with the graph.
 
 > **Roadmap** — NeuG's unified indexing layer will continue to support more data types and access patterns, all over the same transactional data.
 
@@ -62,7 +64,7 @@ See [Vector Search](../../extensions/vector_search) and [Full-Text Search](../..
 
 ## Start Exploring
 
-- **[Installation](../../installation/installation)** — Set up NeuG for Python, Node.js, or C++
+- **[Installation](../../installation/installation)** — Set up NeuG for Python, Node.js, Rust, C, C++, Java, or Flutter
 - **[Getting Started](../../getting_started/getting_started)** — Create a database and run your first queries
 - **[Vector Search](../../extensions/vector_search)** — Store vectors and build HNSW indexes
 - **[Full-Text Search](../../extensions/fts_search)** — Build full-text indexes and run BM25-ranked queries

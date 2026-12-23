@@ -77,7 +77,9 @@ prefix bounds at execution time for both literals and parameters such as
 `STARTS WITH $prefix`. For example, `uri STARTS WITH 'abc'` uses
 `uri >= 'abc' AND uri < 'abd'` and retains the original predicate as a filter.
 Empty prefixes and candidate sets exceeding `scan_threshold` fall back to a
-scan. NULL prefixes match no rows. For `ENDS WITH` and `CONTAINS`, add a
+scan. A RANGE lookup with a NULL prefix matches no rows. If your prefix
+parameter can be NULL, see the [v0.4.1 node scan examples](../cypher_manual/query_clauses/where_clause.md).
+For `ENDS WITH` and `CONTAINS`, add a
 [TEXT index](#text-indexes). With RANGE alone, these predicates can still
 filter candidates selected by another indexed predicate.
 `OR` expressions are not split into separate index searches, but can filter
