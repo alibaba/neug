@@ -60,6 +60,7 @@ jobs:
     - name: Download Published C API Package
       if: inputs.release_version != ''
       env:
+        GH_TOKEN: ${{ github.token }}
         RELEASE_VERSION: ${{ inputs.release_version }}
         PACKAGE_PLATFORM: ${{ matrix.platform }}
       run: |
