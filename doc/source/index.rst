@@ -16,6 +16,7 @@ NeuG documentation
    :caption: Overview
    
    overview/introduction
+   overview/releases
 
 .. toctree::
    :maxdepth: 1

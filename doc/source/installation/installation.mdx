@@ -2,6 +2,8 @@
 
 Choose a language and operating system. If separate packages are listed, use the command for your CPU architecture.
 
+For Flutter apps on Android and iOS, follow the [Dart SDK guide](../reference/dart_api/index.md) to install the prebuilt mobile package.
+
 <style>{`
 [data-install-controls] { display: none; }
 
@@ -95,7 +97,7 @@ Choose a language and operating system. If separate packages are listed, use the
     object-fit: contain;
   }
 
-  :is(.dark, [data-theme="dark"]) :is([data-option-icon="macos"], [data-option-icon="linux"]) img {
+  :is(.dark, [data-theme="dark"]) :is([data-option-icon="macos"], [data-option-icon="linux"], [data-option-icon="rust"]) img {
     filter: invert(1);
   }
 
@@ -172,7 +174,7 @@ Choose a language and operating system. If separate packages are listed, use the
         </label>
         <label>
           <input type="radio" name="language" value="rust" />
-          <span data-install-option="">Rust</span>
+          <span data-install-option=""><span data-option-icon="rust" aria-hidden="true"><img src="../images/install-icons.svg#rust" alt="" /></span>Rust</span>
         </label>
         <label>
           <input type="radio" name="language" value="c" />
@@ -261,8 +263,8 @@ Requires Rust 1.85 or later. The first Cargo build downloads the matching NeuG L
 <p data-install-arch="">Apple silicon (ARM64)</p>
 
 ```sh copy
-archive=neug-c-api-0.4.0-lite-osx-arm64.tar.gz
-curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
+archive=neug-c-api-0.4.1-lite-osx-arm64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.1/$archive" && tar -xzf "$archive"
 ```
 
 </div>
@@ -273,15 +275,15 @@ curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" &&
 <p data-install-arch="">x86_64</p>
 
 ```sh copy
-archive=neug-c-api-0.4.0-lite-linux-x86_64.tar.gz
-curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
+archive=neug-c-api-0.4.1-lite-linux-x86_64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.1/$archive" && tar -xzf "$archive"
 ```
 
 <p data-install-arch="">ARM64</p>
 
 ```sh copy
-archive=neug-c-api-0.4.0-lite-linux-arm64.tar.gz
-curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" && tar -xzf "$archive"
+archive=neug-c-api-0.4.1-lite-linux-arm64.tar.gz
+curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.1/$archive" && tar -xzf "$archive"
 ```
 
 </div>
@@ -292,16 +294,16 @@ curl -fLO "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" &&
 <p data-install-arch="">x86_64</p>
 
 ```powershell copy
-$archive = 'neug-c-api-0.4.0-lite-windows-x86_64.tar.gz'
-Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" -OutFile $archive
+$archive = 'neug-c-api-0.4.1-lite-windows-x86_64.tar.gz'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.1/$archive" -OutFile $archive
 tar -xzf $archive
 ```
 
 <p data-install-arch="">ARM64</p>
 
 ```powershell copy
-$archive = 'neug-c-api-0.4.0-lite-windows-arm64.tar.gz'
-Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.0/$archive" -OutFile $archive
+$archive = 'neug-c-api-0.4.1-lite-windows-arm64.tar.gz'
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/alibaba/neug/releases/download/v0.4.1/$archive" -OutFile $archive
 tar -xzf $archive
 ```
 
@@ -346,7 +348,7 @@ Add the dependency to `pom.xml` to connect to a running NeuG server.
 <dependency>
   <groupId>com.alibaba.neug</groupId>
   <artifactId>neug-java-driver</artifactId>
-  <version>0.4.0</version>
+  <version>0.4.1</version>
 </dependency>
 ```
 

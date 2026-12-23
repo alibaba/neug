@@ -4,6 +4,10 @@ The WHERE clause is used to further filter the results produced by previous quer
 
 ## Filter by Properties
 
+NeuG can use [RANGE and TEXT indexes](../../storage_index/index.md) to narrow the search. When scanning nodes, it can evaluate simple comparisons such as `n.age >= $min` and string predicates such as `n.name STARTS WITH $prefix` directly. This optimization does not cover every compound expression.
+
+> **Known limitation in v0.4.1** — A `NULL` parameter on this optimized scan path can produce incorrect matches or a string evaluation error. Check for missing values before executing the query. If a missing value means the filter is optional, omit that predicate instead of binding `NULL`.
+
 In the previous chapter, we introduced how to restrict node and relationship property key-value pairs through expressions like `(a:Person {name: 'marko'})`. Here we further supplement how to express the same effect through the WHERE clause.
 
 ### Filter by Node Properties

@@ -15,7 +15,7 @@ For Flutter apps on Android and iOS, follow the [Dart SDK mobile quickstart](../
 
 ## Quick start
 
-Download the package for your operating system and CPU architecture from [Installation](https://neug.io/docs/installation/installation/). NeuG Lite includes the embedded engine, C header, and shared library. The [package README](https://github.com/alibaba/neug/blob/main/examples/c/README.md) covers archive checksums and system requirements.
+Download the package for your operating system and CPU architecture from [Installation](../../installation/installation.mdx). NeuG Lite includes the embedded engine, C header, and shared library. The [package README](https://github.com/alibaba/neug/blob/main/examples/c/README.md) covers archive checksums and system requirements.
 
 ### Link NeuG Lite
 
@@ -126,4 +126,4 @@ Call `neug_init_logging(verbose, &error)` before opening a database to configure
 
 `neug_version()` returns the product version of the loaded library as a NUL-terminated string. `NEUG_C_API_VERSION` in the header identifies the C ABI. Within an ABI version, existing signatures, constants, and public struct layouts remain stable. A newly added function still requires a library release that exports it. For FFI bindings, use the types and layouts in the [public header](https://github.com/alibaba/neug/blob/main/include/neug/c/neug.h) from the same release as the library.
 
-The extended functions for configuration, logging, access modes, schema, and result formatting were added after v0.4.0. Use a source build or a later package that exports those functions.
+Use the v0.4.1 SDK or later for configuration, logging, explicit access modes, schema access, result metadata, formatting, and `PROFILE` metrics. The v0.4.0 library lacks these extensions.
