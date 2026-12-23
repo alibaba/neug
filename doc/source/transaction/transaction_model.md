@@ -120,6 +120,10 @@ interleaved writes as one checkpoint. `LOAD FROM`, `COPY ... TO`, and `COPY TEMP
 do not use this persistent publication path because they do not commit durable
 graph state.
 
+When finalizing a persistent `COPY ... FROM`, NeuG skips compaction of an
+edge table's compressed sparse row (CSR) data if it needs no cleanup or
+sorting. Tables with a neighbor sort key still undergo compaction and sorting.
+
 ## On-disk layout
 
 A persistent database uses one manifest selector, immutable objects shared by
@@ -151,7 +155,8 @@ timestamp. A full checkpoint resets the transaction timeline and uses
 Checkpoint objects are immutable and may be referenced by more than one
 manifest. Runtime workspaces are not checkpoint data. Each database open owns
 one `runtime/open-<id>/` directory and removes only its own unpinned workspace
-when it closes.
+when it closes. After `fork()`, NeuG reseeds the child's UUID generator so
+that processes opening the database read-only use separate workspaces.
 
 Do not edit `CURRENT` while a process is using the database. Selecting another
 manifest is an offline recovery operation: stop every process, back up

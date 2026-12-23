@@ -2,7 +2,7 @@
 
 **NeuG** is a high-performance, graph-native transactional database that runs embedded in your application or behind a service. It provides durable storage, explicit transactions, Cypher-native querying, and in-place graph analytics.
 
-NeuG lets you traverse relationships, filter properties, find similar vectors, and rank text matches in the same graph. See the [release notes](releases.md) for recent changes or visit the [NeuG repository](https://github.com/alibaba/neug) for community support.
+NeuG lets you traverse relationships, filter properties, find similar vectors, and rank text matches in the same graph. For questions and community support, visit the [NeuG repository](https://github.com/alibaba/neug).
 
 ## Key Capabilities
 

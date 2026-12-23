@@ -6,7 +6,9 @@ The WHERE clause is used to further filter the results produced by previous quer
 
 NeuG can use [RANGE and TEXT indexes](../../storage_index/index.md) to narrow the search. When scanning nodes, it can evaluate simple comparisons such as `n.age >= $min` and string predicates such as `n.name STARTS WITH $prefix` directly. This optimization does not cover every compound expression.
 
-> **Known limitation in v0.4.1** — A `NULL` parameter on this optimized scan path can produce incorrect matches or a string evaluation error. Check for missing values before executing the query. If a missing value means the filter is optional, omit that predicate instead of binding `NULL`.
+> **Passing `NULL` to a filter in v0.4.1** — Suppose `n.cost` is a `DOUBLE`. If you pass `NULL` as `$min`, the comparison in `WHERE n.cost >= $min` evaluates to `NULL`, so no rows should pass the filter. An optimized node scan may incorrectly return rows. A `NULL` prefix in `WHERE n.name STARTS WITH $prefix` may raise an error.
+>
+> Handle a missing minimum in your application. If you expect no matches, return an empty result without running the query. If you want all prices, leave out the price filter.
 
 In the previous chapter, we introduced how to restrict node and relationship property key-value pairs through expressions like `(a:Person {name: 'marko'})`. Here we further supplement how to express the same effect through the WHERE clause.
 
