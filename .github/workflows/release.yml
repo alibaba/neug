@@ -612,7 +612,7 @@ jobs:
         shell: bash
     env:
       RELEASE_TAG: ${{ inputs.version }}
-      PLATFORM: ${{ matrix.platform }}
+      NEUG_SDK_PLATFORM: ${{ matrix.platform }}
       NEUG_TEST_EXTENSIONS: ${{ matrix.extensions }}
     steps:
       - uses: actions/checkout@v4
@@ -651,9 +651,9 @@ jobs:
             python=/opt/python/cp313-cp313/bin/python
           fi
           "$python" core/scripts/release_c_api.py download --variant full \
-            --repo alibaba/neug --version "$RELEASE_TAG" --platforms "$PLATFORM" \
+            --repo alibaba/neug --version "$RELEASE_TAG" --platforms "$NEUG_SDK_PLATFORM" \
             --directory sdk-download --extract-to sdk
-          sdk_dir="$PWD/sdk/neug-c-api-${RELEASE_TAG#v}-full-$PLATFORM"
+          sdk_dir="$PWD/sdk/neug-c-api-${RELEASE_TAG#v}-full-$NEUG_SDK_PLATFORM"
           data_dir="$PWD/core/example_dataset/modern_graph"
           if [[ "$RUNNER_OS" == Windows ]]; then
             sdk_dir=$(cygpath -m "$sdk_dir")
@@ -688,7 +688,7 @@ jobs:
           esac
           cmake -S . -B build/addon ${args[@]+"${args[@]}"} -DNEUG_C_SDK_DIR="$NEUG_C_SDK_DIR" -DCMAKE_BUILD_TYPE=Release
           cmake --build build/addon --config Release --parallel 2
-          stage="$PWD/build/Release/${PLATFORM//-/_}"
+          stage="$PWD/build/Release/${NEUG_SDK_PLATFORM//-/_}"
           cmake --install build/addon --config Release --prefix "$stage"
           cp -R "$NEUG_C_SDK_DIR/$runtime/." "$stage"
 
@@ -716,7 +716,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          node scripts/pack-release.js "$PLATFORM"
+          node scripts/pack-release.js "$NEUG_SDK_PLATFORM"
           export npm_config_cache="$(mktemp -d "$RUNNER_TEMP/neug-npm-cache.XXXXXX")"
           npm pack --pack-destination dist
       - uses: actions/upload-artifact@v4
@@ -772,7 +772,7 @@ jobs:
         node: ['20', '22', '24']
     env:
       RELEASE_TAG: ${{ inputs.version }}
-      PLATFORM: ${{ matrix.target.platform }}
+      NEUG_SDK_PLATFORM: ${{ matrix.target.platform }}
       NEUG_TEST_EXTENSIONS: ${{ matrix.target.extensions }}
     steps:
       - uses: actions/setup-node@v4
@@ -793,13 +793,13 @@ jobs:
           install_dir=$(mktemp -d)
           version="${RELEASE_TAG#v}"
           entry="$PWD/dist/neug-ai-neug-$version.tgz"
-          platform_tarball="$PWD/dist/neug-ai-$PLATFORM-$version.tgz"
+          platform_tarball="$PWD/dist/neug-ai-$NEUG_SDK_PLATFORM-$version.tgz"
           cd "$install_dir"
           npm install "$entry" "$platform_tarball" --no-audit --no-fund
           node <<'JS'
           const assert = require('node:assert/strict');
           const { Database } = require('@neug-ai/neug');
-          assert.equal(Database, require(`@neug-ai/${process.env.PLATFORM}`).Database);
+          assert.equal(Database, require(`@neug-ai/${process.env.NEUG_SDK_PLATFORM}`).Database);
           const db = new Database({ databasePath: '', mode: 'w' });
           const conn = db.connect();
           try {
