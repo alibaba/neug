@@ -3,13 +3,16 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 try:
@@ -166,9 +169,66 @@ def public_release(repo, version):
         else "tags/" + urllib.parse.quote(version, safe="")
     )
     url = f"https://api.github.com/repos/{repo}/releases/{endpoint}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "neug-release-downloader",
+        },
+    )
+    token = (
+        os.environ.get("GH_TOKEN", "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+    )
+    if token:
+        # Do not forward credentials if GitHub redirects this request.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            return json.load(response)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                limited = error.code == 429 or (
+                    error.code == 403
+                    and (
+                        error.headers.get("X-RateLimit-Remaining") == "0"
+                        or error.headers.get("Retry-After") is not None
+                        or "rate limit" in str(error.reason).lower()
+                    )
+                )
+                if not limited:
+                    raise
+                delay = 60
+                try:
+                    if error.headers.get("Retry-After") is not None:
+                        retry_after = error.headers["Retry-After"]
+                        try:
+                            delay = max(0, float(retry_after))
+                        except ValueError:
+                            delay = max(
+                                0,
+                                parsedate_to_datetime(retry_after).timestamp()
+                                - time.time(),
+                            )
+                    elif error.headers.get("X-RateLimit-Reset") is not None:
+                        delay = (
+                            max(
+                                0,
+                                float(error.headers["X-RateLimit-Reset"]) - time.time(),
+                            )
+                            + 1
+                        )
+                except (ValueError, TypeError, OverflowError):
+                    pass
+                error.close()
+                if attempt == 2 or not 0 <= delay <= 60:
+                    raise RuntimeError(
+                        "GitHub API rate limit exceeded while resolving the release. "
+                        "Set GH_TOKEN or GITHUB_TOKEN for authenticated metadata "
+                        "requests, or try again after the rate limit resets."
+                    ) from error
+                time.sleep(delay)
     except urllib.error.HTTPError as error:
         if error.code == 404 and version != "latest" and not version.startswith("v"):
             return public_release(repo, "v" + version_number(version))

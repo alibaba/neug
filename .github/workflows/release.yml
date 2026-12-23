@@ -644,6 +644,8 @@ jobs:
           arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
 
       - name: Download the matching full C SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python=python

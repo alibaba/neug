@@ -229,6 +229,7 @@ jobs:
         arch: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
     - name: Download Published Full SDK
       env:
+        GH_TOKEN: ${{ github.token }}
         SDK_PLATFORM: ${{ matrix.platform }}
       run: |
         python scripts/release_c_api.py download --variant full \

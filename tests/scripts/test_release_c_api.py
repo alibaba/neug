@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import os
 import shutil
 import tarfile
 import tempfile
@@ -284,9 +285,14 @@ class ReleaseChecks(unittest.TestCase):
         metadata = {"tag_name": "v1.2.3", "assets": assets}
 
         def response(url, **kwargs):
+            if isinstance(url, release.urllib.request.Request):
+                self.assertEqual(url.get_header("Authorization"), "Bearer test-secret")
+                return io.BytesIO(json.dumps(metadata).encode())
+            # Asset downloads must remain anonymous even with a metadata token.
+            self.assertIsInstance(url, str)
             return io.BytesIO((self.assets / url.rsplit("/", 1)[-1]).read_bytes())
 
-        with patch.object(release, "public_release", return_value=metadata):
+        with patch.dict(os.environ, {"GH_TOKEN": "test-secret"}):
             with patch.object(release.urllib.request, "urlopen", side_effect=response):
                 dest = self.root / "downloaded"
                 release.download(dest, "owner/repo", "1.2.3", self.platforms)
@@ -300,11 +306,11 @@ class ReleaseChecks(unittest.TestCase):
                     release.download(
                         self.root / "corrupt", "owner/repo", "1.2.3", self.platforms
                     )
-            metadata["assets"] = []
-            with self.assertRaisesRegex(RuntimeError, "missing C API assets"):
-                release.download(
-                    self.root / "missing", "owner/repo", "1.2.3", self.platforms
-                )
+                metadata["assets"] = []
+                with self.assertRaisesRegex(RuntimeError, "missing C API assets"):
+                    release.download(
+                        self.root / "missing", "owner/repo", "1.2.3", self.platforms
+                    )
 
     def test_public_release_version_fallback(self):
         error = urllib.error.HTTPError("url", 404, "Not Found", {}, None)
@@ -316,7 +322,7 @@ class ReleaseChecks(unittest.TestCase):
             self.assertEqual(
                 release.public_release("owner/repo", "1.2.3")["tag_name"], "v1.2.3"
             )
-            self.assertTrue(request.call_args.args[0].endswith("/tags/v1.2.3"))
+            self.assertTrue(request.call_args.args[0].full_url.endswith("/tags/v1.2.3"))
 
     def test_reuse_requires_c_api_packages_not_just_logs(self):
         names = ["java-publication-123"]
@@ -343,6 +349,89 @@ class ReleaseChecks(unittest.TestCase):
         self.assertTrue(
             resolve_reuse.is_complete(names, self.platforms, True, self.platforms)
         )
+
+
+class ReleaseMetadataChecks(unittest.TestCase):
+    def test_optional_authentication_and_redirects(self):
+        for env, expected in (
+            ({}, None),
+            ({"GH_TOKEN": " gh-secret ", "GITHUB_TOKEN": "other"}, "Bearer gh-secret"),
+            (
+                {"GH_TOKEN": " ", "GITHUB_TOKEN": "github-secret"},
+                "Bearer github-secret",
+            ),
+        ):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                with patch.object(
+                    release.urllib.request, "urlopen", return_value=io.BytesIO(b"{}")
+                ) as opened:
+                    release.public_release("owner/repo", "latest")
+                request = opened.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("/releases/latest"))
+                self.assertEqual(request.get_header("Authorization"), expected)
+                redirected = (
+                    release.urllib.request.HTTPRedirectHandler().redirect_request(
+                        request, None, 302, "Found", {}, "https://example.test/redirect"
+                    )
+                )
+                self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_rate_limit_retries_honor_server_delay(self):
+        for code, headers, delay in (
+            (429, {"Retry-After": "2"}, 2),
+            (429, {"Retry-After": "Thu, 01 Jan 1970 00:01:42 GMT"}, 2),
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "104"}, 5),
+            (403, {"Retry-After": "3"}, 3),
+            (429, {"Retry-After": "invalid"}, 60),
+        ):
+            with self.subTest(code=code, headers=headers):
+                error = urllib.error.HTTPError("url", code, "Forbidden", headers, None)
+                with patch.object(
+                    release.urllib.request,
+                    "urlopen",
+                    side_effect=[error, io.BytesIO(b'{"tag_name":"v1.2.3"}')],
+                ) as opened, patch.object(release.time, "sleep") as sleep, patch.object(
+                    release.time, "time", return_value=100
+                ):
+                    self.assertEqual(
+                        release.public_release("owner/repo", "v1.2.3")["tag_name"],
+                        "v1.2.3",
+                    )
+                self.assertEqual(opened.call_count, 2)
+                sleep.assert_called_once_with(delay)
+
+    def test_rate_limit_exhaustion_and_long_reset_fail_with_guidance(self):
+        for headers, attempts in (
+            ({"Retry-After": "1"}, 3),
+            ({"Retry-After": "3600"}, 1),
+            ({"Retry-After": "Thu, 01 Jan 1970 01:00:00 GMT"}, 1),
+            ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "3700"}, 1),
+        ):
+            with self.subTest(headers=headers):
+                error = urllib.error.HTTPError("url", 403, "Forbidden", headers, None)
+                with patch.object(
+                    release.urllib.request, "urlopen", side_effect=error
+                ) as opened, patch.object(release.time, "sleep") as sleep, patch.object(
+                    release.time, "time", return_value=100
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "GH_TOKEN or GITHUB_TOKEN"
+                    ):
+                        release.public_release("owner/repo", "1.2.3")
+                self.assertEqual(opened.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+
+    def test_other_http_errors_are_not_retried_or_treated_as_tag_fallback(self):
+        for code in (401, 403, 404, 500):
+            with self.subTest(code=code):
+                error = urllib.error.HTTPError("url", code, "error", {}, None)
+                with patch.object(
+                    release.urllib.request, "urlopen", side_effect=error
+                ) as opened, patch.object(release.time, "sleep") as sleep:
+                    with self.assertRaises(urllib.error.HTTPError):
+                        release.public_release("owner/repo", "v1.2.3")
+                opened.assert_called_once()
+                sleep.assert_not_called()
 
 
 if __name__ == "__main__":
