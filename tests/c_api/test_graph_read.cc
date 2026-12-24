@@ -1,4 +1,5 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -39,6 +40,7 @@ struct Walk {
   std::vector<size_t> runs;
   size_t bundled_edges = 0;
   size_t bundled_runs = 0;
+  uint8_t complete = 0;
 
   Walk(int64_t id, uint8_t dir) : root(id), direction(dir) {}
 
@@ -54,11 +56,23 @@ struct Walk {
         break;
       nodes.push_back(node);
     }
+    C_OK(neug_graph_nodes(graph, &vertices, &error));
+    size_t seen = 0;
+    for (;;) {
+      int64_t first;
+      size_t count;
+      C_OK(neug_graph_nodes_next_range(&vertices, &first, &count, &error));
+      if (!count)
+        break;
+      ASSERT_LE(count, nodes.size() - seen);
+      for (size_t i = 0; i < count; ++i)
+        EXPECT_EQ(first + static_cast<int64_t>(i), nodes[seen++]);
+    }
+    EXPECT_EQ(seen, nodes.size());
 
     neug_edge_cursor cursor{};
     C_OK(neug_graph_edges(graph, root, direction, &cursor, &error));
     auto spans = cursor;
-    auto weighted = cursor;
     for (;;) {
       neug_graph_edge edge{};
       C_OK(neug_graph_edges_next(&cursor, &edge, &present, &error));
@@ -81,10 +95,15 @@ struct Walk {
       }
     }
     ASSERT_EQ(edges.size(), neighbors.size());
+    neug_edge_cursor weighted{};
+    neug_edge_span span{};
+    C_OK(neug_graph_open_row(graph, root, direction, &span, &weighted,
+                             &complete, &error));
+    EXPECT_EQ(span.neighbors.count, complete ? edges.size() : 0u);
     size_t index = 0;
     for (;;) {
-      neug_edge_span span{};
-      C_OK(neug_graph_edges_next_span(&weighted, &span, &error));
+      if (!complete)
+        C_OK(neug_graph_edges_next_span(&weighted, &span, &error));
       const auto& ids = span.neighbors;
       if (!ids.count)
         break;
@@ -110,6 +129,8 @@ struct Walk {
         }
         EXPECT_EQ(value, edges[index].weight);
       }
+      if (complete)
+        break;
     }
     EXPECT_EQ(index, edges.size());
     for (size_t i = 0; i < edges.size(); ++i) {
@@ -147,6 +168,7 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(out.nodes, (std::vector<int64_t>{a, b}));
   EXPECT_EQ(out.neighbors, (std::vector<int64_t>{b, b}));
   EXPECT_EQ(out.runs, (std::vector<size_t>{1, 1}));
+  EXPECT_FALSE(out.complete);
   ASSERT_EQ(out.edges.size(), 2u);
   EXPECT_EQ(out.edges[0].weight, 2024);
   EXPECT_EQ(out.edges[1].weight, 2026);
@@ -241,6 +263,7 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
                                   &empty, &error));
   EXPECT_EQ(empty.nodes.size(), 3u);
   EXPECT_TRUE(empty.edges.empty());
+  EXPECT_TRUE(empty.complete);
   Query(
       "MATCH (a:Person {id:1}), (d:Doc) CREATE (a)-[:WROTE]->(d), "
       "(a)-[:WROTE]->(d);");
@@ -249,10 +272,12 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
                                   &out, &error));
   EXPECT_EQ(out.neighbors, (std::vector<int64_t>{d, d}));
   EXPECT_EQ(out.runs, (std::vector<size_t>{2}));
+  EXPECT_TRUE(out.complete);
   Walk in(d, NEUG_INCOMING);
   C_OK(neug_connection_read_graph(connection, S("docs"), {}, {}, Walk::Read,
                                   &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
+  EXPECT_TRUE(in.complete);
 }
 
 TEST_F(CApiTest, GraphReadResumesPartiallyEvaluatedVertexMasks) {
@@ -319,6 +344,9 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
     EXPECT_EQ(Integer(Cell()), static_cast<int64_t>(expected));
     EXPECT_EQ(walk.neighbors.size(), expected);
     EXPECT_EQ(walk.bundled_edges, expected);
+    if (walk.runs.size() > 1) {
+      EXPECT_FALSE(walk.complete);
+    }
     if (expected > 1)
       EXPECT_LT(walk.bundled_runs, expected);
   };
@@ -337,6 +365,51 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
       "MATCH (:Person)-[r:KNOWS]->(:Person) "
       "WHERE r.since >= 65 AND r.since <= 192 DELETE r;");
   check(129);
+}
+
+TEST_F(CApiTest, GraphReadInterleavesNodeRangesAndSingleIdsAcrossHoles) {
+  Contacts();
+  Query("CREATE (:Person {id:3});");
+  Query("CREATE (:Person {id:4});");
+  Query("CREATE (:Person {id:5});");
+  Query("MATCH (n:Person {id:3}) DELETE n;");
+  Query(
+      "CALL project_graph('links', ['Person'], {'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) RETURN id(n);");
+  std::vector<int64_t> ids;
+  for (size_t i = 0; i < 4; ++i)
+    ids.push_back(Integer(Cell(i)));
+  std::sort(ids.begin(), ids.end());
+  auto read = [](const neug_graph_view* g, void* data, neug_error** err) {
+    const auto& expected = *static_cast<std::vector<int64_t>*>(data);
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(g, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    size_t count = 0;
+    int64_t first = 0;
+    status = neug_graph_nodes_next_range(&cursor, &first, &count, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(count, 2u);
+    EXPECT_EQ(first, expected[0]);
+    uint8_t present = 0;
+    status = neug_graph_nodes_next(&cursor, &first, &present, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_TRUE(present);
+    EXPECT_EQ(first, expected[2]);
+    status = neug_graph_nodes_next_range(&cursor, &first, &count, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(count, 1u);
+    EXPECT_EQ(first, expected[3]);
+    status = neug_graph_nodes_next(&cursor, &first, &present, err);
+    EXPECT_FALSE(present);
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), {}, {}, read, &ids,
+                                  &error));
 }
 
 TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
@@ -376,13 +449,17 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
     auto& state = *static_cast<ReadState*>(data);
     state.called = true;
     neug_edge_cursor cursor{};
-    auto status = neug_graph_edges(g, state.root, NEUG_OUTGOING, &cursor, err);
+    neug_edge_span span{};
+    uint8_t complete = 1;
+    auto status = neug_graph_open_row(g, state.root, NEUG_OUTGOING, &span,
+                                      &cursor, &complete, err);
+    EXPECT_FALSE(complete);
+    EXPECT_EQ(span.neighbors.count, 0u);
     EXPECT_EQ(status, NEUG_OK);
     if (status != NEUG_OK)
       return status;
     neug_graph_edge edge{};
     uint8_t present = 1;
-    neug_edge_span span{};
     EXPECT_EQ(neug_graph_edges_next_span(&cursor, &span, nullptr),
               NEUG_ERROR_TYPE);
     EXPECT_EQ(span.neighbors.count, 0u);
@@ -519,6 +596,18 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
     EXPECT_EQ(neug_graph_edges_next_span(&cursor, &weighted, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(neug_graph_edges(graph, 0, 2, &cursor, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    uint8_t complete = 1;
+    EXPECT_EQ(neug_graph_open_row(graph, 0, 2, &weighted, &cursor, &complete,
+                                  nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    EXPECT_FALSE(complete);
+    EXPECT_EQ(neug_graph_open_row(graph, -1, NEUG_OUTGOING, &weighted, &cursor,
+                                  &complete, nullptr),
+              NEUG_ERROR_INDEX);
+    int64_t first;
+    size_t count;
+    EXPECT_EQ(neug_graph_nodes_next_range(nullptr, &first, &count, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
     return neug_graph_edges(graph, -1, NEUG_OUTGOING, &cursor, err);
   };

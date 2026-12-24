@@ -21,9 +21,13 @@ static neug_status bfs(const neug_graph_view* graph, void* data,
         neug_graph_edges(graph, queue[head], NEUG_OUTGOING, &edges, error);
     if (status != NEUG_OK)
       return status;
-    neug_edge_cursor weighted = edges;
+    neug_edge_cursor weighted;
     neug_edge_span run;
-    status = neug_graph_edges_next_span(&weighted, &run, error);
+    uint8_t complete;
+    status = neug_graph_open_row(graph, queue[head], NEUG_OUTGOING, &run,
+                                 &weighted, &complete, error);
+    if (status == NEUG_OK && !complete)
+      status = neug_graph_edges_next_span(&weighted, &run, error);
     if (status != NEUG_OK)
       return status;
     if (run.neighbors.count && (run.weights || run.constant_weight != 1.0))

@@ -249,6 +249,13 @@ NEUG_C_API neug_status neug_graph_nodes_next(neug_node_cursor* cursor,
                                              int64_t* out_node,
                                              uint8_t* has_value,
                                              neug_error** out_error);
+/* Advance the same cursor over consecutive visible node IDs. The IDs are
+ * out_first + i for 0 <= i < out_count. A zero count means exhaustion.
+ * A run never crosses a label and may contain just one node. */
+NEUG_C_API neug_status neug_graph_nodes_next_range(neug_node_cursor* cursor,
+                                                   int64_t* out_first,
+                                                   size_t* out_count,
+                                                   neug_error** out_error);
 /* Returns parallel edges separately, always in their original orientation.
  * The starting node must belong to the projection. Reading an individual
  * edge with a NULL weight returns NEUG_ERROR_TYPE. */
@@ -295,6 +302,18 @@ typedef struct {
 NEUG_C_API neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
                                                   neug_edge_span* out_span,
                                                   neug_error** out_error);
+
+/* Open a row for either weighted or neighbor-only traversal. If out_complete
+ * is 1, out_span holds the entire row (possibly empty), and out_cursor is
+ * unused. Otherwise out_span is empty and out_cursor starts BEFORE the first
+ * edge, exactly as with neug_graph_edges. All outputs are required. The span
+ * has the same borrowing and decoding rules as neug_graph_edges_next_span. */
+NEUG_C_API neug_status neug_graph_open_row(const neug_graph_view* graph,
+                                           int64_t node, uint8_t direction,
+                                           neug_edge_span* out_span,
+                                           neug_edge_cursor* out_cursor,
+                                           uint8_t* out_complete,
+                                           neug_error** out_error);
 
 /* begin starts an explicit transaction; nested transactions are unsupported.
  * An engine query failure or a failed write-transaction commit leaves the

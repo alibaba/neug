@@ -196,6 +196,8 @@ struct Nodes {
   std::vector<const Relation*> outgoing;
   std::vector<const Relation*> incoming;
   std::unique_ptr<VertexPages<PredicatePage>> cache;
+  const uint64_t prefix =
+      static_cast<uint64_t>(encode_unique_vertex_id(label, 0));
 
   // Skip only records with an already evaluated false predicate. Unknown
   // positions must still be visited in order, including after an early exit.
@@ -368,6 +370,58 @@ struct EdgeCursor {
   const Relation* relation;
   NbrIterator it;
 
+  static EdgeCursor Open(const neug_graph_view* graph, int64_t node,
+                         uint8_t direction) {
+    Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
+    const auto [label, id] = decode_unique_vertex_id(node);
+    const auto& root = graph->nodes[label];
+    Require(root && (root->prefix | id) == static_cast<uint64_t>(node) &&
+                root->Contains(id),
+            "Node is outside the projection", NEUG_ERROR_INDEX);
+    return {root.get(), id, direction == NEUG_INCOMING, false, 0, nullptr, {}};
+  }
+
+  // Never advance this cursor on a miss. A degree can include tombstones
+  // and newer inserts even in a database reopened from a checkpoint.
+  bool WholeRow(neug_edge_span& span) const {
+    const auto& rules = incoming ? root->incoming : root->outgoing;
+    if (rules.empty())
+      return true;
+    if (rules.size() != 1)
+      return false;
+    const auto& rule = *rules.front();
+    const auto& other = incoming ? *rule.source : *rule.target;
+    if (!rule.filter.all || !other.filter.all ||
+        (rule.weight && !rule.weight->is_bundled()))
+      return false;
+    const auto& view = incoming ? rule.incoming : rule.outgoing;
+    const auto row = view.get_edges(id);
+    if (row.empty())
+      return true;
+    auto current = row.begin();
+    if (current.cur != row.start_ptr)
+      return false;
+    const auto* first = static_cast<const unsigned char*>(row.start_ptr);
+    const auto stride = static_cast<size_t>(row.cfg.stride);
+    size_t count = 0;
+    do {
+      if (!other.vertices.valid(*current))
+        return false;
+      ++current;
+      ++count;
+      if (current.cur != first + count * stride)
+        return false;
+    } while (current.cur != current.end);
+    span.neighbors = {first, count, stride, other.prefix};
+    span.relationship_type = rule.triplet.edge_label;
+    span.weight_type = rule.weight_type;
+    if (rule.weight)
+      span.weights = first + row.cfg.data_offset;
+    else
+      span.constant_weight = 1.0;
+    return true;
+  }
+
   static EdgeCursor Load(const neug_edge_cursor* cursor) {
     static_assert(std::is_trivially_copyable_v<EdgeCursor>);
     static_assert(sizeof(EdgeCursor) <= sizeof(neug_edge_cursor));
@@ -440,11 +494,39 @@ struct EdgeCursor {
         break;
       }
     }
-    return {
-        first, count, stride,
-        static_cast<uint64_t>(encode_unique_vertex_id(Neighbors().label, 0))};
+    return {first, count, stride, Neighbors().prefix};
   }
 };
+
+size_t NextNodes(neug_node_cursor* cursor, int64_t& value, bool batch) {
+  Require(cursor && cursor->_graph, "Invalid node cursor");
+  const auto& nodes = cursor->_graph->nodes;
+  while (cursor->_label < nodes.size()) {
+    const auto& rule = nodes[cursor->_label];
+    while (rule && cursor->_next < rule->vertices.size()) {
+      const auto candidate = rule->NextCandidate(cursor->_next);
+      if (candidate >= rule->vertices.size())
+        break;
+      const auto id = static_cast<vid_t>(candidate);
+      cursor->_next = id + 1;
+      if (rule->ContainsCached(id)) {
+        value = static_cast<int64_t>(rule->prefix | id);
+        // Never evaluate a later predicate before the caller asks for it.
+        // Limit lookahead to one vertex page for partial scans.
+        if (batch && rule->filter.all) {
+          while (cursor->_next < rule->vertices.size() &&
+                 cursor->_next - id < kSlots &&
+                 rule->vertices.valid(cursor->_next))
+            ++cursor->_next;
+        }
+        return cursor->_next - id;
+      }
+    }
+    ++cursor->_label;
+    cursor->_next = 0;
+  }
+  return 0;
+}
 
 }  // namespace
 
@@ -518,25 +600,17 @@ neug_status neug_graph_nodes_next(neug_node_cursor* cursor, int64_t* output,
   return Guard(error, [&] {
     auto& value = Output(output);
     auto& present = Output(has_value);
-    Require(cursor && cursor->_graph, "Invalid node cursor");
-    const auto& nodes = cursor->_graph->nodes;
-    while (cursor->_label < nodes.size()) {
-      const auto& rule = nodes[cursor->_label];
-      while (rule && cursor->_next < rule->vertices.size()) {
-        const auto candidate = rule->NextCandidate(cursor->_next);
-        if (candidate >= rule->vertices.size())
-          break;
-        const auto id = static_cast<vid_t>(candidate);
-        cursor->_next = id + 1;
-        if (rule->ContainsCached(id)) {
-          value = encode_unique_vertex_id(rule->label, id);
-          present = 1;
-          return;
-        }
-      }
-      ++cursor->_label;
-      cursor->_next = 0;
-    }
+    present = NextNodes(cursor, value, false) != 0;
+  });
+}
+
+neug_status neug_graph_nodes_next_range(neug_node_cursor* cursor,
+                                        int64_t* first, size_t* count,
+                                        neug_error** error) {
+  return Guard(error, [&] {
+    auto& value = Output(first);
+    auto& length = Output(count);
+    length = NextNodes(cursor, value, true);
   });
 }
 
@@ -545,15 +619,23 @@ neug_status neug_graph_edges(const neug_graph_view* graph, int64_t node,
                              neug_error** error) {
   return Guard(error, [&] {
     auto& cursor = Output(output);
-    Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
-    const auto [label, id] = decode_unique_vertex_id(node);
-    const auto& root = graph->nodes[label];
-    Require(encode_unique_vertex_id(label, id) == node && root &&
-                root->Contains(id),
-            "Node is outside the projection", NEUG_ERROR_INDEX);
-    EdgeCursor{root.get(), id, direction == NEUG_INCOMING, false, 0,
-               nullptr,    {}}
-        .Save(&cursor);
+    EdgeCursor::Open(graph, node, direction).Save(&cursor);
+  });
+}
+
+neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
+                                uint8_t direction, neug_edge_span* output,
+                                neug_edge_cursor* cursor, uint8_t* complete,
+                                neug_error** error) {
+  return Guard(error, [&] {
+    auto& span = Output(output);
+    auto& done = Output(complete);
+    Require(cursor, "Edge cursor is NULL");
+    const auto state = EdgeCursor::Open(graph, node, direction);
+    if (state.WholeRow(span))
+      done = 1;
+    else
+      state.Save(cursor);
   });
 }
 
