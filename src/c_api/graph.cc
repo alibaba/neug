@@ -648,7 +648,7 @@ neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
                                 uint8_t direction, neug_edge_span* output,
                                 neug_edge_cursor* cursor, uint8_t* complete,
                                 neug_error** error) {
-  return Guard(error, [&] {
+  const auto status = Guard(error, [&] {
     auto& span = Output(output);
     auto& done = Output(complete);
     Require(cursor, "Edge cursor is NULL");
@@ -658,6 +658,9 @@ neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
     else
       state.Save(cursor);
   });
+  if (status != NEUG_OK && cursor)
+    *cursor = {};
+  return status;
 }
 
 neug_status neug_graph_edges_next(neug_edge_cursor* cursor,
@@ -697,9 +700,11 @@ neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
                                        neug_edge_span* output,
                                        neug_error** error) {
   return Guard(error, [&] {
-    auto& span = Output(output);
+    auto& result = Output(output);
     auto state = EdgeCursor::Load(cursor);
     if (state.Seek()) {
+      // Publish only after weight decoding and all predicates succeed.
+      neug_edge_span span{};
       const auto& relation = *state.relation;
       span.relationship_type = relation.triplet.edge_label;
       if (relation.weight && relation.weight->is_bundled()) {
@@ -714,6 +719,7 @@ neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
         span.constant_weight = relation.Weight(state.it);
         span.neighbors = state.TakeRun(relation.weight.has_value());
       }
+      result = span;
     }
     state.Save(cursor);
   });

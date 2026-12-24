@@ -38,7 +38,7 @@ struct Walk {
   std::vector<int64_t> nodes, neighbors;
   std::vector<neug_graph_edge> edges;
   std::vector<size_t> runs;
-  size_t bundled_edges = 0;
+  std::vector<int64_t> bundled_weights;
   size_t bundled_runs = 0;
   uint8_t complete = 0;
 
@@ -109,7 +109,7 @@ struct Walk {
         break;
       if (span.weights) {
         ASSERT_EQ(span.weight_type, NEUG_TYPE_INT64);
-        bundled_edges += ids.count;
+        ASSERT_NE(ids.data, nullptr);
         ++bundled_runs;
       } else {
         ASSERT_EQ(span.weight_type, NEUG_TYPE_DOUBLE);
@@ -125,6 +125,7 @@ struct Walk {
         if (span.weights) {
           int64_t cost;
           std::memcpy(&cost, span.weights + i * ids.stride, sizeof(cost));
+          bundled_weights.push_back(cost);
           value = static_cast<double>(cost);
         }
         EXPECT_EQ(value, edges[index].weight);
@@ -154,7 +155,10 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   Query(
       "MATCH (a:Person {id:1}), (b:Person {id:2}), (c:Person {id:3}) "
       "CREATE (a)-[:KNOWS {since:2010}]->(b), "
-      "(a)-[:KNOWS {since:2026}]->(b), (a)-[:KNOWS {since:2025}]->(c);");
+      "(a)-[:KNOWS {since:9007199254740993}]->(b), "
+      "(a)-[:KNOWS {since:2025}]->(c);");
+  // 2^53 + 1 cannot round-trip through the scalar cursor's double.
+  const std::vector<int64_t> exact{2024, 9007199254740993LL};
   const auto params = R"({"year":2020})";
   Query(
       "CALL project_graph('adults', {'Person':'n.age >= 18'}, "
@@ -171,7 +175,7 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_FALSE(out.complete);
   ASSERT_EQ(out.edges.size(), 2u);
   EXPECT_EQ(out.edges[0].weight, 2024);
-  EXPECT_EQ(out.edges[1].weight, 2026);
+  EXPECT_EQ(out.bundled_weights, exact);
   EXPECT_EQ(out.edges[0].relationship_type, out.edges[1].relationship_type);
 
   Walk in(b, NEUG_INCOMING);
@@ -179,7 +183,7 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
                                   S("since"), Walk::Read, &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
   ASSERT_EQ(in.edges.size(), 2u);
-  EXPECT_EQ(in.edges[1].weight, 2026);
+  EXPECT_EQ(in.bundled_weights, exact);
 
   Query("MATCH (:Person)-[r:KNOWS]->(:Person) WHERE r.since=2010 DELETE r;");
   Walk after(a, NEUG_OUTGOING);
@@ -390,7 +394,7 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
     Query("MATCH (:Person {id:1})-[r:KNOWS]->(:Person) RETURN count(r);");
     EXPECT_EQ(Integer(Cell()), static_cast<int64_t>(expected));
     EXPECT_EQ(walk.neighbors.size(), expected);
-    EXPECT_EQ(walk.bundled_edges, expected);
+    EXPECT_EQ(walk.bundled_weights.size(), expected);
     if (walk.runs.size() > 1) {
       EXPECT_FALSE(walk.complete);
     }
@@ -465,7 +469,8 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
       "CREATE REL TABLE LINK(FROM Person TO Person, cost INT64, tag STRING);");
   Query(
       "MATCH (a:Person {id:1}), (b:Person {id:2}) "
-      "CREATE (a)-[:LINK {cost:1, tag:'x'}]->(b);");
+      "CREATE (a)-[:LINK {cost:1, tag:'x'}]->(b), "
+      "(a)-[:LINK {cost:2, tag:'y'}]->(b);");
   Query(
       "CALL project_graph('links', ['Person'], {'[Person,LINK,Person]':''});");
   Query("MATCH (n:Person {id:1}) RETURN id(n);");
@@ -480,7 +485,9 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
   neug_error_destroy(&error);
 
   struct NullWeightColumn : neug::LongColumn {
-    neug::Value get_any(size_t) const override {
+    neug::Value get_any(size_t index) const override {
+      if (index == 0)
+        return neug::Value::CreateValue<int64_t>(1);
       return neug::Value(neug::DataType::INT64);
     }
   };
@@ -505,11 +512,26 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
     EXPECT_EQ(status, NEUG_OK);
     if (status != NEUG_OK)
       return status;
-    neug_graph_edge edge{};
-    uint8_t present = 1;
+    status = neug_graph_edges_next_span(&cursor, &span, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(span.neighbors.count, 1u);
+    EXPECT_EQ(span.constant_weight, 1.0);
+    EXPECT_EQ(span.weight_type, NEUG_TYPE_DOUBLE);
+    // Reuse the same output. The failed read must clear every field and
+    // leave the cursor on the NULL weight for a scalar retry.
     EXPECT_EQ(neug_graph_edges_next_span(&cursor, &span, nullptr),
               NEUG_ERROR_TYPE);
+    EXPECT_EQ(span.neighbors.data, nullptr);
     EXPECT_EQ(span.neighbors.count, 0u);
+    EXPECT_EQ(span.neighbors.stride, 0u);
+    EXPECT_EQ(span.neighbors.id_prefix, 0u);
+    EXPECT_EQ(span.weights, nullptr);
+    EXPECT_EQ(span.constant_weight, 0.0);
+    EXPECT_EQ(span.weight_type, NEUG_TYPE_NULL);
+    EXPECT_EQ(span.relationship_type, 0u);
+    neug_graph_edge edge{};
+    uint8_t present = 1;
     status = neug_graph_edges_next(&cursor, &edge, &present, err);
     EXPECT_EQ(status, NEUG_ERROR_TYPE);
     EXPECT_EQ(present, 0);

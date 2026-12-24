@@ -21,38 +21,30 @@ static neug_status bfs(const neug_graph_view* graph, void* data,
         neug_graph_edges(graph, queue[head], NEUG_OUTGOING, &edges, error);
     if (status != NEUG_OK)
       return status;
-    neug_edge_cursor weighted;
+    /* Each vertex in this cycle has exactly one unit-weight edge. */
     neug_edge_span run;
-    uint8_t complete;
-    status = neug_graph_open_row(graph, queue[head], NEUG_OUTGOING, &run,
-                                 &weighted, &complete, error);
-    if (status == NEUG_OK && !complete)
-      status = neug_graph_edges_next_span(&weighted, &run, error);
+    status = neug_graph_edges_next_span(&edges, &run, error);
     if (status != NEUG_OK)
       return status;
-    if (run.neighbors.count && (run.weights || run.constant_weight != 1.0))
+    if (run.neighbors.count != 1 || !run.neighbors.data || run.weights ||
+        run.weight_type != NEUG_TYPE_DOUBLE || run.constant_weight != 1.0)
       return NEUG_ERROR_INTERNAL;
-    for (;;) {
-      neug_neighbor_span span;
-      status = neug_graph_neighbors_next_span(&edges, &span, error);
-      if (status != NEUG_OK)
-        return status;
-      if (!span.count)
-        break;
-      for (size_t i = 0; i < span.count; ++i) {
-        uint32_t local;
-        memcpy(&local, span.data + i * span.stride, sizeof(local));
-        int64_t node = (int64_t) (span.id_prefix | local);
-        size_t j = 0;
-        while (j < end && queue[j] != node)
-          ++j;
-        if (j == end) {
-          if (end == 3)
-            return NEUG_ERROR_INTERNAL;
-          queue[end++] = node;
-        }
-      }
+    uint32_t local;
+    memcpy(&local, run.neighbors.data, sizeof(local));
+    int64_t node = (int64_t) (run.neighbors.id_prefix | local);
+    size_t j = 0;
+    while (j < end && queue[j] != node)
+      ++j;
+    if (j == end) {
+      if (end == 3)
+        return NEUG_ERROR_INTERNAL;
+      queue[end++] = node;
     }
+    status = neug_graph_edges_next_span(&edges, &run, error);
+    if (status != NEUG_OK)
+      return status;
+    if (run.neighbors.count != 0)
+      return NEUG_ERROR_INTERNAL;
   }
   return end == 3 ? NEUG_OK : NEUG_ERROR_INTERNAL;
 }
