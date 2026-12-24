@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "neug/common/types/graph_types.h"
+#include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/planner/gopt_planner.h"
 #include "neug/execution/execute/plan_parser.h"
 #include "neug/execution/expression/predicates.h"
@@ -133,10 +134,6 @@ struct neug_graph_view {
         auto table = schema.get_edge_schema(src, dst, rel);
         Require(table && nodes[src] && nodes[dst],
                 "Invalid projection endpoints");
-        Require(table->oe_strategy != EdgeStrategy::kNone &&
-                    table->ie_strategy != EdgeStrategy::kNone,
-                "Graph traversal requires both CSR directions",
-                NEUG_ERROR_NOT_SUPPORTED);
         std::optional<EdgeDataAccessor> accessor;
         if (!weight.empty()) {
           Require(table->has_property(weight),
@@ -173,6 +170,25 @@ struct neug_graph_view {
 };
 
 namespace {
+
+// GDS binds a forward MATCH, which would reject incoming-only storage as a
+// compilation error. Check projected triplets first, using catalog name rules.
+void CheckDirections(const Schema& schema, const ProjectedGraphEntry& entry) {
+  const auto matches = neug::common::StringUtils::caseInsensitiveEquals;
+  for (const auto& [_, table] : schema.get_all_edge_schemas()) {
+    if (table->oe_strategy != EdgeStrategy::kNone &&
+        table->ie_strategy != EdgeStrategy::kNone)
+      continue;
+    for (const auto& edge : entry.edgeInfos) {
+      if (matches(edge.edgeLabelName, table->edge_label_name) &&
+          matches(edge.srcLabelName, table->src_label_name) &&
+          matches(edge.dstLabelName, table->dst_label_name)) {
+        throw Error(NEUG_ERROR_NOT_SUPPORTED,
+                    "Graph traversal requires both CSR directions");
+      }
+    }
+  }
+}
 
 // Copy the cursor, never the row. The public C storage requires no C++
 // construction, heap allocation or aliasing of a foreign struct.
@@ -259,6 +275,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
         connection->database->GetPlanner());
     Require(planner != nullptr, "Graph reads require the GOpt planner",
             NEUG_ERROR_NOT_SUPPORTED);
+    CheckDirections(schema, **entry);
     auto subgraph =
         planner->compileProjectedGraph(**entry, schema, tx.statistic());
     auto params = execution::parseJsonParameters(

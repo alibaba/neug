@@ -52,8 +52,10 @@ Create a named projection with Cypher, for example
 On an idle connection, `neug_connection_read_graph` binds this projection and
 runs a synchronous callback in a single read transaction. The callback can
 visit vertices and follow edges without exporting the graph. The GOpt planner
-and both CSR directions are required. Supply predicate parameters as a JSON
-object on each read, using the same parameter names as in the projection.
+and both CSR directions are required. A projected relationship missing
+either direction returns `NEUG_ERROR_NOT_SUPPORTED` before the callback.
+Supply predicate parameters as a JSON object on each read, using the same
+parameter names as in the projection.
 
 This example counts outgoing edges for a projected node. Pass the internal
 ID returned by Cypher `id(n)` or by `neug_graph_nodes_next`. The application's
@@ -100,8 +102,10 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   or `NEUG_INCOMING`. Use `neug_graph_edges_next` for individual edges in their
   stored orientation. Parallel edges are distinct. An empty weight property
   gives weight 1.0. A named weight must be numeric on every projected
-  relationship type. Weights are converted to `double`, which can round large
-  integers. A NULL weight fails the individual edge read.
+  relationship type. Missing or nonnumeric properties cause
+  `NEUG_ERROR_TYPE` before the callback. A NULL weight returns the same
+  error when reading that edge. Weights are converted to `double`, which
+  can round large integers.
 - For zero-copy neighbor access, `neug_graph_neighbors_next_span` advances the
   same cursor over a contiguous run of visible entries. It skips weight
   decoding. For each `i < span.count`, use

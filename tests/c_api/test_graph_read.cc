@@ -1,10 +1,35 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
 #include <cstring>
+#include <memory>
 #include <vector>
 
+#include "../../src/c_api/c_api_internal.h"
+#include "neug/storages/graph/property_graph.h"
 #include "test_helpers.h"
 
 namespace {
+
+// Cypher DDL creates both CSR directions, and numeric columns normalize NULL
+// to a default. Use a private graph clone for these storage-level inputs.
+// Restore the fixture's original view before the clone goes out of scope.
+class ScopedGraphView {
+ public:
+  ScopedGraphView(neug_database* db, neug::PropertyGraph& graph)
+      : pin_(db->impl->graph_snapshot_store()), view_(graph) {
+    swap(pin_.get().mutable_view(), view_);
+  }
+
+  ~ScopedGraphView() { swap(pin_.get().mutable_view(), view_); }
+
+ private:
+  neug::SnapshotGuard pin_;
+  neug::GraphView view_;
+};
+
+neug_status UnexpectedRead(const neug_graph_view*, void*, neug_error**) {
+  ADD_FAILURE() << "Unexpected graph callback";
+  return NEUG_OK;
+}
 
 struct Walk {
   int64_t root;
@@ -171,15 +196,119 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
   check(129);
 }
 
+TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
+  Contacts();
+  Query(
+      "CREATE REL TABLE LINK(FROM Person TO Person, cost INT64, tag STRING);");
+  Query(
+      "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+      "CREATE (a)-[:LINK {cost:1, tag:'x'}]->(b);");
+  Query(
+      "CALL project_graph('links', ['Person'], {'[Person,LINK,Person]':''});");
+  Query("MATCH (n:Person {id:1}) RETURN id(n);");
+  struct ReadState {
+    int64_t root;
+    bool called = false;
+  } state{Integer(Cell())};
+  EXPECT_EQ(neug_connection_read_graph(connection, S("links"), {}, S("tag"),
+                                       UnexpectedRead, nullptr, &error),
+            NEUG_ERROR_TYPE);
+  ASSERT_NE(error, nullptr);
+  neug_error_destroy(&error);
+
+  struct NullWeightColumn : neug::LongColumn {
+    neug::Value get_any(size_t) const override {
+      return neug::Value(neug::DataType::INT64);
+    }
+  };
+  auto graph = db->impl->graph().Clone();
+  const auto person = graph->schema().get_vertex_label_id("Person");
+  const auto link = graph->schema().get_edge_label_id("LINK");
+  auto* table = graph->get_edge_table(person, person, link).table();
+  table->SetColumn(table->get_column_id_by_name("cost"),
+                   std::make_unique<NullWeightColumn>());
+  ScopedGraphView view(db, *graph);
+  auto read = [](const neug_graph_view* g, void* data,
+                 neug_error** err) -> neug_status {
+    auto& state = *static_cast<ReadState*>(data);
+    state.called = true;
+    neug_edge_cursor cursor{};
+    auto status = neug_graph_edges(g, state.root, NEUG_OUTGOING, &cursor, err);
+    EXPECT_EQ(status, NEUG_OK);
+    if (status != NEUG_OK)
+      return status;
+    neug_graph_edge edge{};
+    uint8_t present = 1;
+    status = neug_graph_edges_next(&cursor, &edge, &present, err);
+    EXPECT_EQ(status, NEUG_ERROR_TYPE);
+    EXPECT_EQ(present, 0);
+    return status;
+  };
+  EXPECT_EQ(neug_connection_read_graph(connection, S("links"), {}, S("cost"),
+                                       read, &state, &error),
+            NEUG_ERROR_TYPE);
+  EXPECT_TRUE(state.called);
+  EXPECT_NE(error, nullptr);
+}
+
+TEST_F(CApiTest, GraphReadRequiresBothCsrDirections) {
+  Contacts();
+  Query("CREATE REL TABLE OTHER(FROM Person TO Person);");
+  Query(
+      "CALL project_graph('other_graph', ['Person'], "
+      "{'[Person,OTHER,Person]':''});");
+  Query("MATCH (n:Person {id:1}) RETURN id(n);");
+  const auto root = Integer(Cell());
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':''});");
+  for (bool missing_incoming : {true, false}) {
+    SCOPED_TRACE(missing_incoming);
+    auto graph = db->impl->graph().Clone();
+    auto& schema = graph->mutable_schema();
+    const auto person = schema.get_vertex_label_id("Person");
+    const auto knows = schema.get_edge_label_id("KNOWS");
+    auto edge = schema.get_edge_schema(person, person, knows);
+    (missing_incoming ? edge->ie_strategy : edge->oe_strategy) =
+        neug::EdgeStrategy::kNone;
+    ScopedGraphView view(db, *graph);
+    EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {},
+                                         UnexpectedRead, nullptr, &error),
+              NEUG_ERROR_NOT_SUPPORTED)
+        << Str(neug_error_message(error));
+    ASSERT_NE(error, nullptr);
+    neug_error_destroy(&error);
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, S("other_graph"), {}, {},
+                                    Walk::Read, &walk, &error));
+  }
+}
+
+TEST_F(CApiTest, GraphReadPropagatesCustomStatusAndReleasesConnection) {
+  Contacts();
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':''});");
+  constexpr neug_status stopped = 12345;
+  auto stop = [](const neug_graph_view*, void*, neug_error**) -> neug_status {
+    return stopped;
+  };
+  EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {}, stop,
+                                       nullptr, &error),
+            stopped);
+  EXPECT_GT(neug_error_message(error).size, 0u);
+  neug_error_destroy(&error);
+  Query("CREATE (:Person {id:3, name:'Chris', age:18});");
+  Query("MATCH (n:Person) RETURN count(n);");
+  EXPECT_EQ(Integer(Cell()), 3);
+}
+
 TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
   Contacts();
   Query(
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':''});");
-  auto never = [](const neug_graph_view*, void*, neug_error**) -> neug_status {
-    ADD_FAILURE() << "Unexpected graph callback";
-    return NEUG_OK;
-  };
+  auto never = UnexpectedRead;
   auto name = S("social");
   EXPECT_NE(neug_connection_read_graph(connection, S("missing"), {}, {}, never,
                                        nullptr, nullptr),

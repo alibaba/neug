@@ -5,6 +5,7 @@ on:
     paths:
       - 'include/neug/c/**'
       - 'src/c_api/**'
+      - 'tests/c_api/**'
       - 'NEUG_VERSION'
       - '.github/actions/checkout-rust-sdk/**'
       - '.github/workflows/Lite.yml'
@@ -135,7 +136,7 @@ jobs:
             schema_test logical_delete_test test_indexer test_mmap_container
             test_connection test_query_result test_query_result_list test_column
             test_explain_profile test_request test_execution_slot test_file_lock
-            test_plan_parser_init c_api_smoke
+            test_plan_parser_init test_c_api c_api_smoke
           )
           test_pattern=$(printf '%s|' "${cpp_tests[@]}")
           ctest --test-dir build-lite -R "^(${test_pattern%|})$" \

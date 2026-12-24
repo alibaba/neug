@@ -211,10 +211,12 @@ typedef int32_t (*neug_graph_read_callback)(const neug_graph_view* graph,
 /* Read a named project_graph projection on an idle connection. An empty
  * parameters_json means {}. An empty weight_property gives each edge weight
  * 1.0. Otherwise every projected relationship must have that numeric property.
- * Do not reuse or destroy this connection from the callback. As with a query,
- * the caller must keep the database open until this function returns.
- * A nonzero callback status terminates the read and is returned
- * to the caller. Existing embedded concurrency rules still apply. */
+ * A missing or nonnumeric property fails before the callback with
+ * NEUG_ERROR_TYPE. Missing either CSR direction fails with
+ * NEUG_ERROR_NOT_SUPPORTED. Do not reuse or destroy this connection from the
+ * callback. As with a query, the caller must keep the database open until this
+ * function returns. A nonzero callback status terminates the read and is
+ * returned to the caller. Existing embedded concurrency rules still apply. */
 NEUG_C_API neug_status neug_connection_read_graph(
     neug_connection* connection, neug_string_view projection,
     neug_string_view parameters_json, neug_string_view weight_property,
@@ -248,7 +250,8 @@ NEUG_C_API neug_status neug_graph_nodes_next(neug_node_cursor* cursor,
                                              uint8_t* has_value,
                                              neug_error** out_error);
 /* Returns parallel edges separately, always in their original orientation.
- * The starting node must belong to the projection. */
+ * The starting node must belong to the projection. Reading an individual
+ * edge with a NULL weight returns NEUG_ERROR_TYPE. */
 NEUG_C_API neug_status neug_graph_edges(const neug_graph_view* graph,
                                         int64_t node, uint8_t direction,
                                         neug_edge_cursor* out_cursor,
