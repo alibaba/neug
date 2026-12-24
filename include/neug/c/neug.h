@@ -277,6 +277,25 @@ NEUG_C_API neug_status neug_graph_neighbors_next_span(
     neug_edge_cursor* cursor, neug_neighbor_span* out_span,
     neug_error** out_error);
 
+/* Like neighbors_next_span, including its cursor and callback lifetime rules.
+ * A nonempty span contains one relationship type. If weights is non-NULL,
+ * memcpy the native numeric value from weights + i * neighbors.stride,
+ * using weight_type (NEUG_TYPE_INT32, UINT32, INT64, UINT64, FLOAT or DOUBLE).
+ * Only those bytes are readable. Otherwise use constant_weight for every
+ * entry (weight_type is NEUG_TYPE_DOUBLE). This covers unit weights and
+ * single entries read from separate property columns. A NULL property returns
+ * NEUG_ERROR_TYPE when that entry is reached. */
+typedef struct {
+  neug_neighbor_span neighbors;
+  const unsigned char* weights;
+  double constant_weight;
+  neug_type weight_type;
+  uint32_t relationship_type;
+} neug_edge_span;
+NEUG_C_API neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
+                                                  neug_edge_span* out_span,
+                                                  neug_error** out_error);
+
 /* begin starts an explicit transaction; nested transactions are unsupported.
  * An engine query failure or a failed write-transaction commit leaves the
  * transaction rollback-only: query, begin and commit cannot continue until

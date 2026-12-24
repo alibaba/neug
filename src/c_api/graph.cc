@@ -72,6 +72,25 @@ struct Nodes {
   }
 };
 
+neug_type WeightType(DataTypeId type) {
+  switch (type) {
+  case DataTypeId::kInt32:
+    return NEUG_TYPE_INT32;
+  case DataTypeId::kUInt32:
+    return NEUG_TYPE_UINT32;
+  case DataTypeId::kInt64:
+    return NEUG_TYPE_INT64;
+  case DataTypeId::kUInt64:
+    return NEUG_TYPE_UINT64;
+  case DataTypeId::kFloat:
+    return NEUG_TYPE_FLOAT;
+  case DataTypeId::kDouble:
+    return NEUG_TYPE_DOUBLE;
+  default:
+    throw Error(NEUG_ERROR_TYPE, "Expected a numeric edge weight");
+  }
+}
+
 struct Relation {
   LabelTriplet triplet;
   const Nodes* source;
@@ -80,6 +99,7 @@ struct Relation {
   CsrView incoming;
   Filter filter;
   std::optional<EdgeDataAccessor> weight;
+  neug_type weight_type;
 
   double Weight(const NbrIterator& it) const {
     if (!weight)
@@ -138,14 +158,6 @@ struct neug_graph_view {
           Require(table->has_property(weight),
                   "Edge weight property is missing", NEUG_ERROR_TYPE);
           accessor.emplace(storage.GetEdgeDataAccessor(src, dst, rel, weight));
-          switch (accessor->data_type()) {
-#define NUMERIC(id, type) case DataTypeId::id:
-            FOR_EACH_NUMERIC_DATA_TYPE(NUMERIC)
-#undef NUMERIC
-            break;
-          default:
-            throw Error(NEUG_ERROR_TYPE, "Expected a numeric edge weight");
-          }
         }
         found =
             relations
@@ -157,7 +169,9 @@ struct neug_graph_view {
                              storage.GetGenericOutgoingGraphView(src, dst, rel),
                              storage.GetGenericIncomingGraphView(dst, src, rel),
                              {},
-                             accessor})
+                             accessor,
+                             accessor ? WeightType(accessor->data_type())
+                                      : NEUG_TYPE_DOUBLE})
                 .first;
         nodes[src]->outgoing.push_back(&found->second);
         nodes[dst]->incoming.push_back(&found->second);
@@ -228,7 +242,30 @@ struct EdgeCursor {
       it = view.get_edges(id).begin();
     }
   }
+
+  // Seek has already validated the first entry. NbrIterator can skip
+  // tombstones and newer records. Stop at gaps, filters or row boundaries.
+  neug_neighbor_span TakeRun(bool single = false) {
+    static_assert(std::is_same_v<vid_t, uint32_t>);
+    const auto* first = static_cast<const unsigned char*>(it.cur);
+    const auto stride = static_cast<size_t>(it.cfg.stride);
+    size_t count = 0;
+    for (;;) {
+      ++count;
+      ++it;
+      if (single || it.cur == it.end || it.cur != first + count * stride)
+        break;
+      if (!Matches()) {
+        ++it;
+        break;
+      }
+    }
+    return {
+        first, count, stride,
+        static_cast<uint64_t>(encode_unique_vertex_id(Neighbors().label, 0))};
+  }
 };
+
 }  // namespace
 
 neug_status neug_connection_read_graph(neug_connection* connection,
@@ -360,29 +397,35 @@ neug_status neug_graph_neighbors_next_span(neug_edge_cursor* cursor,
                                            neug_neighbor_span* output,
                                            neug_error** error) {
   return Guard(error, [&] {
-    static_assert(std::is_same_v<vid_t, uint32_t>);
+    auto& span = Output(output);
+    auto state = EdgeCursor::Load(cursor);
+    if (state.Seek())
+      span = state.TakeRun();
+    state.Save(cursor);
+  });
+}
+
+neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
+                                       neug_edge_span* output,
+                                       neug_error** error) {
+  return Guard(error, [&] {
     auto& span = Output(output);
     auto state = EdgeCursor::Load(cursor);
     if (state.Seek()) {
-      auto& it = state.it;
-      const auto* first = static_cast<const unsigned char*>(it.cur);
-      const auto stride = static_cast<size_t>(it.cfg.stride);
-      size_t count = 0;
-      // NbrIterator can skip tombstones or newer records. End a run at
-      // every physical gap, rejected predicate or relation boundary.
-      for (;;) {
-        ++count;
-        ++it;
-        if (it.cur == it.end || it.cur != first + count * stride)
-          break;
-        if (!state.Matches()) {
-          ++it;
-          break;
-        }
+      const auto& relation = *state.relation;
+      span.relationship_type = relation.triplet.edge_label;
+      if (relation.weight && relation.weight->is_bundled()) {
+        span.weight_type = relation.weight_type;
+        span.weights =
+            static_cast<const unsigned char*>(state.it.get_data_ptr());
+        span.neighbors = state.TakeRun();
+      } else {
+        // Detached column indices need not be contiguous. Resolve only this
+        // entry so a later NULL cannot fail an earlier successful read.
+        span.weight_type = NEUG_TYPE_DOUBLE;
+        span.constant_weight = relation.Weight(state.it);
+        span.neighbors = state.TakeRun(relation.weight.has_value());
       }
-      span = {first, count, stride,
-              static_cast<uint64_t>(
-                  encode_unique_vertex_id(state.Neighbors().label, 0))};
     }
     state.Save(cursor);
   });

@@ -113,6 +113,15 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   from `<string.h>`. The neighbor ID is `(int64_t)(span.id_prefix | local)`.
   Only these four bytes per entry are readable. Continue until the count is
   zero, since filters and gaps can split a row into multiple spans.
+- For weighted traversal, pass a `neug_edge_span` to
+  `neug_graph_edges_next_span` on the same cursor. Read `span.neighbors`
+  as above. A zero count ends the row. Each run has one
+  `span.relationship_type`. If `span.weights` is non-null, use `memcpy` at
+  `span.weights + i * span.neighbors.stride` with the native numeric type
+  indicated by `span.weight_type`. For example, use `int64_t` for
+  `NEUG_TYPE_INT64`. Otherwise use `span.constant_weight` for the entire
+  run. This covers unit weights and single entries whose weights come
+  from separate property columns. No property column index is exposed.
 
 All views, cursors and spans expire on return from the callback. Use them
 only on the calling thread. Return a failing traversal's status with its

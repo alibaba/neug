@@ -37,6 +37,8 @@ struct Walk {
   std::vector<int64_t> nodes, neighbors;
   std::vector<neug_graph_edge> edges;
   std::vector<size_t> runs;
+  size_t bundled_edges = 0;
+  size_t bundled_runs = 0;
 
   Walk(int64_t id, uint8_t dir) : root(id), direction(dir) {}
 
@@ -56,6 +58,7 @@ struct Walk {
     neug_edge_cursor cursor{};
     C_OK(neug_graph_edges(graph, root, direction, &cursor, &error));
     auto spans = cursor;
+    auto weighted = cursor;
     for (;;) {
       neug_graph_edge edge{};
       C_OK(neug_graph_edges_next(&cursor, &edge, &present, &error));
@@ -78,6 +81,37 @@ struct Walk {
       }
     }
     ASSERT_EQ(edges.size(), neighbors.size());
+    size_t index = 0;
+    for (;;) {
+      neug_edge_span span{};
+      C_OK(neug_graph_edges_next_span(&weighted, &span, &error));
+      const auto& ids = span.neighbors;
+      if (!ids.count)
+        break;
+      if (span.weights) {
+        ASSERT_EQ(span.weight_type, NEUG_TYPE_INT64);
+        bundled_edges += ids.count;
+        ++bundled_runs;
+      } else {
+        ASSERT_EQ(span.weight_type, NEUG_TYPE_DOUBLE);
+      }
+      for (size_t i = 0; i < ids.count; ++i, ++index) {
+        ASSERT_LT(index, edges.size());
+        uint32_t local;
+        std::memcpy(&local, ids.data + i * ids.stride, sizeof(local));
+        EXPECT_EQ(static_cast<int64_t>(ids.id_prefix | local),
+                  neighbors[index]);
+        EXPECT_EQ(span.relationship_type, edges[index].relationship_type);
+        double value = span.constant_weight;
+        if (span.weights) {
+          int64_t cost;
+          std::memcpy(&cost, span.weights + i * ids.stride, sizeof(cost));
+          value = static_cast<double>(cost);
+        }
+        EXPECT_EQ(value, edges[index].weight);
+      }
+    }
+    EXPECT_EQ(index, edges.size());
     for (size_t i = 0; i < edges.size(); ++i) {
       EXPECT_EQ(edges[i].source,
                 direction == NEUG_INCOMING ? neighbors[i] : root);
@@ -178,6 +212,9 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
     Query("MATCH (:Person {id:1})-[r:KNOWS]->(:Person) RETURN count(r);");
     EXPECT_EQ(Integer(Cell()), static_cast<int64_t>(expected));
     EXPECT_EQ(walk.neighbors.size(), expected);
+    EXPECT_EQ(walk.bundled_edges, expected);
+    if (expected > 1)
+      EXPECT_LT(walk.bundled_runs, expected);
   };
   check(1);
   for (int base = 0; base < 256; base += 32) {
@@ -239,6 +276,10 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
       return status;
     neug_graph_edge edge{};
     uint8_t present = 1;
+    neug_edge_span span{};
+    EXPECT_EQ(neug_graph_edges_next_span(&cursor, &span, nullptr),
+              NEUG_ERROR_TYPE);
+    EXPECT_EQ(span.neighbors.count, 0u);
     status = neug_graph_edges_next(&cursor, &edge, &present, err);
     EXPECT_EQ(status, NEUG_ERROR_TYPE);
     EXPECT_EQ(present, 0);
@@ -367,6 +408,9 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
     neug_edge_cursor cursor{};
     neug_neighbor_span span{};
     EXPECT_EQ(neug_graph_neighbors_next_span(&cursor, &span, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    neug_edge_span weighted{};
+    EXPECT_EQ(neug_graph_edges_next_span(&cursor, &weighted, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(neug_graph_edges(graph, 0, 2, &cursor, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
