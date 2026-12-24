@@ -113,8 +113,6 @@ neug_status neug_db_is_closed(const neug_database* db, uint8_t* output,
 neug_status neug_db_close(neug_database* db, neug_error** error) {
   return Guard(error, [&] {
     Require(db && db->impl, "Database is NULL");
-    Require(db->graph_reads->load() == 0, "A graph read is active",
-            NEUG_ERROR_ILLEGAL_STATE);
     db->impl->Close();
   });
 }

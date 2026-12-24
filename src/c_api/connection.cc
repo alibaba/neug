@@ -10,7 +10,6 @@ neug_status neug_db_connect(neug_database* db, neug_connection** output,
     Require(db && db->impl, "Database is NULL");
     auto connection = std::make_unique<neug_connection>();
     connection->database = db->impl;
-    connection->graph_reads = db->graph_reads;
     connection->impl = db->impl->Connect();
     *output = connection.release();
   });

@@ -23,13 +23,9 @@ class GraphRead {
  public:
   explicit GraphRead(neug_connection& connection) : connection_(connection) {
     connection_.reading_graph = true;
-    ++*connection_.graph_reads;
   }
 
-  ~GraphRead() {
-    --*connection_.graph_reads;
-    connection_.reading_graph = false;
-  }
+  ~GraphRead() { connection_.reading_graph = false; }
 
   SnapshotReadTransaction Begin() const {
     return connection_.impl->execution_slot_->BeginSnapshotReadTransaction();

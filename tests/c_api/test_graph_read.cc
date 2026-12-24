@@ -199,19 +199,14 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
             NEUG_ERROR_ILLEGAL_STATE);
   C_OK(neug_connection_rollback(connection, &error));
 
-  struct Handles {
-    neug_database* db;
-    neug_connection* conn;
-  } handles{db, connection};
   auto fail = [](const neug_graph_view* graph, void* data,
                  neug_error** err) -> neug_status {
-    auto& h = *static_cast<Handles*>(data);
+    auto* conn = static_cast<neug_connection*>(data);
     neug_result* result = nullptr;
-    EXPECT_EQ(neug_query(h.conn, S("RETURN 1"), {}, &result, nullptr),
+    EXPECT_EQ(neug_query(conn, S("RETURN 1"), {}, &result, nullptr),
               NEUG_ERROR_ILLEGAL_STATE);
-    EXPECT_EQ(neug_connection_destroy(&h.conn, nullptr),
+    EXPECT_EQ(neug_connection_destroy(&conn, nullptr),
               NEUG_ERROR_ILLEGAL_STATE);
-    EXPECT_EQ(neug_db_close(h.db, nullptr), NEUG_ERROR_ILLEGAL_STATE);
     neug_edge_cursor cursor{};
     neug_neighbor_span span{};
     EXPECT_EQ(neug_graph_neighbors_next_span(&cursor, &span, nullptr),
@@ -220,8 +215,8 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
               NEUG_ERROR_INVALID_ARGUMENT);
     return neug_graph_edges(graph, -1, NEUG_OUTGOING, &cursor, err);
   };
-  EXPECT_EQ(neug_connection_read_graph(connection, name, {}, {}, fail, &handles,
-                                       &error),
+  EXPECT_EQ(neug_connection_read_graph(connection, name, {}, {}, fail,
+                                       connection, &error),
             NEUG_ERROR_INDEX);
   EXPECT_NE(Str(neug_error_message(error)).find("projection"),
             std::string::npos);

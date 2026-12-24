@@ -211,8 +211,9 @@ typedef int32_t (*neug_graph_read_callback)(const neug_graph_view* graph,
 /* Read a named project_graph projection on an idle connection. An empty
  * parameters_json means {}. An empty weight_property gives each edge weight
  * 1.0. Otherwise every projected relationship must have that numeric property.
- * While the callback runs, do not reuse or destroy this connection or close
- * its database. A nonzero callback status terminates the read and is returned
+ * Do not reuse or destroy this connection from the callback. As with a query,
+ * the caller must keep the database open until this function returns.
+ * A nonzero callback status terminates the read and is returned
  * to the caller. Existing embedded concurrency rules still apply. */
 NEUG_C_API neug_status neug_connection_read_graph(
     neug_connection* connection, neug_string_view projection,

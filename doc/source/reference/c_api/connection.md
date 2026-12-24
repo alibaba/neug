@@ -115,8 +115,10 @@ only on the calling thread. Return a failing traversal's status with its
 error, or return a nonzero status to stop early. Never unwind or jump across
 the callback boundary. NeuG releases the read on success and on failure.
 
-The callback cannot start another operation on its connection, destroy it
-or close its database. The usual [connection limits](database.md) apply.
+The callback cannot reuse or destroy its connection. As with `neug_query`,
+the caller must keep the database open until `neug_connection_read_graph`
+returns. This applies to the callback and all other threads.
+The usual [connection limits](database.md) apply.
 A read-write embedded database allows one connection. A long traversal
 keeps its snapshot alive and can delay memory reclamation. Start a fresh
 read to observe subsequent commits.
