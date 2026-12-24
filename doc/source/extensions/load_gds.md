@@ -49,7 +49,7 @@ CALL page_rank('social', {max_iterations: 20})
 RETURN node.fName, rank;
 ```
 
-You can also select the graph once for the query with `USE NAMESPACE`. The following call produces the same results and uses the same vertex and relationship filters as any `MATCH` in the query.
+You can also select the graph once for the query with `USE NAMESPACE`. The following call produces the same results as the explicit call above. PageRank and any `MATCH` in the query share the projection definition.
 
 ```cypher
 USE NAMESPACE social
@@ -59,6 +59,10 @@ RETURN node.fName, rank;
 ```
 
 An explicit graph name inside `USE NAMESPACE` must match the selected Namespace. A conflicting name raises a binding error. Each new query must select a Namespace or pass the graph name explicitly.
+
+> **Query parameters in predicates**
+>
+> With either calling form, GDS currently does not pass query parameters to vertex or relationship predicates in the projection. For example, `MATCH` can use `n.age >= $min_age`, but PageRank cannot read `$min_age` even when the query supplies it. Use a literal such as `n.age >= 18` for GDS. See [#1332](https://github.com/alibaba/neug/issues/1332).
 
 Namespace creation and management are shared NeuG capabilities and are not specific to the GDS extension.
 
