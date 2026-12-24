@@ -1,5 +1,6 @@
 add_neug_test(test_c_api
-    test_database.cc test_connection.cc test_result.cc test_graph.cc)
+    test_database.cc test_connection.cc test_result.cc test_graph.cc
+    test_graph_read.cc)
 
 # This source MUST remain C, not a C++ translation unit with a .c suffix.
 add_executable(c_api_smoke smoke.c)

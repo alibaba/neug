@@ -9,6 +9,43 @@ static neug_string_view text(const char* value) {
   return out;
 }
 
+/* The fixture contains three vertices. The queue doubles as the visited set.
+ * No adjacency list or raw CSR record survives the callback. */
+static neug_status bfs(const neug_graph_view* graph, void* data,
+                       neug_error** error) {
+  int64_t queue[3] = {*(const int64_t*) data};
+  size_t end = 1;
+  for (size_t head = 0; head < end; ++head) {
+    neug_edge_cursor edges;
+    neug_status status =
+        neug_graph_edges(graph, queue[head], NEUG_OUTGOING, &edges, error);
+    if (status != NEUG_OK)
+      return status;
+    for (;;) {
+      neug_neighbor_span span;
+      status = neug_graph_neighbors_next_span(&edges, &span, error);
+      if (status != NEUG_OK)
+        return status;
+      if (!span.count)
+        break;
+      for (size_t i = 0; i < span.count; ++i) {
+        uint32_t local;
+        memcpy(&local, span.data + i * span.stride, sizeof(local));
+        int64_t node = (int64_t) (span.id_prefix | local);
+        size_t j = 0;
+        while (j < end && queue[j] != node)
+          ++j;
+        if (j == end) {
+          if (end == 3)
+            return NEUG_ERROR_INTERNAL;
+          queue[end++] = node;
+        }
+      }
+    }
+  }
+  return end == 3 ? NEUG_OK : NEUG_ERROR_INTERNAL;
+}
+
 int main(int argc, char** argv) {
   neug_database* db = NULL;
   neug_connection* connection = NULL;
@@ -17,6 +54,15 @@ int main(int argc, char** argv) {
   neug_db_options options;
   neug_value_view value = {0};
   int64_t count = 0;
+  int64_t start = 0;
+  const char* setup[] = {
+      "CREATE NODE TABLE N(id INT64, PRIMARY KEY(id));",
+      "CREATE REL TABLE LINK(FROM N TO N);",
+      "CREATE (:N {id:1}), (:N {id:2}), (:N {id:3});",
+      ("MATCH (a:N {id:1}), (b:N {id:2}), (c:N {id:3}) "
+       "CREATE (a)-[:LINK]->(b), (b)-[:LINK]->(c), (c)-[:LINK]->(a);"),
+      "CALL project_graph('cycle', ['N'], {'[N,LINK,N]':''});",
+      "MATCH (a:N {id:1}) RETURN id(a);"};
   neug_status status = NEUG_OK;
   int success = 0;
 #define CHECK(call)        \
@@ -45,9 +91,19 @@ int main(int argc, char** argv) {
                    text("{\"value\":42}"), &result, &error));
   CHECK(neug_result_get_value(result, 0, 0, &value, &error));
   CHECK(neug_value_get_int64(&value, &count, &error));
-  success = count == 42;
-  if (!success)
+  if (count != 42) {
     fprintf(stderr, "Expected 42 from parameterized query\n");
+    goto cleanup;
+  }
+  for (size_t i = 0; i < sizeof(setup) / sizeof(setup[0]); ++i) {
+    neug_result_destroy(&result);
+    CHECK(neug_query(connection, text(setup[i]), text(""), &result, &error));
+  }
+  CHECK(neug_result_get_value(result, 0, 0, &value, &error));
+  CHECK(neug_value_get_int64(&value, &start, &error));
+  CHECK(neug_connection_read_graph(connection, text("cycle"), text(""),
+                                   text(""), bfs, &start, &error));
+  success = 1;
 cleanup:
   if (status != NEUG_OK) {
     neug_string_view message = neug_error_message(error);

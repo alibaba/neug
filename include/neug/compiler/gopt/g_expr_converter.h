@@ -44,6 +44,9 @@ namespace neug {
 namespace binder {
 struct BoundPropertyDefinition;
 }  // namespace binder
+namespace graph {
+struct GraphEntry;
+}
 namespace gopt {
 
 class GExprConverter {
@@ -57,6 +60,8 @@ class GExprConverter {
       const std::vector<std::string>& schemaAlias);
   std::unique_ptr<::common::Expression> convert(
       const binder::Expression& expr, const planner::LogicalOperator& child);
+  void convertSubgraph(const graph::GraphEntry& entry,
+                       ::physical::Subgraph& subgraph);
   std::unique_ptr<::algebra::IndexPredicate> convertPrimaryKey(
       const std::string& key, const binder::Expression& expr,
       ::common::Logical compare);

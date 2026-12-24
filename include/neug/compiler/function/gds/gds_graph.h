@@ -106,6 +106,13 @@ class NEUG_API GDSFunction {
   static GraphEntry bindGraphEntry(main::ClientContext& clientContext,
                                    const ProjectedGraphEntry& entry);
 
+  // Run the caller's storage checks on the resolved relationship table
+  // before binding the directed MATCH used to compile its predicate.
+  using EdgeValidator = void (*)(const EdgeSchema&);
+  static GraphEntry bindGraphEntry(main::ClientContext& clientContext,
+                                   const ProjectedGraphEntry& entry,
+                                   EdgeValidator validateEdge);
+
   static BoundGraphEntryTableInfo bindNodeEntry(
       main::ClientContext& clientContext, const std::string& tableName,
       const std::string& predicate);

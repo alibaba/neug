@@ -22,12 +22,26 @@ limitations under the License.
 
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/string_utils.h"
+#include "neug/compiler/function/gds/gds_graph.h"
 #include "neug/compiler/gopt/g_catalog.h"
+#include "neug/compiler/gopt/g_expr_converter.h"
 #include "neug/compiler/gopt/g_physical_convertor.h"
 #include "neug/compiler/gopt/g_result_schema.h"
 #include "neug/utils/exception/exception.h"
 
 namespace neug {
+
+physical::Subgraph GOptPlanner::compileProjectedGraph(
+    const ProjectedGraphEntry& entry, const Schema& schema,
+    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
+  auto query_database = database->clone(&schema, stats);
+  main::ClientContext context(query_database.get());
+  auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
+  gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
+  physical::Subgraph subgraph;
+  converter.convertSubgraph(bound, subgraph);
+  return subgraph;
+}
 
 result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
     const std::string& query, const Schema* schema, const GraphStats& stats) {

@@ -38,6 +38,10 @@ class GOptPlanner : public neug::IGraphPlanner {
 
   QueryAnalysis analyzeQuery(const std::string& query) const override;
 
+  physical::Subgraph compileProjectedGraph(
+      const ProjectedGraphEntry& entry, const Schema& schema,
+      const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const;
+
  private:
   std::unique_ptr<neug::main::MetadataManager> database;
 

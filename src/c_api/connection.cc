@@ -27,6 +27,8 @@ neug_status neug_connection_destroy(neug_connection** connection,
   return Guard(error, [&] {
     Require(connection != nullptr, "Connection pointer is NULL");
     if (*connection) {
+      Require(!(*connection)->reading_graph, "Connection is reading a graph",
+              NEUG_ERROR_ILLEGAL_STATE);
       (*connection)->impl->Close();
       delete *connection;
       *connection = nullptr;

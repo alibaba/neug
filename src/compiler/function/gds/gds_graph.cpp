@@ -137,9 +137,9 @@ BoundGraphEntryTableInfo GDSFunction::bindNodeEntry(
   }
 }
 
-BoundGraphEntryTableInfo GDSFunction::bindRelEntry(
+static BoundGraphEntryTableInfo bindRelEntryImpl(
     main::ClientContext& context, const std::vector<std::string>& triplets,
-    const std::string& predicate) {
+    const std::string& predicate, GDSFunction::EdgeValidator validateEdge) {
   auto* catalog = context.getCatalog();
   const auto& srcLabel = triplets[0];
   const auto& edgeLabel = triplets[1];
@@ -154,6 +154,9 @@ BoundGraphEntryTableInfo GDSFunction::bindRelEntry(
     THROW_BINDER_EXCEPTION(stringFormat("{} is not a REL table.", tableName));
   }
   const auto& edge = static_cast<const EdgeSchema&>(*relEntry);
+  if (validateEdge) {
+    validateEdge(edge);
+  }
   // Bind only the endpoint tables of this projection. Unrelated labels can
   // have properties with the same name and different types.
   auto cypher =
@@ -165,6 +168,12 @@ BoundGraphEntryTableInfo GDSFunction::bindRelEntry(
   auto columns = getResultColumns(cypher, &context);
   NEUG_ASSERT(columns.size() == (predicate.empty() ? 1 : 2));
   return {relEntry, columns[0], predicate.empty() ? nullptr : columns[1]};
+}
+
+BoundGraphEntryTableInfo GDSFunction::bindRelEntry(
+    main::ClientContext& context, const std::vector<std::string>& triplets,
+    const std::string& predicate) {
+  return bindRelEntryImpl(context, triplets, predicate, nullptr);
 }
 
 std::shared_ptr<NodeExpression> GDSFunction::bindNodeOutput(
@@ -221,6 +230,12 @@ static void validateRelSrcDstNodeAreProjected(
 
 GraphEntry GDSFunction::bindGraphEntry(main::ClientContext& context,
                                        const ProjectedGraphEntry& entry) {
+  return bindGraphEntry(context, entry, nullptr);
+}
+
+GraphEntry GDSFunction::bindGraphEntry(main::ClientContext& context,
+                                       const ProjectedGraphEntry& entry,
+                                       EdgeValidator validateEdge) {
   auto* catalog = context.getCatalog();
   GraphEntry result;
   table_id_set_t projectedNodeTableIDSet;
@@ -237,7 +252,8 @@ GraphEntry GDSFunction::bindGraphEntry(main::ClientContext& context,
   for (auto& relInfo : entry.edgeInfos) {
     const std::vector<std::string> triplets = {
         relInfo.srcLabelName, relInfo.edgeLabelName, relInfo.dstLabelName};
-    auto boundInfo = bindRelEntry(context, triplets, relInfo.predicate);
+    auto boundInfo =
+        bindRelEntryImpl(context, triplets, relInfo.predicate, validateEdge);
     if (boundInfo.predicate) {
       binder::RenameDependentVar renameVar(gopt::DEFAULT_ALIAS_NAME);
       renameVar.visit(boundInfo.predicate);

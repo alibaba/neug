@@ -32,6 +32,7 @@ const static std::string DEFAULT_ALIAS_NAME = "__default_alias_name__";
 
 class GAliasManager {
  public:
+  GAliasManager() = default;
   GAliasManager(const planner::LogicalPlan& plan);
 
   common::alias_id_t getAliasId(const std::string& uniqueName);

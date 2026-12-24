@@ -1304,26 +1304,8 @@ void GQueryConvertor::convertGDSFunction(
   auto gdsPB = std::make_unique<::physical::GDSAlgo>();
   const auto& callFunc = funcCall.getTableFunc();
   gdsPB->set_algo_name(callFunc.signatureName);
-  auto* sub = gdsPB->mutable_sub_graph();
-  for (auto& info : gdsData.graphEntry.nodeInfos) {
-    auto* v = sub->add_vertex_entries();
-    v->set_label_id(static_cast<int32_t>(info.entry->get_entry_id()));
-    if (info.predicate != nullptr) {
-      auto pred = exprConvertor->convert(*info.predicate, {});
-      v->set_allocated_predicate(pred.release());
-    }
-  }
-  for (auto& info : gdsData.graphEntry.relInfos) {
-    auto& relEntry = static_cast<EdgeSchema&>(*info.entry);
-    auto* e = sub->add_edge_entries();
-    e->set_src_label_id(static_cast<int32_t>(relEntry.getSrcTableID()));
-    e->set_edge_label_id(static_cast<int32_t>(relEntry.getLabelId()));
-    e->set_dst_label_id(static_cast<int32_t>(relEntry.getDstTableID()));
-    if (info.predicate != nullptr) {
-      auto pred = exprConvertor->convert(*info.predicate, {});
-      e->set_allocated_predicate(pred.release());
-    }
-  }
+  exprConvertor->convertSubgraph(gdsData.graphEntry,
+                                 *gdsPB->mutable_sub_graph());
   for (const auto& kv : gdsData.options) {
     (*gdsPB->mutable_options())[kv.first] = kv.second;
   }
