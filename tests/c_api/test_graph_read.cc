@@ -329,6 +329,23 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
                                   &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
   EXPECT_TRUE(in.complete);
+
+  // A property cast uses the extension path and is conservatively treated
+  // as volatile. Reusing a complete row would bypass the root predicate.
+  Query(
+      "CALL project_graph('writers', {'Person':\"CAST(n.age, 'DOUBLE') > 0.0\","
+      "'Doc':''}, "
+      "{'[Person,WROTE,Doc]':''});");
+  Walk filtered(a, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("writers"), {}, {}, Walk::Read,
+                                  &filtered, &error));
+  EXPECT_FALSE(filtered.complete);
+  EXPECT_EQ(filtered.neighbors, out.neighbors);
+  Walk isolated(a, NEUG_INCOMING);
+  C_OK(neug_connection_read_graph(connection, S("writers"), {}, {}, Walk::Read,
+                                  &isolated, &error));
+  EXPECT_FALSE(isolated.complete);
+  EXPECT_TRUE(isolated.neighbors.empty());
 }
 
 TEST_F(CApiTest, GraphReadResumesPartiallyEvaluatedVertexMasks) {

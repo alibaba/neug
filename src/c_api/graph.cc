@@ -410,6 +410,10 @@ struct EdgeCursor {
   // Never advance this cursor on a miss. A degree can include tombstones
   // and newer inserts even in a database reopened from a checkpoint.
   bool WholeRow(neug_edge_span& span) const {
+    // Reopening a complete row must not require re-evaluating a volatile
+    // root predicate, even for a label with no incident relations.
+    if (!root->filter.all && !root->filter.stable)
+      return false;
     const auto& rules = incoming ? root->incoming : root->outgoing;
     if (rules.empty())
       return true;
