@@ -400,6 +400,9 @@ class NEUG_API Binder {
       const std::vector<std::string>& tableNames) const;
   const graph::GraphEntry& bindProjectedGraph(
       const std::string& graphName) const;
+  const std::optional<std::string>& getActiveNamespaceName() const {
+    return activeNamespaceName;
+  }
 
   /*** validations ***/
   static void validateOrderByFollowedBySkipOrLimitInWithClause(

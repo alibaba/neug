@@ -336,7 +336,24 @@ Entity A   domain = "user1"
 Entity B   domain = "user1"
 ```
 
-The Namespace selection is query-wide. It applies to every `MATCH` and `OPTIONAL MATCH`, including nested pattern expressions and subqueries; individual pattern elements cannot opt out or select a different Namespace.
+The Namespace selection applies to every `MATCH` and `OPTIONAL MATCH` in the query, including nested pattern expressions and subqueries. Individual pattern elements cannot opt out or select a different Namespace.
+
+### Run a GDS Algorithm in a Namespace
+
+After loading the [GDS extension](../extensions/load_gds.md), you can pass just the options to an algorithm inside `USE NAMESPACE`. For example, PageRank can use the filtered projection defined above.
+
+```cypher
+LOAD gds;
+
+USE NAMESPACE user1_subgraph_with_rel_filter
+CALL page_rank({max_iterations: 20})
+YIELD node, rank
+RETURN node.uid, rank;
+```
+
+PageRank and any `MATCH` in the same query share the same vertex and relationship filters. If you also pass a graph name to the algorithm, it must match the Namespace. A different name raises a binding error.
+
+The selection ends with the query. Without `USE NAMESPACE`, pass the graph name explicitly as the first argument.
 
 ## Inspect Namespaces
 
@@ -452,10 +469,11 @@ No explicit Namespace refresh or recreation is required after data or schema cha
 
 ## Limitations
 
-`USE NAMESPACE` is currently supported only for read-only graph matching operations:
+`USE NAMESPACE` supports read-only queries that use the following operations.
 
 - `MATCH`
 - `OPTIONAL MATCH`
+- GDS algorithm calls
 
 For example:
 

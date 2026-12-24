@@ -49,6 +49,17 @@ CALL page_rank('social', {max_iterations: 20})
 RETURN node.fName, rank;
 ```
 
+You can also select the graph once for the query with `USE NAMESPACE`. The following call produces the same results and uses the same vertex and relationship filters as any `MATCH` in the query.
+
+```cypher
+USE NAMESPACE social
+CALL page_rank({max_iterations: 20})
+YIELD node, rank
+RETURN node.fName, rank;
+```
+
+An explicit graph name inside `USE NAMESPACE` must match the selected Namespace. A conflicting name raises a binding error. Each new query must select a Namespace or pass the graph name explicitly.
+
 Namespace creation and management are shared NeuG capabilities and are not specific to the GDS extension.
 
 For complete documentation on:
@@ -64,10 +75,14 @@ see [Namespace](../cypher_manual/namespace.md).
 
 ## Algorithms
 
-All algorithms follow the same calling convention:
+All algorithms support both forms.
 
 ```cypher
 CALL <algorithm_name>('<projected_graph>', {<options>})
+RETURN <columns>;
+
+USE NAMESPACE <projected_graph>
+CALL <algorithm_name>({<options>})
 RETURN <columns>;
 ```
 
