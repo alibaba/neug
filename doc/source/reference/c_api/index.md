@@ -10,7 +10,7 @@ For Flutter apps on Android and iOS, follow the [Dart SDK mobile quickstart](../
 | Reference | What it covers |
 | --- | --- |
 | [Database](database.md) | Open and configure a temporary or persistent database, create a connection, and close the database. |
-| [Connection](connection.md) | Run Cypher with an inferred or explicit access mode, read the schema, and manage transactions. |
+| [Connection](connection.md) | Run Cypher, traverse a projected graph, read the schema, and manage transactions. |
 | [Query Result](query_result.md) | Read rows, graph values, Bolt-style output, and execution metrics. |
 
 ## Quick start

@@ -45,6 +45,82 @@ neug_status neug_query_with_mode(neug_connection *connection,
 
 Accepts `read` or `r`, `insert` or `i`, `update` or `u`, and `schema` or `s`. An empty mode lets the engine infer it. The engine checks the requested mode against the query and active transaction. This entry point passes empty queries to the engine and also accepts the literals `NaN`, `Infinity`, and `-Infinity` as floating-point parameters.
 
+## Traverse a projected graph
+
+Create a named projection with Cypher, for example
+`CALL project_graph('social', ['Person'], {'[Person,KNOWS,Person]':''})`.
+On an idle connection, `neug_connection_read_graph` binds this projection and
+runs a synchronous callback in a single read transaction. The callback can
+visit vertices and follow edges without exporting the graph. The GOpt planner
+and both CSR directions are required. Supply predicate parameters as a JSON
+object on each read, using the same parameter names as in the projection.
+
+This example counts outgoing edges for a projected node. Pass the internal
+ID returned by Cypher `id(n)` or by `neug_graph_nodes_next`. The application's
+primary key can differ from this ID.
+
+```c
+#include "neug/c/neug.h"
+
+struct degree {
+    int64_t node;
+    size_t count;
+};
+
+static neug_status count_edges(const neug_graph_view *graph, void *data,
+                               neug_error **error) {
+    struct degree *d = data;
+    neug_edge_cursor edges;
+    neug_status status = neug_graph_edges(graph, d->node, NEUG_OUTGOING,
+                                          &edges, error);
+    while (status == NEUG_OK) {
+        neug_neighbor_span span;
+        status = neug_graph_neighbors_next_span(&edges, &span, error);
+        if (status != NEUG_OK || span.count == 0)
+            break;
+        d->count += span.count;
+    }
+    return status;
+}
+
+neug_status out_degree(neug_connection *conn, struct degree *d,
+                       neug_error **error) {
+    neug_string_view name = {"social", sizeof("social") - 1};
+    neug_string_view empty = {NULL, 0};
+    d->count = 0;
+    return neug_connection_read_graph(conn, name, empty, empty,
+                                      count_edges, d, error);
+}
+```
+
+- Initialize a `neug_node_cursor` with `neug_graph_nodes`. Call
+  `neug_graph_nodes_next` until `has_value` is zero. This includes isolated
+  vertices.
+- Start a `neug_edge_cursor` with `neug_graph_edges` and either `NEUG_OUTGOING`
+  or `NEUG_INCOMING`. Use `neug_graph_edges_next` for individual edges in their
+  stored orientation. Parallel edges are distinct. An empty weight property
+  gives weight 1.0. A named weight must be numeric on every projected
+  relationship type. Weights are converted to `double`, which can round large
+  integers. A NULL weight fails the individual edge read.
+- For zero-copy neighbor access, `neug_graph_neighbors_next_span` advances the
+  same cursor over a contiguous run of visible entries. It skips weight
+  decoding. For each `i < span.count`, use
+  `uint32_t local; memcpy(&local, span.data + i * span.stride, sizeof local);`
+  from `<string.h>`. The neighbor ID is `(int64_t)(span.id_prefix | local)`.
+  Only these four bytes per entry are readable. Continue until the count is
+  zero, since filters and gaps can split a row into multiple spans.
+
+All views, cursors and spans expire on return from the callback. Use them
+only on the calling thread. Return a failing traversal's status with its
+error, or return a nonzero status to stop early. Never unwind or jump across
+the callback boundary. NeuG releases the read on success and on failure.
+
+The callback cannot start another operation on its connection, destroy it
+or close its database. The usual [connection limits](database.md) apply.
+A read-write embedded database allows one connection. A long traversal
+keeps its snapshot alive and can delay memory reclamation. Start a fresh
+read to observe subsequent commits.
+
 ## Read the schema
 
 `neug_connection_get_schema(conn, &schema, &error)` returns an owned `neug_string` containing the schema as JSON. The schema reflects the connection's current transaction, including uncommitted schema changes visible on that connection. Initialize `schema` to `NULL`, read its bytes with `neug_string_data(schema)`, and release it with `neug_string_destroy(&schema)`. You can also query metadata with Cypher, for example `CALL SHOW_NODE_TABLES() RETURN *`.

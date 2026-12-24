@@ -682,6 +682,18 @@ ParamsMetaMap PlanParser::parse_params_type(
   return params_type;
 }
 
+ParamsMetaMap PlanParser::parse_params_type(
+    const physical::Subgraph& subgraph) {
+  ParamsMetaMap params_type;
+  for (const auto& vertex : subgraph.vertex_entries()) {
+    expression_parse(vertex.predicate(), params_type);
+  }
+  for (const auto& edge : subgraph.edge_entries()) {
+    expression_parse(edge.predicate(), params_type);
+  }
+  return params_type;
+}
+
 }  // namespace execution
 
 }  // namespace neug

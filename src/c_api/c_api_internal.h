@@ -1,6 +1,7 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
 #pragma once
 
+#include <atomic>
 #include <limits>
 #include <map>
 #include <memory>
@@ -23,11 +24,15 @@ struct neug_string {
 };
 struct neug_database {
   std::shared_ptr<neug::NeugDB> impl;
+  std::shared_ptr<std::atomic_size_t> graph_reads =
+      std::make_shared<std::atomic_size_t>(0);
 };
 struct neug_connection {
   // Keep the database alive even when its public (already closed) handle goes.
   std::shared_ptr<neug::NeugDB> database;
   std::shared_ptr<neug::Connection> impl;
+  std::shared_ptr<std::atomic_size_t> graph_reads;
+  bool reading_graph = false;
 };
 struct neug_result {
   std::shared_ptr<const neug::QueryResponse> response;
@@ -126,6 +131,8 @@ inline Connection& ConnectionImpl(const neug_connection* connection) {
   Require(connection && connection->impl, "Connection is NULL");
   Require(!connection->impl->IsClosed(), "Connection is closed",
           NEUG_ERROR_CONNECTION_CLOSED);
+  Require(!connection->reading_graph, "Connection is reading a graph",
+          NEUG_ERROR_ILLEGAL_STATE);
   return *connection->impl;
 }
 inline const QueryResponse& Response(const neug_result* result) {

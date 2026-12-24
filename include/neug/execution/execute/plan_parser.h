@@ -56,6 +56,7 @@ class PlanParser {
       const physical::PhysicalPlan& plan);
 
   static ParamsMetaMap parse_params_type(const physical::PhysicalPlan& plan);
+  static ParamsMetaMap parse_params_type(const physical::Subgraph& subgraph);
 
  private:
   friend class PlanParserTestAccess;

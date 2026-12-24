@@ -90,6 +90,7 @@ typedef struct neug_connection neug_connection;
 typedef struct neug_result neug_result;
 typedef struct neug_error neug_error;
 typedef struct neug_string neug_string;
+typedef struct neug_graph_view neug_graph_view;
 
 /* UTF-8 byte ranges need not be zero-terminated. Never free a borrowed view. */
 typedef struct {
@@ -197,6 +198,81 @@ neug_connection_is_closed(const neug_connection* connection,
 /* Closes the connection, rolls back any active transaction, and sets NULL. */
 NEUG_C_API neug_status neug_connection_destroy(neug_connection** connection,
                                                neug_error** out_error);
+
+/* A projected graph is borrowed for one synchronous callback, on the calling
+ * thread. The callback returns a neug_status and may pass out_error to a
+ * failing traversal call. Do not unwind or longjmp across the C boundary.
+ * The view, all cursors and all spans expire when the callback returns.
+ * Node IDs use the same signed 64-bit internal IDs as Cypher id(node). */
+typedef int32_t (*neug_graph_read_callback)(const neug_graph_view* graph,
+                                            void* user_data,
+                                            neug_error** out_error);
+
+/* Read a named project_graph projection on an idle connection. An empty
+ * parameters_json means {}. An empty weight_property gives each edge weight
+ * 1.0. Otherwise every projected relationship must have that numeric property.
+ * While the callback runs, do not reuse or destroy this connection or close
+ * its database. A nonzero callback status terminates the read and is returned
+ * to the caller. Existing embedded concurrency rules still apply. */
+NEUG_C_API neug_status neug_connection_read_graph(
+    neug_connection* connection, neug_string_view projection,
+    neug_string_view parameters_json, neug_string_view weight_property,
+    neug_graph_read_callback callback, void* user_data, neug_error** out_error);
+
+/* Caller-owned, allocation-free cursors. Treat their fields as private.
+ * Initialize with graph_nodes or graph_edges. No destruction is required.
+ * On successful exhaustion next sets has_value to 0. */
+typedef struct {
+  const neug_graph_view* _graph;
+  size_t _label;
+  uint32_t _next;
+} neug_node_cursor;
+typedef struct {
+  unsigned char _state[64];
+} neug_edge_cursor;
+
+enum { NEUG_OUTGOING = 0, NEUG_INCOMING = 1 };
+typedef struct {
+  int64_t source;
+  int64_t target;
+  uint32_t relationship_type;
+  double weight;
+} neug_graph_edge;
+
+NEUG_C_API neug_status neug_graph_nodes(const neug_graph_view* graph,
+                                        neug_node_cursor* out_cursor,
+                                        neug_error** out_error);
+NEUG_C_API neug_status neug_graph_nodes_next(neug_node_cursor* cursor,
+                                             int64_t* out_node,
+                                             uint8_t* has_value,
+                                             neug_error** out_error);
+/* Returns parallel edges separately, always in their original orientation.
+ * The starting node must belong to the projection. */
+NEUG_C_API neug_status neug_graph_edges(const neug_graph_view* graph,
+                                        int64_t node, uint8_t direction,
+                                        neug_edge_cursor* out_cursor,
+                                        neug_error** out_error);
+NEUG_C_API neug_status neug_graph_edges_next(neug_edge_cursor* cursor,
+                                             neug_graph_edge* out_edge,
+                                             uint8_t* has_value,
+                                             neug_error** out_error);
+
+/* A zero-copy run of visible neighbors in one CSR row. For 0 <= i < count,
+ * memcpy a native uint32_t from data + i * stride. The neighbor ID is
+ * (int64_t)(id_prefix | local_id). Only those four bytes per entry are
+ * readable. Do not access padding, properties, timestamps or skipped records.
+ * A filtered row may produce multiple spans. A zero count means exhaustion.
+ * This advances the same cursor as edges_next, without decoding weights. */
+typedef struct {
+  const unsigned char* data;
+  size_t count;
+  size_t stride;
+  uint64_t id_prefix;
+} neug_neighbor_span;
+NEUG_C_API neug_status neug_graph_neighbors_next_span(
+    neug_edge_cursor* cursor, neug_neighbor_span* out_span,
+    neug_error** out_error);
+
 /* begin starts an explicit transaction; nested transactions are unsupported.
  * An engine query failure or a failed write-transaction commit leaves the
  * transaction rollback-only: query, begin and commit cannot continue until

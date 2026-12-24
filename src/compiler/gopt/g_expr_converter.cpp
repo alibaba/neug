@@ -42,6 +42,7 @@
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/arithmetic/vector_arithmetic_functions.h"
 #include "neug/compiler/function/cast/vector_cast_functions.h"
+#include "neug/compiler/function/gds/gds_graph.h"
 #include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/function/struct/vector_struct_functions.h"
 #include "neug/compiler/gopt/g_alias_manager.h"
@@ -57,6 +58,27 @@
 
 namespace neug {
 namespace gopt {
+
+void GExprConverter::convertSubgraph(const graph::GraphEntry& entry,
+                                     ::physical::Subgraph& subgraph) {
+  for (const auto& info : entry.nodeInfos) {
+    auto* vertex = subgraph.add_vertex_entries();
+    vertex->set_label_id(static_cast<int32_t>(info.entry->get_entry_id()));
+    if (info.predicate) {
+      vertex->set_allocated_predicate(convert(*info.predicate, {}).release());
+    }
+  }
+  for (const auto& info : entry.relInfos) {
+    const auto& schema = static_cast<const EdgeSchema&>(*info.entry);
+    auto* edge = subgraph.add_edge_entries();
+    edge->set_src_label_id(static_cast<int32_t>(schema.getSrcTableID()));
+    edge->set_edge_label_id(static_cast<int32_t>(schema.getLabelId()));
+    edge->set_dst_label_id(static_cast<int32_t>(schema.getDstTableID()));
+    if (info.predicate) {
+      edge->set_allocated_predicate(convert(*info.predicate, {}).release());
+    }
+  }
+}
 
 std::unique_ptr<::common::Expression> GExprConverter::convert(
     const binder::Expression& expr, const planner::LogicalOperator& child) {

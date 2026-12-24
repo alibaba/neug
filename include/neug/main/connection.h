@@ -31,6 +31,9 @@
 namespace neug {
 
 class ExecutionSlot;
+namespace capi {
+class GraphRead;
+}
 
 /**
  * @brief Database connection for executing Cypher queries.
@@ -272,6 +275,7 @@ class NEUG_API Connection {
   bool IsClosed() const { return is_closed_.load(); }
 
  private:
+  friend class capi::GraphRead;
   std::unique_ptr<ExecutionSlot> execution_slot_;
   CloseCallback on_close_;
   TransactionContext transaction_context_;
