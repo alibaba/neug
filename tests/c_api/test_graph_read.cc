@@ -253,35 +253,63 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
 
 TEST_F(CApiTest, GraphReadRequiresBothCsrDirections) {
   Contacts();
-  Query("CREATE REL TABLE OTHER(FROM Person TO Person);");
-  Query(
-      "CALL project_graph('other_graph', ['Person'], "
-      "{'[Person,OTHER,Person]':''});");
+  Query("CREATE NODE TABLE Org(id INT64, PRIMARY KEY(id));");
   Query("MATCH (n:Person {id:1}) RETURN id(n);");
   const auto root = Integer(Cell());
   Query(
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':''});");
-  for (bool missing_incoming : {true, false}) {
-    SCOPED_TRACE(missing_incoming);
-    auto graph = db->impl->graph().Clone();
-    auto& schema = graph->mutable_schema();
-    const auto person = schema.get_vertex_label_id("Person");
-    const auto knows = schema.get_edge_label_id("KNOWS");
-    auto edge = schema.get_edge_schema(person, person, knows);
-    (missing_incoming ? edge->ie_strategy : edge->oe_strategy) =
-        neug::EdgeStrategy::kNone;
-    ScopedGraphView view(db, *graph);
-    EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {},
+  auto graph = db->impl->graph().Clone();
+  auto& schema = graph->mutable_schema();
+  // CreateEdgeType installs a real EmptyCsr for the absent direction.
+  auto addEdge = [&](const char* name, neug::EdgeStrategy out,
+                     neug::EdgeStrategy in) {
+    auto config = neug::CreateEdgeTypeParamBuilder()
+                      .SrcLabel("Person")
+                      .DstLabel("Org")
+                      .EdgeLabel(name)
+                      .OEEdgeStrategy(out)
+                      .IEEdgeStrategy(in)
+                      .Build();
+    return graph->CreateEdgeType(config).ok();
+  };
+  using neug::EdgeStrategy;
+  ASSERT_TRUE(
+      addEdge("WORKS_AT", EdgeStrategy::kMultiple, EdgeStrategy::kNone));
+  ASSERT_TRUE(addEdge("JOINS", EdgeStrategy::kNone, EdgeStrategy::kMultiple));
+  ASSERT_TRUE(addEdge("KNOWS", EdgeStrategy::kMultiple, EdgeStrategy::kNone));
+
+  auto project = [&](const char* name, const char* src, const char* rel,
+                     const char* dst) {
+    neug::ProjectedGraphEntry entry;
+    entry.vertexInfos = {{"Person", ""}, {"Org", ""}};
+    entry.edgeInfos = {{src, rel, dst, ""}};
+    return schema.AddGraphEntry(name, entry).ok();
+  };
+  ASSERT_TRUE(project("out_only", "Person", "WORKS_AT", "Org"));
+  ASSERT_TRUE(project("in_only", "Person", "JOINS", "Org"));
+  // Ungrouped relationships resolve by name even when stored endpoints
+  // differ. A name-triplet precheck would miss the absent CSR here.
+  ASSERT_TRUE(project("reversed_out", "Org", "WORKS_AT", "Person"));
+  ASSERT_TRUE(project("reversed_in", "Org", "JOINS", "Person"));
+  ASSERT_TRUE(project("grouped", "Person", "KNOWS", "Org"));
+
+  ScopedGraphView view(db, *graph);
+  for (const auto* name :
+       {"out_only", "in_only", "reversed_out", "reversed_in", "grouped"}) {
+    SCOPED_TRACE(name);
+    EXPECT_EQ(neug_connection_read_graph(connection, S(name), {}, {},
                                          UnexpectedRead, nullptr, &error),
               NEUG_ERROR_NOT_SUPPORTED)
         << Str(neug_error_message(error));
     ASSERT_NE(error, nullptr);
     neug_error_destroy(&error);
-    Walk walk(root, NEUG_OUTGOING);
-    C_OK(neug_connection_read_graph(connection, S("other_graph"), {}, {},
-                                    Walk::Read, &walk, &error));
   }
+  // The other KNOWS child is bidirectional and must remain readable.
+  Walk walk(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &walk, &error));
+  EXPECT_EQ(walk.edges.size(), 1u);
 }
 
 TEST_F(CApiTest, GraphReadPropagatesCustomStatusAndReleasesConnection) {

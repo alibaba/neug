@@ -33,10 +33,10 @@ namespace neug {
 
 physical::Subgraph GOptPlanner::compileProjectedGraph(
     const ProjectedGraphEntry& entry, const Schema& schema,
-    const GraphStats& stats) const {
+    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
   auto query_database = database->clone(&schema, stats);
   main::ClientContext context(query_database.get());
-  auto bound = graph::GDSFunction::bindGraphEntry(context, entry);
+  auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);
