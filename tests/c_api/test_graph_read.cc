@@ -169,6 +169,62 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(after.edges.front().weight, 1.0);
 }
 
+TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
+  Contacts();
+  Query(
+      "CREATE REL TABLE LINK(FROM Person TO Person, cost INT64, tag STRING);");
+  Query(
+      "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+      "CREATE (a)-[:LINK {cost:1, tag:'a'}]->(b), "
+      "(a)-[:LINK {cost:2, tag:'b'}]->(b);");
+  Query(
+      "CALL project_graph('links', {'Person':'n.age >= 20'}, "
+      "{'[Person,LINK,Person]':'r.cost <= $limit'});",
+      R"({"limit":1})");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  struct CountingColumn : neug::LongColumn {
+    mutable size_t reads = 0;
+    neug::Value get_any(size_t i) const override {
+      ++reads;
+      return neug::Value::CreateValue<int64_t>(i + 1);
+    }
+  };
+  auto graph = db->impl->graph().Clone();
+  const auto person = graph->schema().get_vertex_label_id("Person");
+  const auto link = graph->schema().get_edge_label_id("LINK");
+  auto* table = graph->get_edge_table(person, person, link).table();
+  auto column = std::make_unique<CountingColumn>();
+  auto* cost = column.get();
+  table->SetColumn(table->get_column_id_by_name("cost"), std::move(column));
+  ScopedGraphView view(db, *graph);
+  struct ReadState {
+    int64_t a, b;
+    size_t expected;
+  } state{Integer(Cell()), Integer(Cell(1)), 1};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    const auto& state = *static_cast<ReadState*>(data);
+    for (int i = 0; i < 3; ++i) {
+      Walk out(state.a, NEUG_OUTGOING), in(state.b, NEUG_INCOMING);
+      out.Check(g);
+      in.Check(g);
+      EXPECT_EQ(out.nodes, (std::vector<int64_t>{state.a, state.b}));
+      EXPECT_EQ(out.neighbors, std::vector<int64_t>(state.expected, state.b));
+      EXPECT_EQ(in.neighbors, std::vector<int64_t>(state.expected, state.a));
+    }
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), S(R"({"limit":1})"),
+                                  {}, read, &state, &error));
+  // Two parallel records in each direction, each evaluated on the first
+  // scan and when populating the cache. Later cursors reuse both results.
+  EXPECT_EQ(cost->reads, 8u);
+  state.expected = 2;
+  cost->reads = 0;
+  C_OK(neug_connection_read_graph(connection, S("links"), S(R"({"limit":2})"),
+                                  {}, read, &state, &error));
+  EXPECT_EQ(cost->reads, 8u);
+}
+
 TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
   Contacts();
   Query("CREATE NODE TABLE Doc(id INT64, PRIMARY KEY(id));");
@@ -197,6 +253,56 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
   C_OK(neug_connection_read_graph(connection, S("docs"), {}, {}, Walk::Read,
                                   &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
+}
+
+TEST_F(CApiTest, GraphReadResumesPartiallyEvaluatedVertexMasks) {
+  Contacts();
+  for (int base = 3; base < 147; base += 16) {
+    std::string insert = "CREATE ";
+    for (int i = base; i < base + 16; ++i) {
+      if (i != base)
+        insert += ", ";
+      insert += "(:Person {id:" + std::to_string(i) + ", age:10})";
+    }
+    Query(insert.c_str());
+  }
+  Query("CREATE (:Person {id:151, age:40});");
+  Query(
+      "CALL project_graph('adults', {'Person':'n.age >= 18'}, "
+      "{'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) WHERE n.age >= 18 RETURN id(n) ORDER BY n.id;");
+  std::vector<int64_t> expected{Integer(Cell()), Integer(Cell(1)),
+                                Integer(Cell(2))};
+  auto read = [](const neug_graph_view* g, void* data, neug_error** err) {
+    auto& ids = *static_cast<std::vector<int64_t>*>(data);
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(g, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    int64_t node;
+    uint8_t present;
+    status = neug_graph_nodes_next(&cursor, &node, &present, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(node, ids.front());
+    for (int i = 0; i < 3; ++i) {
+      Walk walk(ids.front(), NEUG_OUTGOING);
+      walk.Check(g);
+      EXPECT_EQ(walk.nodes, ids);
+    }
+    status = neug_graph_nodes_next(&cursor, &node, &present, err);
+    if (status == NEUG_OK) {
+      EXPECT_EQ(present, 1);
+      EXPECT_EQ(node, ids[1]);
+    }
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("adults"), {}, {}, read,
+                                  &expected, &error));
+  Query("MATCH (n:Person {id:2}) SET n.age = 12;");
+  expected.erase(expected.begin() + 1);
+  C_OK(neug_connection_read_graph(connection, S("adults"), {}, {}, read,
+                                  &expected, &error));
 }
 
 TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {

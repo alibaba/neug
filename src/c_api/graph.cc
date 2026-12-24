@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "neug/common/types/graph_types.h"
@@ -35,10 +38,121 @@ class GraphRead {
   neug_connection& connection_;
 };
 
+// Pages belong to one synchronous read. Cache only successful evaluations,
+// including negative results. Never retain an edge, its payload or a cursor.
+constexpr size_t kSlots = 16384;
+using Mask = std::array<uint64_t, kSlots / 64>;
+
+struct PredicatePage {
+  Mask known{};
+  Mask accepted{};
+
+  template <class Eval>
+  bool Test(uintptr_t key, Eval eval) {
+    const auto word = key % kSlots / 64;
+    const auto bit = uint64_t{1} << (key % 64);
+    if (!(known[word] & bit)) {
+      if (eval())
+        accepted[word] |= bit;
+      known[word] |= bit;
+    }
+    return (accepted[word] & bit) != 0;
+  }
+};
+
+// Bound bitmap payload across all filters in the read. Fall back to direct
+// evaluation when the budget is exhausted.
+struct CacheBudget {
+  size_t pages = (8 * 1024 * 1024) / sizeof(PredicatePage);
+};
+
+// Two sparse levels cover the u32 local ID space. Looking up a high ID
+// must not allocate a directory proportional to that ID.
+template <typename Page>
+struct VertexPages {
+  static constexpr size_t kFanout = 512;
+  static_assert(kFanout * kFanout * kSlots > std::numeric_limits<vid_t>::max());
+  static_assert(sizeof(Page) == sizeof(PredicatePage));
+  using Directory = std::array<std::unique_ptr<Page>, kFanout>;
+  CacheBudget& budget;
+  std::vector<std::unique_ptr<Directory>> directories;
+
+  explicit VertexPages(CacheBudget& budget) : budget(budget) {}
+
+  Page* Get(vid_t id) {
+    const auto index = id / kSlots;
+    const auto group = index / kFanout;
+    if (group >= directories.size()) {
+      if (!budget.pages)
+        return nullptr;
+      directories.resize(group + 1);
+    }
+    auto& directory = directories[group];
+    if (!directory) {
+      if (!budget.pages)
+        return nullptr;
+      directory = std::make_unique<Directory>();
+    }
+    auto& page = (*directory)[index % kFanout];
+    if (!page && budget.pages) {
+      page = std::make_unique<Page>();
+      --budget.pages;
+    }
+    return page.get();
+  }
+};
+
+struct EdgeCache {
+  struct RowVisits {
+    Mask outgoing{};
+    Mask incoming{};
+  };
+  VertexPages<RowVisits> visited;
+  std::unordered_map<uintptr_t, PredicatePage> pages;
+  uintptr_t last_block = 0;
+  PredicatePage* last = nullptr;
+
+  explicit EdgeCache(CacheBudget& budget) : visited(budget) {}
+
+  // Only memoize edges on a repeated row scan, so one-shot queries don't
+  // allocate the more expensive edge masks.
+  bool Repeated(vid_t id, bool incoming) {
+    auto* page = visited.Get(id);
+    if (!page)
+      return false;
+    auto& word = (incoming ? page->incoming : page->outgoing)[id % kSlots / 64];
+    const auto bit = uint64_t{1} << (id % 64);
+    const bool repeated = (word & bit) != 0;
+    word |= bit;
+    return repeated;
+  }
+
+  template <class Eval>
+  bool Test(const void* record, Eval eval) {
+    // Every visible record remains borrowed for the callback, as for spans.
+    // Parallel edges have distinct slots. Relocated rows use fresh keys.
+    const auto key = reinterpret_cast<uintptr_t>(record) / sizeof(vid_t);
+    const auto block = key / kSlots;
+    if (!last || block != last_block) {
+      auto found = pages.find(block);
+      if (found == pages.end()) {
+        if (!visited.budget.pages)
+          return eval();
+        found = pages.try_emplace(block).first;
+        --visited.budget.pages;
+      }
+      last = &found->second;
+      last_block = block;
+    }
+    return last->Test(key, eval);
+  }
+};
+
 // Multiple entries for one label or triplet are alternatives. A record
 // matching multiple predicates must still be yielded just once.
 struct Filter {
   bool all = false;
+  bool stable = true;
   std::vector<execution::GeneralPred> predicates;
 
   void Add(const ::common::Expression& expression, execution::VarType kind,
@@ -47,6 +161,21 @@ struct Filter {
     if (expression.operators().empty()) {
       all = true;
       return;
+    }
+    // Whitelist operators over snapshot data and fixed read parameters.
+    // Scalar functions, UDFs and nested expressions can be volatile.
+    for (const auto& op : expression.operators()) {
+      switch (op.item_case()) {
+      case ::common::ExprOpr::kVar:
+      case ::common::ExprOpr::kConst:
+      case ::common::ExprOpr::kParam:
+      case ::common::ExprOpr::kLogical:
+      case ::common::ExprOpr::kArith:
+      case ::common::ExprOpr::kBrace:
+        break;
+      default:
+        stable = false;
+      }
     }
     auto parsed = execution::parse_expression(expression, {}, kind);
     predicates.emplace_back(parsed->bind(&storage, params));
@@ -66,9 +195,33 @@ struct Nodes {
   Filter filter;
   std::vector<const Relation*> outgoing;
   std::vector<const Relation*> incoming;
+  std::unique_ptr<VertexPages<PredicatePage>> cache;
+
+  // Skip only records with an already evaluated false predicate. Unknown
+  // positions must still be visited in order, including after an early exit.
+  size_t NextCandidate(vid_t v) const {
+    if (!cache)
+      return v;
+    auto* page = cache->Get(v);
+    if (!page)
+      return v;
+    const auto word = v % kSlots / 64;
+    const auto rejected = page->known[word] & ~page->accepted[word];
+    return size_t{v} + std::countr_one(rejected >> (v % 64));
+  }
 
   bool Contains(vid_t v) const {
     return vertices.valid(v) && filter.Matches(label, v);
+  }
+
+  bool ContainsCached(vid_t v) const {
+    if (!vertices.valid(v))
+      return false;
+    if (filter.all)
+      return true;
+    auto eval = [&] { return filter.Matches(label, v); };
+    auto* page = cache ? cache->Get(v) : nullptr;
+    return page ? page->Test(v, eval) : eval();
   }
 };
 
@@ -100,6 +253,7 @@ struct Relation {
   Filter filter;
   std::optional<EdgeDataAccessor> weight;
   neug_type weight_type;
+  std::unique_ptr<EdgeCache> cache;
 
   double Weight(const NbrIterator& it) const {
     if (!weight)
@@ -124,6 +278,7 @@ using namespace neug;
 using namespace neug::capi;
 
 struct neug_graph_view {
+  CacheBudget budget;
   std::array<std::unique_ptr<Nodes>, 256> nodes;
   std::map<uint32_t, Relation> relations;
 
@@ -137,7 +292,7 @@ struct neug_graph_view {
       auto& node = nodes[label];
       if (!node) {
         node = std::make_unique<Nodes>(
-            Nodes{label, storage.GetVertexSet(label), {}, {}, {}});
+            Nodes{label, storage.GetVertexSet(label), {}, {}, {}, {}});
       }
       node->filter.Add(v.predicate(), execution::VarType::kVertex, storage,
                        params);
@@ -171,13 +326,24 @@ struct neug_graph_view {
                              {},
                              accessor,
                              accessor ? WeightType(accessor->data_type())
-                                      : NEUG_TYPE_DOUBLE})
+                                      : NEUG_TYPE_DOUBLE,
+                             {}})
                 .first;
         nodes[src]->outgoing.push_back(&found->second);
         nodes[dst]->incoming.push_back(&found->second);
       }
       found->second.filter.Add(e.predicate(), execution::VarType::kEdge,
                                storage, params);
+    }
+    for (auto& node : nodes) {
+      if (node && !node->filter.all && node->filter.stable)
+        node->cache = std::make_unique<VertexPages<PredicatePage>>(budget);
+    }
+    for (auto& entry : relations) {
+      auto& r = entry.second;
+      if ((!r.filter.all && r.filter.stable) || r.source->cache ||
+          r.target->cache)
+        r.cache = std::make_unique<EdgeCache>(budget);
     }
   }
 };
@@ -197,6 +363,7 @@ struct EdgeCursor {
   const Nodes* root;
   vid_t id;
   bool incoming;
+  bool repeated;
   size_t next;
   const Relation* relation;
   NbrIterator it;
@@ -221,10 +388,21 @@ struct EdgeCursor {
 
   bool Matches() const {
     const vid_t neighbor = *it;
-    return Neighbors().Contains(neighbor) &&
-           relation->filter.Matches(relation->triplet, incoming ? neighbor : id,
-                                    incoming ? id : neighbor,
-                                    it.get_data_ptr());
+    auto eval = [&] {
+      return relation->filter.Matches(
+          relation->triplet, incoming ? neighbor : id, incoming ? id : neighbor,
+          it.get_data_ptr());
+    };
+    // Keep single-pass traversals on the direct predicate path. Only
+    // repeated rows pay for mask lookups on random endpoints.
+    if (!repeated)
+      return Neighbors().Contains(neighbor) && eval();
+    if (!Neighbors().ContainsCached(neighbor))
+      return false;
+    if (relation->filter.all)
+      return true;
+    return relation->filter.stable ? relation->cache->Test(it.cur, eval)
+                                   : eval();
   }
 
   bool Seek() {
@@ -240,6 +418,8 @@ struct EdgeCursor {
       relation = rules[next++];
       const auto& view = incoming ? relation->incoming : relation->outgoing;
       it = view.get_edges(id).begin();
+      repeated = relation->cache && it.cur != it.end &&
+                 relation->cache->Repeated(id, incoming);
     }
   }
 
@@ -343,8 +523,12 @@ neug_status neug_graph_nodes_next(neug_node_cursor* cursor, int64_t* output,
     while (cursor->_label < nodes.size()) {
       const auto& rule = nodes[cursor->_label];
       while (rule && cursor->_next < rule->vertices.size()) {
-        const auto id = cursor->_next++;
-        if (rule->Contains(id)) {
+        const auto candidate = rule->NextCandidate(cursor->_next);
+        if (candidate >= rule->vertices.size())
+          break;
+        const auto id = static_cast<vid_t>(candidate);
+        cursor->_next = id + 1;
+        if (rule->ContainsCached(id)) {
           value = encode_unique_vertex_id(rule->label, id);
           present = 1;
           return;
@@ -367,8 +551,9 @@ neug_status neug_graph_edges(const neug_graph_view* graph, int64_t node,
     Require(encode_unique_vertex_id(label, id) == node && root &&
                 root->Contains(id),
             "Node is outside the projection", NEUG_ERROR_INDEX);
-    EdgeCursor{root.get(), id, direction == NEUG_INCOMING, 0, nullptr, {}}.Save(
-        &cursor);
+    EdgeCursor{root.get(), id, direction == NEUG_INCOMING, false, 0,
+               nullptr,    {}}
+        .Save(&cursor);
   });
 }
 

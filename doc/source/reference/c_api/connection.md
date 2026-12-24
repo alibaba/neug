@@ -123,6 +123,14 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   run. This covers unit weights and single entries whose weights come
   from separate property columns. No property column index is exposed.
 
+Within a single callback NeuG can reuse predicate results for the same
+projection and parameters. It fills vertex masks on demand and starts
+caching edge tests when a row is scanned again in the same direction.
+The graph view budgets up to 8 MiB for bitmap data plus indexing overhead.
+After the budget is exhausted, uncached records use ordinary predicate
+evaluation. Unfiltered traversals need no masks. A new graph read always
+starts with fresh predicate state. No adjacency lists are copied.
+
 All views, cursors and spans expire on return from the callback. Use them
 only on the calling thread. Return a failing traversal's status with its
 error, or return a nonzero status to stop early. Never unwind or jump across
