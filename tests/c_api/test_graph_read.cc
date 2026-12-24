@@ -398,6 +398,27 @@ TEST_F(CApiTest, GraphReadResumesPartiallyEvaluatedVertexMasks) {
                                   &expected, &error));
 }
 
+TEST_F(CApiTest, GraphReadReturnsCompleteNativeWeightRows) {
+  Contacts();
+  Query(
+      "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+      "CREATE (a)-[:KNOWS {since:9007199254740993}]->(b);");
+  Query(
+      "CALL project_graph('links', ['Person'], {'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  Walk out(Integer(Cell()), NEUG_OUTGOING);
+  Walk in(Integer(Cell(1)), NEUG_INCOMING);
+  // The second weight cannot round-trip through double.
+  const std::vector<int64_t> exact{2024, 9007199254740993LL};
+  for (auto* walk : {&out, &in}) {
+    C_OK(neug_connection_read_graph(connection, S("links"), {}, S("since"),
+                                    Walk::Read, walk, &error));
+    EXPECT_EQ(walk->complete, 1);
+    EXPECT_EQ(walk->bundled_runs, 1u);
+    EXPECT_EQ(walk->bundled_weights, exact);
+  }
+}
+
 TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
   Contacts();
   Query(

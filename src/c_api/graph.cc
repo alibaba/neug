@@ -75,7 +75,8 @@ struct CacheBudget {
 template <typename Page>
 struct VertexPages {
   static constexpr size_t kFanout = 512;
-  static_assert(kFanout * kFanout * kSlots > std::numeric_limits<vid_t>::max());
+  static_assert(uint64_t{kFanout} * kFanout * kSlots >
+                std::numeric_limits<vid_t>::max());
   static_assert(sizeof(Page) == sizeof(PredicatePage));
   using Directory = std::array<std::unique_ptr<Page>, kFanout>;
   CacheBudget& budget;
