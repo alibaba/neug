@@ -247,6 +247,53 @@ TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
   EXPECT_EQ(cost->reads, 8u);
 }
 
+TEST_F(CApiTest, GraphReadSharesVertexMembershipAcrossCursorRoles) {
+  Contacts();
+  Query(
+      "CALL project_graph('people', {'Person':'n.age >= $age'}, "
+      "{'[Person,KNOWS,Person]':''});",
+      R"({"age":30})");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  struct State {
+    int64_t alice, bob;
+    bool include_alice;
+  } state{Integer(Cell()), Integer(Cell(1)), false};
+  auto read = [](const neug_graph_view* graph, void* data, neug_error** err) {
+    const auto& s = *static_cast<State*>(data);
+    // Visit Alice as a neighbor before any node scan, then as a root.
+    neug_edge_cursor incoming{};
+    auto status = neug_graph_edges(graph, s.bob, NEUG_INCOMING, &incoming, err);
+    if (status != NEUG_OK)
+      return status;
+    neug_neighbor_span span{};
+    status = neug_graph_neighbors_next_span(&incoming, &span, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(span.count, s.include_alice ? 1u : 0u);
+    neug_edge_cursor outgoing{};
+    neug_edge_span row{};
+    uint8_t complete = 0;
+    EXPECT_EQ(neug_graph_open_row(graph, s.alice, NEUG_OUTGOING, &row,
+                                  &outgoing, &complete, nullptr),
+              s.include_alice ? NEUG_OK : NEUG_ERROR_INDEX);
+    Walk walk(s.bob, NEUG_INCOMING);
+    walk.Check(graph);
+    if (s.include_alice) {
+      EXPECT_EQ(walk.nodes, (std::vector<int64_t>{s.alice, s.bob}));
+      EXPECT_EQ(walk.neighbors, (std::vector<int64_t>{s.alice}));
+    } else {
+      EXPECT_EQ(walk.nodes, (std::vector<int64_t>{s.bob}));
+      EXPECT_TRUE(walk.neighbors.empty());
+    }
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("people"), S(R"({"age":30})"),
+                                  {}, read, &state, &error));
+  state.include_alice = true;
+  C_OK(neug_connection_read_graph(connection, S("people"), S(R"({"age":25})"),
+                                  {}, read, &state, &error));
+}
+
 TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
   Contacts();
   Query("CREATE NODE TABLE Doc(id INT64, PRIMARY KEY(id));");

@@ -47,16 +47,20 @@ struct PredicatePage {
   Mask known{};
   Mask accepted{};
 
-  template <class Eval>
-  bool Test(uintptr_t key, Eval eval) {
+  std::optional<bool> Lookup(uintptr_t key) const {
     const auto word = key % kSlots / 64;
     const auto bit = uint64_t{1} << (key % 64);
-    if (!(known[word] & bit)) {
-      if (eval())
-        accepted[word] |= bit;
-      known[word] |= bit;
-    }
+    if (!(known[word] & bit))
+      return std::nullopt;
     return (accepted[word] & bit) != 0;
+  }
+
+  void Store(uintptr_t key, bool result) {
+    const auto word = key % kSlots / 64;
+    const auto bit = uint64_t{1} << (key % 64);
+    if (result)
+      accepted[word] |= bit;
+    known[word] |= bit;
   }
 };
 
@@ -78,6 +82,14 @@ struct VertexPages {
   std::vector<std::unique_ptr<Directory>> directories;
 
   explicit VertexPages(CacheBudget& budget) : budget(budget) {}
+
+  Page* Find(vid_t id) const {
+    const auto index = id / kSlots;
+    const auto group = index / kFanout;
+    if (group >= directories.size() || !directories[group])
+      return nullptr;
+    return (*directories[group])[index % kFanout].get();
+  }
 
   Page* Get(vid_t id) {
     const auto index = id / kSlots;
@@ -127,24 +139,33 @@ struct EdgeCache {
     return repeated;
   }
 
+  PredicatePage* Resolve(uintptr_t block) {
+    auto found = pages.find(block);
+    if (found == pages.end()) {
+      if (!visited.budget.pages)
+        return nullptr;
+      found = pages.try_emplace(block).first;
+      --visited.budget.pages;
+    }
+    last_block = block;
+    last = &found->second;
+    return last;
+  }
+
   template <class Eval>
   bool Test(const void* record, Eval eval) {
     // Every visible record remains borrowed for the callback, as for spans.
     // Parallel edges have distinct slots. Relocated rows use fresh keys.
     const auto key = reinterpret_cast<uintptr_t>(record) / sizeof(vid_t);
     const auto block = key / kSlots;
-    if (!last || block != last_block) {
-      auto found = pages.find(block);
-      if (found == pages.end()) {
-        if (!visited.budget.pages)
-          return eval();
-        found = pages.try_emplace(block).first;
-        --visited.budget.pages;
-      }
-      last = &found->second;
-      last_block = block;
-    }
-    return last->Test(key, eval);
+    auto* page = last && block == last_block ? last : Resolve(block);
+    if (!page)
+      return eval();
+    if (auto hit = page->Lookup(key))
+      return *hit;
+    const bool result = eval();
+    page->Store(key, result);
+    return result;
   }
 };
 
@@ -204,7 +225,7 @@ struct Nodes {
   size_t NextCandidate(vid_t v) const {
     if (!cache)
       return v;
-    auto* page = cache->Get(v);
+    auto* page = cache->Find(v);
     if (!page)
       return v;
     const auto word = v % kSlots / 64;
@@ -213,17 +234,23 @@ struct Nodes {
   }
 
   bool Contains(vid_t v) const {
-    return vertices.valid(v) && filter.Matches(label, v);
+    // A vertex has the same projection membership when enumerated, used
+    // as a row root, or encountered as the endpoint of any relation.
+    return vertices.valid(v) && (filter.all || MatchesFilter(v));
   }
 
-  bool ContainsCached(vid_t v) const {
-    if (!vertices.valid(v))
-      return false;
-    if (filter.all)
-      return true;
-    auto eval = [&] { return filter.Matches(label, v); };
-    auto* page = cache ? cache->Get(v) : nullptr;
-    return page ? page->Test(v, eval) : eval();
+  bool MatchesFilter(vid_t v) const {
+    auto* page = cache ? cache->Find(v) : nullptr;
+    if (page) {
+      if (auto hit = page->Lookup(v))
+        return *hit;
+    }
+    const bool result = filter.Matches(label, v);
+    if (!page && cache)
+      page = cache->Get(v);
+    if (page)
+      page->Store(v, result);
+    return result;
   }
 };
 
@@ -343,8 +370,7 @@ struct neug_graph_view {
     }
     for (auto& entry : relations) {
       auto& r = entry.second;
-      if ((!r.filter.all && r.filter.stable) || r.source->cache ||
-          r.target->cache)
+      if (!r.filter.all && r.filter.stable)
         r.cache = std::make_unique<EdgeCache>(budget);
     }
   }
@@ -442,21 +468,16 @@ struct EdgeCursor {
 
   bool Matches() const {
     const vid_t neighbor = *it;
+    if (!Neighbors().Contains(neighbor))
+      return false;
+    if (relation->filter.all)
+      return true;
     auto eval = [&] {
       return relation->filter.Matches(
           relation->triplet, incoming ? neighbor : id, incoming ? id : neighbor,
           it.get_data_ptr());
     };
-    // Keep single-pass traversals on the direct predicate path. Only
-    // repeated rows pay for mask lookups on random endpoints.
-    if (!repeated)
-      return Neighbors().Contains(neighbor) && eval();
-    if (!Neighbors().ContainsCached(neighbor))
-      return false;
-    if (relation->filter.all)
-      return true;
-    return relation->filter.stable ? relation->cache->Test(it.cur, eval)
-                                   : eval();
+    return repeated ? relation->cache->Test(it.cur, eval) : eval();
   }
 
   bool Seek() {
@@ -509,7 +530,7 @@ size_t NextNodes(neug_node_cursor* cursor, int64_t& value, bool batch) {
         break;
       const auto id = static_cast<vid_t>(candidate);
       cursor->_next = id + 1;
-      if (rule->ContainsCached(id)) {
+      if (rule->Contains(id)) {
         value = static_cast<int64_t>(rule->prefix | id);
         // Never evaluate a later predicate before the caller asks for it.
         // Limit lookahead to one vertex page for partial scans.

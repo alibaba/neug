@@ -135,8 +135,11 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   from separate property columns. No property column index is exposed.
 
 Within a single callback NeuG can reuse predicate results for the same
-projection and parameters. It fills vertex masks on demand and starts
-caching edge tests when a row is scanned again in the same direction.
+projection and parameters. Node enumeration, row validation and neighbor
+traversal share the same per-label mask of stable vertex predicate results.
+Both matches and rejections are recorded on demand after visibility checks.
+An edge predicate gets its own cache when a row is scanned again in the
+same direction. A vertex predicate alone needs no edge cache.
 The graph view budgets up to 8 MiB for bitmap data plus indexing overhead.
 After the budget is exhausted, uncached records use ordinary predicate
 evaluation. Unfiltered traversals need no masks. A new graph read always
