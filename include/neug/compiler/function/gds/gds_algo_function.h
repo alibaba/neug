@@ -57,11 +57,6 @@ NEUG_API std::unique_ptr<TableFuncBindData> bindGDSFunction(
 // [`NeugCallFunction`] specialization for graph algorithms: wires
 // [`TableFunction::bindFunc`] to [`bindGDSFunction`].
 struct NEUG_API GDSAlgoFunction : public NeugCallFunction {
-  // Parameters are passed per invocation, never stored in the cached input.
-  std::function<execution::Context(const CallFuncInputBase&, IStorageInterface&,
-                                   const execution::ParamsMap&)>
-      execWithParams = nullptr;
-
   GDSAlgoFunction(std::string name, call_input_types inputTypes,
                   call_output_columns outputColumns);
 };

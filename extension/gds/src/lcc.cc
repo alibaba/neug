@@ -22,13 +22,14 @@
 #include "impl/lcc_directed_impl.h"
 #include "impl/lcc_pred_impl.h"
 #include "impl/lcc_undirected_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
 namespace neug {
 namespace gds {
 
-struct LCCInput : public function::CallFuncInputBase {
+struct LCCInput : public GDSInput<LCCInput> {
   ~LCCInput() = default;
 
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -50,8 +51,8 @@ struct LCCInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int32_t degree_threshold;
   int32_t concurrency;
   bool directed;
@@ -96,9 +97,9 @@ std::unique_ptr<function::CallFuncInputBase> LCCFunction::bind(
 }
 
 execution::Context LCCFunction::exec(const function::CallFuncInputBase& input,
-                                     IStorageInterface& g,
-                                     const execution::ParamsMap& params) {
+                                     IStorageInterface& g) {
   const auto& lcc_input = dynamic_cast<const LCCInput&>(input);
+  const auto& params = lcc_input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
   execution::Context ret;
@@ -136,7 +137,7 @@ function::function_set LCCFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, input_types,
                                                               output_columns);
   function->bindFunc = bind;
-  function->execWithParams = exec;
+  function->execFunc = exec;
   func_set.emplace_back(std::move(function));
   return func_set;
 }

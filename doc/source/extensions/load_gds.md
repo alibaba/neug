@@ -98,6 +98,8 @@ The projection stores the predicate expressions, not the parameter values used w
 
 These parameters filter the projected graph; they are separate from algorithm options such as `max_iterations` or BFS `source`.
 
+A parameter name must have a consistent type across the projection predicates. For example, reusing `$x` for both an `INT64` age comparison and a `DOUBLE` weight comparison raises an error naming `$x` and both conflicting types. Use separate names such as `$min_age` and `$min_weight` when the predicates need different parameter types.
+
 Namespace creation and management are shared NeuG capabilities and are not specific to the GDS extension.
 
 For complete documentation on:

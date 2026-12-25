@@ -19,13 +19,14 @@
 #include "impl/page_rank_directed_impl.h"
 #include "impl/page_rank_pred_impl.h"
 #include "impl/page_rank_undirected_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
 namespace neug {
 namespace gds {
 
-struct PageRankInput : public function::CallFuncInputBase {
+struct PageRankInput : public GDSInput<PageRankInput> {
   ~PageRankInput() = default;
   PageRankInput() = default;
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -47,8 +48,8 @@ struct PageRankInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int max_iterations;
   double damping_factor;
   int concurrency;
@@ -91,9 +92,9 @@ std::unique_ptr<function::CallFuncInputBase> PageRankFunction::bind(
 }
 
 execution::Context PageRankFunction::exec(
-    const function::CallFuncInputBase& input, IStorageInterface& g,
-    const execution::ParamsMap& params) {
+    const function::CallFuncInputBase& input, IStorageInterface& g) {
   const auto& func_input = dynamic_cast<const PageRankInput&>(input);
+  const auto& params = func_input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
   execution::Context ret;
   if (func_input.vertex_pred != nullptr || func_input.edge_pred != nullptr) {
@@ -138,7 +139,7 @@ function::function_set PageRankFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execWithParams = exec;
+  function->execFunc = exec;
   funcSet.emplace_back(std::move(function));
   return funcSet;
 }

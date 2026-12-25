@@ -48,9 +48,9 @@ def projected_connection(tmp_path):
             yield conn
 
 
-def _call(implicit, algorithm, options, result):
-    prefix = "USE NAMESPACE filtered " if implicit else ""
-    graph = "" if implicit else "'filtered', "
+def _call(implicit, algorithm, options, result, graph_name="filtered"):
+    prefix = f"USE NAMESPACE {graph_name} " if implicit else ""
+    graph = "" if implicit else f"'{graph_name}', "
     return f"{prefix}CALL {algorithm}({graph}{options}) {result}"
 
 
@@ -146,3 +146,92 @@ def test_index_projection_parameters(projected_connection, algorithm):
         )
         assert [row[0] for row in rows] == ([0, 1] if age == 30 else [0, 1, 2])
         assert len({row[1] for row in rows}) == (len(rows) if weight > 10 else 1)
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+def test_conflicting_projection_parameter_types(projected_connection, implicit):
+    conn = projected_connection
+    conn.execute(
+        "CALL project_graph('shared_type', {'Person': 'n.age >= $x'}, "
+        "{'[Person,Knows,Person]': 'r.weight >= $x'});",
+        parameters={"x": 10},
+    )
+    query = _call(
+        implicit,
+        "page_rank",
+        "{directed: true}",
+        "YIELD node, rank RETURN node.id, rank",
+        graph_name="shared_type",
+    )
+    with pytest.raises(Exception, match=r"Conflicting types.*\$x.*INT64.*DOUBLE"):
+        list(conn.execute(query, parameters={"x": 10}))
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+def test_shared_projection_parameter_same_type(projected_connection, implicit):
+    conn = projected_connection
+    conn.execute(
+        "CALL project_graph('shared_type', "
+        "{'Person': 'CAST(n.age, \"DOUBLE\") >= $x'}, "
+        "{'[Person,Knows,Person]': 'r.weight >= $x'});",
+        parameters={"x": 10.0},
+    )
+    query = _call(
+        implicit,
+        "page_rank",
+        "{directed: true}",
+        "YIELD node, rank RETURN node.id, rank ORDER BY node.id",
+        graph_name="shared_type",
+    )
+    for threshold in [10.0, 30.0, 10.0]:
+        rows = list(conn.execute(query, parameters={"x": threshold}))
+        assert [row[0] for row in rows] == ([0, 1, 2, 3] if threshold == 10 else [0, 1])
+        if threshold == 10:
+            assert rows[1][1] > rows[0][1]
+            assert rows[3][1] > rows[2][1]
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("algorithm", ["bfs", "sssp"])
+def test_path_backtracking_filters_equal_distance_predecessors(
+    projected_connection, implicit, algorithm
+):
+    conn = projected_connection
+    conn.execute(
+        "MATCH (:Person {id: 0})-[r:Knows]->(:Person {id: 2}) SET r.weight = 10.0"
+    )
+    for node in [4, 5]:
+        conn.execute(f"CREATE (:Person {{id: {node}, age: 20}})")
+    # Each target has two predecessors at distance 1. Opposite filtered edges
+    # ensure backtracking must check the predicate regardless of CSR order.
+    for src, dst, weight in [(1, 4, 1.0), (2, 4, 10.0), (1, 5, 10.0), (2, 5, 1.0)]:
+        conn.execute(
+            f"MATCH (a:Person {{id: {src}}}), (b:Person {{id: {dst}}}) "
+            f"CREATE (a)-[:Knows {{weight: {weight}}}]->(b)"
+        )
+    query = _call(
+        implicit,
+        algorithm,
+        "{source: '0', directed: true}",
+        "YIELD node, distance, path RETURN node.id, distance, path",
+    )
+    for threshold in [6.0, 11.0, 6.0]:
+        paths = {
+            node: (distance, path)
+            for node, distance, path in conn.execute(
+                query, parameters={"min_age": 20, "min_weight": threshold}
+            )
+        }
+        for target, predecessor in [(4, 2), (5, 1)]:
+            distance, path = paths[target]
+            if threshold == 11:
+                assert distance == -1
+                assert path is None
+            else:
+                assert distance == 2
+                assert [node["id"] for node in path["nodes"]] == [
+                    0,
+                    predecessor,
+                    target,
+                ]
+                assert [edge["weight"] for edge in path["rels"]] == [10.0, 10.0]

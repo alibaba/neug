@@ -19,6 +19,7 @@
 
 #include "neug/execution/execute/plan_parser.h"
 #include "neug/generated/proto/plan/physical.pb.h"
+#include "neug/utils/exception/exception.h"
 
 namespace neug::execution {
 namespace {
@@ -84,6 +85,33 @@ TEST(PlanParserTest, CollectsGDSProjectionPredicateParameters) {
   const auto original = plan.SerializeAsString();
   EXPECT_EQ(PlanParser::parse_params_type(plan), expected);
   EXPECT_EQ(plan.SerializeAsString(), original);
+}
+
+TEST(PlanParserTest, RejectsConflictingGDSProjectionParameterTypes) {
+  for (const bool reverse : {false, true}) {
+    physical::PhysicalPlan plan;
+    auto* subgraph =
+        plan.add_plan()->mutable_opr()->mutable_gds_algo()->mutable_sub_graph();
+    *subgraph->add_vertex_entries()->mutable_predicate() = parameter(
+        "x", reverse ? ::common::DT_DOUBLE : ::common::DT_SIGNED_INT64);
+    auto* nested = subgraph->add_edge_entries()
+                       ->mutable_predicate()
+                       ->add_operators()
+                       ->mutable_scalar_func();
+    *nested->add_parameters() = parameter(
+        "x", reverse ? ::common::DT_SIGNED_INT64 : ::common::DT_DOUBLE);
+    try {
+      PlanParser::parse_params_type(plan);
+      FAIL() << "Conflicting predicate parameter types must be rejected";
+    } catch (const exception::InvalidArgumentException& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find("$x"), std::string::npos);
+      EXPECT_NE(message.find("INT64"), std::string::npos);
+      EXPECT_NE(message.find("DOUBLE"), std::string::npos);
+    }
+    EXPECT_THROW(PlanParser::parse_params_type(*subgraph),
+                 exception::InvalidArgumentException);
+  }
 }
 
 TEST(PlanParserTest, CollectsIntervalParametersAndDeduplicatesNames) {

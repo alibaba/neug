@@ -180,7 +180,11 @@ A Namespace predicate must return `BOOL`. Predicates support property
 expressions, literals, dynamic query parameters, and scalar operations. Both
 `MATCH` and GDS algorithms bind predicate parameters from the current query.
 See [GDS predicate parameters](../extensions/load_gds.md#query-parameters-in-projection-predicates)
-for Python examples using both GDS calling forms. Supported scalar operations include:
+for Python examples using both GDS calling forms.
+
+For GDS calls, each parameter name must have a consistent type across the node and relationship predicates. Conflicting types are rejected with the parameter name and both types; use distinct parameter names for predicates requiring different types.
+
+Supported scalar operations include:
 
 - comparisons such as `=`, `<>`, `<`, `<=`, `>`, and `>=`;
 - membership and string predicates such as `IN`, `CONTAINS`, `STARTS WITH`, and

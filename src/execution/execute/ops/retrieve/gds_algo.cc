@@ -36,8 +36,7 @@ neug::result<neug::execution::Context> GDSAlgoOpr::Eval(
   if (algo_func_ == nullptr) {
     THROW_RUNTIME_ERROR("GDSAlgoOpr: GDSAlgoFunction pointer is null");
   }
-  if (algo_func_->execFunc == nullptr &&
-      algo_func_->execWithParams == nullptr) {
+  if (algo_func_->execFunc == nullptr) {
     THROW_RUNTIME_ERROR(
         "GDSAlgoOpr: algoExec not registered for GDS algorithm");
   }
@@ -46,9 +45,6 @@ neug::result<neug::execution::Context> GDSAlgoOpr::Eval(
   }
   auto bound_input = algo_input_->bindParams(params);
   const auto& input = bound_input ? *bound_input : *algo_input_;
-  if (algo_func_->execWithParams != nullptr) {
-    return algo_func_->execWithParams(input, graph_interface, params);
-  }
   return algo_func_->execFunc(input, graph_interface);
 }
 

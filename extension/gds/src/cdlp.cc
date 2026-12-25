@@ -17,6 +17,7 @@
 #include "cdlp.h"
 #include "impl/cdlp_impl.h"
 #include "impl/cdlp_pred_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
@@ -25,7 +26,7 @@
 
 namespace neug {
 namespace gds {
-struct CDLPInput : public function::CallFuncInputBase {
+struct CDLPInput : public GDSInput<CDLPInput> {
   ~CDLPInput() = default;
 
   void parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -52,9 +53,9 @@ struct CDLPInput : public function::CallFuncInputBase {
   }
 
   label_t vertex_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
   LabelTriplet edge_triplet;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int32_t max_iterations;
   int32_t node_alias, label_alias;
   int32_t concurrency;
@@ -90,9 +91,9 @@ std::unique_ptr<function::CallFuncInputBase> CDLPFunction::bind(
 }
 
 execution::Context CDLPFunction::exec(const function::CallFuncInputBase& input,
-                                      IStorageInterface& g,
-                                      const execution::ParamsMap& params) {
+                                      IStorageInterface& g) {
   const auto& lp_input = dynamic_cast<const CDLPInput&>(input);
+  const auto& params = lp_input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
   execution::Context ret;
@@ -131,7 +132,7 @@ function::function_set CDLPFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execWithParams = exec;
+  function->execFunc = exec;
 
   funcSet.emplace_back(std::move(function));
   return funcSet;
