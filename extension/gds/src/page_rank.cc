@@ -91,7 +91,8 @@ std::unique_ptr<function::CallFuncInputBase> PageRankFunction::bind(
 }
 
 execution::Context PageRankFunction::exec(
-    const function::CallFuncInputBase& input, IStorageInterface& g) {
+    const function::CallFuncInputBase& input, IStorageInterface& g,
+    const execution::ParamsMap& params) {
   const auto& func_input = dynamic_cast<const PageRankInput&>(input);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
   execution::Context ret;
@@ -100,7 +101,7 @@ execution::Context PageRankFunction::exec(
                           func_input.damping_factor, func_input.max_iterations,
                           func_input.concurrency, func_input.directed,
                           func_input.vertex_pred.get(),
-                          func_input.edge_pred.get());
+                          func_input.edge_pred.get(), params);
     pagerank.compute();
     pagerank.sink(ret, func_input.node_alias, func_input.pr_alias);
   } else if (func_input.directed) {
@@ -137,7 +138,7 @@ function::function_set PageRankFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
   funcSet.emplace_back(std::move(function));
   return funcSet;
 }

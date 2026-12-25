@@ -97,7 +97,8 @@ std::unique_ptr<function::CallFuncInputBase> BFSFunction::bind(
 }
 
 execution::Context BFSFunction::exec(const function::CallFuncInputBase& input,
-                                     IStorageInterface& g) {
+                                     IStorageInterface& g,
+                                     const execution::ParamsMap& params) {
   const auto& bfs_input = dynamic_cast<const BFSInput&>(input);
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
@@ -114,7 +115,7 @@ execution::Context BFSFunction::exec(const function::CallFuncInputBase& input,
     BFSPred bfs(graph, bfs_input.vertex_label, bfs_input.edge_label, source_vid,
                 bfs_input.directed, bfs_input.concurrency,
                 bfs_input.vertex_pred.get(), bfs_input.edge_pred.get(),
-                bfs_input.return_path);
+                bfs_input.return_path, params);
     bfs.compute();
     bfs.sink(ret, bfs_input.node_alias, bfs_input.distance_alias,
              bfs_input.path_alias);
@@ -141,7 +142,7 @@ function::function_set BFSFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
   funcSet.emplace_back(std::move(function));
   return funcSet;
 }

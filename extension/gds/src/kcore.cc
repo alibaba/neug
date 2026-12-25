@@ -93,7 +93,8 @@ std::unique_ptr<function::CallFuncInputBase> KCoreFunction::bind(
 }
 
 execution::Context KCoreFunction::exec(const function::CallFuncInputBase& input,
-                                       IStorageInterface& g) {
+                                       IStorageInterface& g,
+                                       const execution::ParamsMap& params) {
   const auto& kcore_input = dynamic_cast<const KCoreInput&>(input);
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
@@ -102,8 +103,8 @@ execution::Context KCoreFunction::exec(const function::CallFuncInputBase& input,
   if (kcore_input.vertex_pred != nullptr || kcore_input.edge_pred != nullptr) {
     KCorePred runner(graph, kcore_input.vertex_label, kcore_input.edge_label,
                      kcore_input.k, kcore_input.concurrency,
-                     kcore_input.vertex_pred.get(),
-                     kcore_input.edge_pred.get());
+                     kcore_input.vertex_pred.get(), kcore_input.edge_pred.get(),
+                     params);
     runner.compute();
     runner.sink(ret, kcore_input.node_alias, kcore_input.core_alias);
   } else {
@@ -127,7 +128,7 @@ function::function_set KCoreFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, input_types,
                                                               output_columns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
   func_set.emplace_back(std::move(function));
   return func_set;
 }

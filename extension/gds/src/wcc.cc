@@ -83,7 +83,8 @@ std::unique_ptr<function::CallFuncInputBase> WCCFunction::bind(
 }
 
 execution::Context WCCFunction::exec(
-    const function::CallFuncInputBase& input_base, IStorageInterface& g) {
+    const function::CallFuncInputBase& input_base, IStorageInterface& g,
+    const execution::ParamsMap& params) {
   const auto& input = dynamic_cast<const WCCInput&>(input_base);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -92,7 +93,7 @@ execution::Context WCCFunction::exec(
   // variant when a vertex or edge predicate is present.
   if (input.vertex_pred != nullptr || input.edge_pred != nullptr) {
     WCCPred wcc(graph, input.vertex_label, input.edge_label, input.concurrency,
-                input.vertex_pred.get(), input.edge_pred.get());
+                input.vertex_pred.get(), input.edge_pred.get(), params);
     wcc.compute();
     wcc.sink(ret, input.node_alias, input.comp_alias);
   } else {
@@ -120,7 +121,7 @@ function::function_set WCCFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
 
   funcSet.emplace_back(std::move(function));
   return funcSet;

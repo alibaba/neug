@@ -96,7 +96,8 @@ std::unique_ptr<function::CallFuncInputBase> LCCFunction::bind(
 }
 
 execution::Context LCCFunction::exec(const function::CallFuncInputBase& input,
-                                     IStorageInterface& g) {
+                                     IStorageInterface& g,
+                                     const execution::ParamsMap& params) {
   const auto& lcc_input = dynamic_cast<const LCCInput&>(input);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -104,7 +105,8 @@ execution::Context LCCFunction::exec(const function::CallFuncInputBase& input,
   if (lcc_input.vertex_pred != nullptr || lcc_input.edge_pred != nullptr) {
     LCCPred runner(graph, lcc_input.vertex_label, lcc_input.edge_label,
                    lcc_input.directed, lcc_input.concurrency,
-                   lcc_input.vertex_pred.get(), lcc_input.edge_pred.get());
+                   lcc_input.vertex_pred.get(), lcc_input.edge_pred.get(),
+                   params);
     runner.compute();
     runner.sink(ret, lcc_input.node_alias, lcc_input.lcc_alias);
   } else if (lcc_input.directed) {
@@ -134,7 +136,7 @@ function::function_set LCCFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, input_types,
                                                               output_columns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
   func_set.emplace_back(std::move(function));
   return func_set;
 }

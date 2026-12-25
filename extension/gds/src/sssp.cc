@@ -99,7 +99,8 @@ std::unique_ptr<function::CallFuncInputBase> SSSPFunction::bind(
 }
 
 execution::Context SSSPFunction::exec(const function::CallFuncInputBase& input,
-                                      IStorageInterface& g) {
+                                      IStorageInterface& g,
+                                      const execution::ParamsMap& params) {
   const auto& sssp_input = dynamic_cast<const SSSPInput&>(input);
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
@@ -118,7 +119,7 @@ execution::Context SSSPFunction::exec(const function::CallFuncInputBase& input,
     SSSPPred sssp(graph, sssp_input.vertex_label, sssp_input.edge_label,
                   source_vid, sssp_input.directed, sssp_input.edge_weight,
                   sssp_input.concurrency, sssp_input.vertex_pred.get(),
-                  sssp_input.edge_pred.get(), sssp_input.return_path);
+                  sssp_input.edge_pred.get(), sssp_input.return_path, params);
     sssp.compute();
     sssp.sink(ret, sssp_input.node_alias, sssp_input.distance_alias,
               sssp_input.path_alias);
@@ -145,7 +146,7 @@ function::function_set SSSPFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, input_types,
                                                               output_columns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
   func_set.emplace_back(std::move(function));
   return func_set;
 }

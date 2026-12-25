@@ -148,7 +148,8 @@ std::unique_ptr<function::CallFuncInputBase> LeidenFunction::bind(
 }
 
 execution::Context LeidenFunction::exec(
-    const function::CallFuncInputBase& input_base, IStorageInterface& g) {
+    const function::CallFuncInputBase& input_base, IStorageInterface& g,
+    const execution::ParamsMap& params) {
   const auto& input = dynamic_cast<const LeidenInput&>(input_base);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -162,11 +163,11 @@ execution::Context LeidenFunction::exec(
   edge_preds.reserve(input.edge_preds.size());
   for (const auto& pred : input.edge_preds)
     edge_preds.push_back(pred.get());
-  community::Leiden leiden(graph, input.vertex_labels, input.edge_triplets,
-                           input.resolution, input.threshold, input.concurrency,
-                           input.initial_community_property,
-                           input.allow_relocation, input.weight,
-                           std::move(vertex_preds), std::move(edge_preds));
+  community::Leiden leiden(
+      graph, input.vertex_labels, input.edge_triplets, input.resolution,
+      input.threshold, input.concurrency, input.initial_community_property,
+      input.allow_relocation, input.weight, std::move(vertex_preds),
+      std::move(edge_preds), params);
   leiden.compute();
 
   execution::Context ctx;
@@ -187,7 +188,7 @@ function::function_set LeidenFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
 
   funcSet.emplace_back(std::move(function));
   return funcSet;

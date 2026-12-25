@@ -68,6 +68,24 @@ TEST(PlanParserTest, CollectsNestedParametersInSourceAndProjection) {
   }
 }
 
+TEST(PlanParserTest, CollectsGDSProjectionPredicateParameters) {
+  physical::PhysicalPlan plan;
+  auto* subgraph =
+      plan.add_plan()->mutable_opr()->mutable_gds_algo()->mutable_sub_graph();
+  *subgraph->add_vertex_entries()->mutable_predicate() =
+      parameter("min_age", ::common::DT_SIGNED_INT64);
+  subgraph->add_vertex_entries();  // Unfiltered label.
+  *subgraph->add_edge_entries()->mutable_predicate() =
+      parameter("min_weight", ::common::DT_DOUBLE);
+  *subgraph->add_edge_entries()->mutable_predicate() =
+      parameter("min_age", ::common::DT_SIGNED_INT64);
+  const ParamsMetaMap expected{{"min_age", DataType::INT64},
+                               {"min_weight", DataType::DOUBLE}};
+  const auto original = plan.SerializeAsString();
+  EXPECT_EQ(PlanParser::parse_params_type(plan), expected);
+  EXPECT_EQ(plan.SerializeAsString(), original);
+}
+
 TEST(PlanParserTest, CollectsIntervalParametersAndDeduplicatesNames) {
   physical::PhysicalPlan plan;
   auto* predicate =

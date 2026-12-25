@@ -370,6 +370,7 @@ runs:
         trap 'exit "$test_failed"' EXIT
       fi
       python -m pytest -sv tests/test_gds.py
+      python -m pytest -sv tests/test_gds_parameters.py
       python -m pytest -sv tests/test_gds_path.py
       python -m pytest -sv tests/test_gds_concurrency.py
       python -m pytest -sv tests/test_gds_yield.py

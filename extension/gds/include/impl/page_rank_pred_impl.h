@@ -38,13 +38,15 @@ class PageRankPred {
   PageRankPred(const StorageReadInterface& graph, label_t vertex_label,
                label_t edge_label, double damping_factor, int max_iterations,
                int concurrency, bool directed, execution::ExprBase* vertex_pred,
-               execution::ExprBase* edge_pred);
+               execution::ExprBase* edge_pred,
+               const execution::ParamsMap& params = {});
 
   void compute();
   void sink(execution::Context& ctx, int node_alias, int pr_alias);
 
  private:
   const StorageReadInterface& graph_;
+  const execution::ParamsMap params_;
   label_t vertex_label_;
   label_t edge_label_;
   double damping_factor_;

@@ -148,7 +148,8 @@ std::unique_ptr<function::CallFuncInputBase> LouvainFunction::bind(
 }
 
 execution::Context LouvainFunction::exec(
-    const function::CallFuncInputBase& input_base, IStorageInterface& g) {
+    const function::CallFuncInputBase& input_base, IStorageInterface& g,
+    const execution::ParamsMap& params) {
   const auto& input = dynamic_cast<const LouvainInput&>(input_base);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -166,7 +167,7 @@ execution::Context LouvainFunction::exec(
       graph, input.vertex_labels, input.edge_triplets, input.resolution,
       input.threshold, input.concurrency, input.initial_community_property,
       input.allow_relocation, input.weight, std::move(vertex_preds),
-      std::move(edge_preds));
+      std::move(edge_preds), params);
   louvain.compute();
 
   execution::Context ctx;
@@ -187,7 +188,7 @@ function::function_set LouvainFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
 
   funcSet.emplace_back(std::move(function));
   return funcSet;

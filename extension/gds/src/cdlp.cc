@@ -90,7 +90,8 @@ std::unique_ptr<function::CallFuncInputBase> CDLPFunction::bind(
 }
 
 execution::Context CDLPFunction::exec(const function::CallFuncInputBase& input,
-                                      IStorageInterface& g) {
+                                      IStorageInterface& g,
+                                      const execution::ParamsMap& params) {
   const auto& lp_input = dynamic_cast<const CDLPInput&>(input);
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -100,7 +101,8 @@ execution::Context CDLPFunction::exec(const function::CallFuncInputBase& input,
   if (lp_input.vertex_pred != nullptr || lp_input.edge_pred != nullptr) {
     CDLPPred runner(graph, lp_input.vertex_label, lp_input.edge_triplet,
                     lp_input.max_iterations, lp_input.concurrency,
-                    lp_input.vertex_pred.get(), lp_input.edge_pred.get());
+                    lp_input.vertex_pred.get(), lp_input.edge_pred.get(),
+                    params);
     runner.compute();
     runner.sink(ret, lp_input.node_alias, lp_input.label_alias);
   } else {
@@ -129,7 +131,7 @@ function::function_set CDLPFunction::getFunctionSet() {
   auto function = std::make_unique<function::GDSAlgoFunction>(name, inputTypes,
                                                               outputColumns);
   function->bindFunc = bind;
-  function->execFunc = exec;
+  function->execWithParams = exec;
 
   funcSet.emplace_back(std::move(function));
   return funcSet;

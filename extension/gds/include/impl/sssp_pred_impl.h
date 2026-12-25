@@ -38,7 +38,7 @@ class SSSPPred {
            label_t edge_label, vid_t source, bool directed,
            const std::string& edge_weight_prop, int concurrency,
            execution::ExprBase* vertex_pred, execution::ExprBase* edge_pred,
-           bool return_path = false);
+           bool return_path = false, const execution::ParamsMap& params = {});
 
   void sink(execution::Context& ctx, int node_alias, int distance_alias,
             int path_alias);
@@ -47,6 +47,7 @@ class SSSPPred {
 
  private:
   const StorageReadInterface& graph_;
+  const execution::ParamsMap params_;
   label_t vertex_label_;
   label_t edge_label_;
   vid_t source_;

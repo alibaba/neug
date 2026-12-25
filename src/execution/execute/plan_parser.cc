@@ -654,6 +654,20 @@ static void parse_params_type_impl(const physical::PhysicalPlan& plan,
       expression_parse(unfold_opr.input_expr(), params_type);
       break;
     }
+    case physical::PhysicalOpr_Operator::OpKindCase::kGdsAlgo: {
+      const auto& subgraph = plan.plan(i).opr().gds_algo().sub_graph();
+      for (const auto& entry : subgraph.vertex_entries()) {
+        if (entry.has_predicate()) {
+          expression_parse(entry.predicate(), params_type);
+        }
+      }
+      for (const auto& entry : subgraph.edge_entries()) {
+        if (entry.has_predicate()) {
+          expression_parse(entry.predicate(), params_type);
+        }
+      }
+      break;
+    }
     case physical::PhysicalOpr_Operator::OpKindCase::kProcedureCall: {
       const auto& query = plan.plan(i).opr().procedure_call().query();
       for (int j = 0; j < query.arguments_size(); ++j) {
