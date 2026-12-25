@@ -136,7 +136,6 @@ jobs:
       with:
         filters: |
           extension:
-            - '.github/workflows/Linux.yml'
             - '.github/actions/test-cpp/**'
             - '.github/actions/test-python/**'
             - 'CMakeLists.txt'
@@ -274,12 +273,8 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        # Keep the fixture and its output path in the container's namespace.
-        # A fresh directory also avoids nesting copies on reused runners.
-        fixture_dir=$(mktemp -d /tmp/neug-out-of-tree.XXXXXX)
-        cp -R extension/test_out_of_tree/. "$fixture_dir/"
-        test -f "$fixture_dir/extension_config.cmake"
-        echo "config=$fixture_dir/extension_config.cmake" >> "$GITHUB_OUTPUT"
+        cp -R extension/test_out_of_tree "$RUNNER_TEMP/ci-out-of-tree"
+        echo "config=$RUNNER_TEMP/ci-out-of-tree/extension_config.cmake" >> "$GITHUB_OUTPUT"
 
     - name: Build NeuG
       shell: bash
