@@ -36,7 +36,7 @@ class BFSPred {
   BFSPred(const StorageReadInterface& graph, label_t vertex_label,
           label_t edge_label, vid_t source, bool directed, int concurrency,
           execution::ExprBase* vertex_pred, execution::ExprBase* edge_pred,
-          bool return_path = false);
+          bool return_path = false, const execution::ParamsMap& params = {});
 
   void compute();
   void sink(execution::Context& ctx, int node_alias, int distance_alias,
@@ -44,6 +44,7 @@ class BFSPred {
 
  private:
   const StorageReadInterface& graph_;
+  const execution::ParamsMap params_;
   label_t vertex_label_;
   label_t edge_label_;
   vid_t source_;

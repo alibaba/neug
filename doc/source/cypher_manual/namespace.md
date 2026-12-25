@@ -177,9 +177,14 @@ Predicate expressions use the following variables:
 ### Supported Predicate Expressions
 
 A Namespace predicate must return `BOOL`. Predicates support property
-expressions, literals, and scalar operations. `MATCH` also supports dynamic
-parameters in these predicates. See [GDS limitations](#run-a-gds-algorithm-in-a-namespace)
-before using a parameterized projection with an algorithm. Supported scalar operations include:
+expressions, literals, dynamic query parameters, and scalar operations. Both
+`MATCH` and GDS algorithms bind predicate parameters from the current query.
+See [GDS predicate parameters](../extensions/load_gds.md#query-parameters-in-projection-predicates)
+for Python examples using both GDS calling forms.
+
+For GDS calls, each parameter name must have a consistent type across the node and relationship predicates. Conflicting types are rejected with the parameter name and both types; use distinct parameter names for predicates requiring different types.
+
+Supported scalar operations include:
 
 - comparisons such as `=`, `<>`, `<`, `<=`, `>`, and `>=`;
 - membership and string predicates such as `IN`, `CONTAINS`, `STARTS WITH`, and
@@ -365,7 +370,7 @@ If you also pass a graph name to the algorithm, it must match the Namespace. A d
 
 > **Query parameters in predicates**
 >
-> `MATCH` can use a query parameter in a projection predicate such as `n.age >= $min_age`. GDS currently does not pass query parameters to vertex or relationship predicates, even when you supply the values. This affects both explicit graph names and `USE NAMESPACE`. Use literal values in predicates for GDS until [#1332](https://github.com/alibaba/neug/issues/1332) is resolved.
+> Both `MATCH` and GDS use the current query's parameters for node and relationship predicates, with either an explicit GDS graph name or `USE NAMESPACE`. Pass every referenced parameter on each execution; values supplied to `project_graph` are not saved as defaults. Reusing the same projection or cached query with different values changes the selected subgraph. Missing required values raise an error naming the parameter. See [GDS predicate parameters](../extensions/load_gds.md#query-parameters-in-projection-predicates) for examples.
 
 The selection ends with the query. Without `USE NAMESPACE`, pass the graph name explicitly as the first argument.
 

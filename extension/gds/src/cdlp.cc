@@ -17,6 +17,7 @@
 #include "cdlp.h"
 #include "impl/cdlp_impl.h"
 #include "impl/cdlp_pred_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
@@ -25,7 +26,7 @@
 
 namespace neug {
 namespace gds {
-struct CDLPInput : public function::CallFuncInputBase {
+struct CDLPInput : public GDSInput<CDLPInput> {
   ~CDLPInput() = default;
 
   void parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -52,9 +53,9 @@ struct CDLPInput : public function::CallFuncInputBase {
   }
 
   label_t vertex_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
   LabelTriplet edge_triplet;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int32_t max_iterations;
   int32_t node_alias, label_alias;
   int32_t concurrency;
@@ -92,6 +93,7 @@ std::unique_ptr<function::CallFuncInputBase> CDLPFunction::bind(
 execution::Context CDLPFunction::exec(const function::CallFuncInputBase& input,
                                       IStorageInterface& g) {
   const auto& lp_input = dynamic_cast<const CDLPInput&>(input);
+  const auto& params = lp_input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
   execution::Context ret;
@@ -100,7 +102,8 @@ execution::Context CDLPFunction::exec(const function::CallFuncInputBase& input,
   if (lp_input.vertex_pred != nullptr || lp_input.edge_pred != nullptr) {
     CDLPPred runner(graph, lp_input.vertex_label, lp_input.edge_triplet,
                     lp_input.max_iterations, lp_input.concurrency,
-                    lp_input.vertex_pred.get(), lp_input.edge_pred.get());
+                    lp_input.vertex_pred.get(), lp_input.edge_pred.get(),
+                    params);
     runner.compute();
     runner.sink(ret, lp_input.node_alias, lp_input.label_alias);
   } else {

@@ -20,6 +20,7 @@
 
 #include "impl/sssp_impl.h"
 #include "impl/sssp_pred_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/path_utils.h"
 #include "utils/subgraph_utils.h"
@@ -27,7 +28,7 @@
 namespace neug {
 namespace gds {
 
-struct SSSPInput : public function::CallFuncInputBase {
+struct SSSPInput : public GDSInput<SSSPInput> {
   ~SSSPInput() = default;
 
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -49,13 +50,13 @@ struct SSSPInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   std::string source;
   bool directed;
   std::string edge_weight;
   int32_t concurrency;
-  bool return_path;
+  bool return_path = false;
   int32_t node_alias;
   int32_t distance_alias;
   int32_t path_alias;
@@ -101,6 +102,7 @@ std::unique_ptr<function::CallFuncInputBase> SSSPFunction::bind(
 execution::Context SSSPFunction::exec(const function::CallFuncInputBase& input,
                                       IStorageInterface& g) {
   const auto& sssp_input = dynamic_cast<const SSSPInput&>(input);
+  const auto& params = sssp_input.params;
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -118,7 +120,7 @@ execution::Context SSSPFunction::exec(const function::CallFuncInputBase& input,
     SSSPPred sssp(graph, sssp_input.vertex_label, sssp_input.edge_label,
                   source_vid, sssp_input.directed, sssp_input.edge_weight,
                   sssp_input.concurrency, sssp_input.vertex_pred.get(),
-                  sssp_input.edge_pred.get(), sssp_input.return_path);
+                  sssp_input.edge_pred.get(), sssp_input.return_path, params);
     sssp.compute();
     sssp.sink(ret, sssp_input.node_alias, sssp_input.distance_alias,
               sssp_input.path_alias);

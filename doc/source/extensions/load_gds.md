@@ -60,9 +60,45 @@ RETURN node.fName, rank;
 
 An explicit graph name inside `USE NAMESPACE` must match the selected Namespace. A conflicting name raises a binding error. Each new query must select a Namespace or pass the graph name explicitly.
 
-> **Query parameters in predicates**
->
-> With either calling form, GDS currently does not pass query parameters to vertex or relationship predicates in the projection. For example, `MATCH` can use `n.age >= $min_age`, but PageRank cannot read `$min_age` even when the query supplies it. Use a literal such as `n.age >= 18` for GDS. See [#1332](https://github.com/alibaba/neug/issues/1332).
+### Query Parameters in Projection Predicates
+
+All GDS algorithms support query parameters in projected node and relationship predicates, with either an explicit graph name or `USE NAMESPACE`. Supply the values through the current query's `parameters` argument, just as for `MATCH`.
+
+For example, assume `conn` is a Python connection to a database containing `Person(id, age)` nodes and `Knows(weight)` relationships:
+
+```python
+conn.execute("LOAD gds;")
+conn.execute(
+    "CALL project_graph('filtered_social', "
+    "{'Person': 'n.age >= $min_age'}, "
+    "{'[Person,Knows,Person]': 'r.weight >= $min_weight'});",
+    parameters={"min_age": 18, "min_weight": 5.0},
+)
+
+# Explicit graph name: include adults and relationships with weight >= 5.
+query = (
+    "CALL page_rank('filtered_social', {max_iterations: 20}) "
+    "YIELD node, rank RETURN node.id, rank;"
+)
+rows = list(conn.execute(query, parameters={"min_age": 18, "min_weight": 5.0}))
+
+# Reuse the same projection and query with different predicate values.
+rows = list(conn.execute(query, parameters={"min_age": 30, "min_weight": 10.0}))
+
+# Omitting the graph name inside USE NAMESPACE uses the same parameters.
+rows = list(conn.execute(
+    "USE NAMESPACE filtered_social "
+    "CALL page_rank({max_iterations: 20}) "
+    "YIELD node, rank RETURN node.id, rank;",
+    parameters={"min_age": 30, "min_weight": 10.0},
+))
+```
+
+The projection stores the predicate expressions, not the parameter values used when it was created. Values are bound for each algorithm invocation and are not retained in cached query plans. Supply every parameter referenced by either predicate on each execution, including when reusing a query. A missing value raises an error naming the parameter, such as `Missing query parameter: $min_weight`.
+
+These parameters filter the projected graph; they are separate from algorithm options such as `max_iterations` or BFS `source`.
+
+A parameter name must have a consistent type across the projection predicates. For example, reusing `$x` for both an `INT64` age comparison and a `DOUBLE` weight comparison raises an error naming `$x` and both conflicting types. Use separate names such as `$min_age` and `$min_weight` when the predicates need different parameter types.
 
 Namespace creation and management are shared NeuG capabilities and are not specific to the GDS extension.
 

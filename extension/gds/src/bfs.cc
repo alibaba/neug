@@ -19,6 +19,7 @@
 #include "impl/bfs_impl.h"
 #include "impl/bfs_pred_impl.h"
 #include "neug/execution/common/context.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/path_utils.h"
 #include "utils/subgraph_utils.h"
@@ -26,7 +27,7 @@
 namespace neug {
 namespace gds {
 
-struct BFSInput : public function::CallFuncInputBase {
+struct BFSInput : public GDSInput<BFSInput> {
   ~BFSInput() = default;
 
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -48,12 +49,12 @@ struct BFSInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   std::string source;
   int32_t concurrency;
   bool directed;
-  bool return_path;
+  bool return_path = false;
   int32_t node_alias;
   int32_t distance_alias;
   int32_t path_alias;
@@ -99,6 +100,7 @@ std::unique_ptr<function::CallFuncInputBase> BFSFunction::bind(
 execution::Context BFSFunction::exec(const function::CallFuncInputBase& input,
                                      IStorageInterface& g) {
   const auto& bfs_input = dynamic_cast<const BFSInput&>(input);
+  const auto& params = bfs_input.params;
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
   vid_t source_vid;
@@ -114,7 +116,7 @@ execution::Context BFSFunction::exec(const function::CallFuncInputBase& input,
     BFSPred bfs(graph, bfs_input.vertex_label, bfs_input.edge_label, source_vid,
                 bfs_input.directed, bfs_input.concurrency,
                 bfs_input.vertex_pred.get(), bfs_input.edge_pred.get(),
-                bfs_input.return_path);
+                bfs_input.return_path, params);
     bfs.compute();
     bfs.sink(ret, bfs_input.node_alias, bfs_input.distance_alias,
              bfs_input.path_alias);

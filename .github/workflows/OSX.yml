@@ -131,6 +131,7 @@ jobs:
             - 'tools/python_bind/tests/test_hnsw_index.py'
             - 'tools/python_bind/tests/test_hnsw_index_tp.py'
             - 'tools/python_bind/tests/test_gds.py'
+            - 'tools/python_bind/tests/test_gds_parameters.py'
             - 'tools/python_bind/tests/test_gds_path.py'
             - 'tools/python_bind/tests/test_gds_concurrency.py'
             - 'tools/python_bind/tests/test_gds_yield.py'
