@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "neug/common/types/graph_types.h"
@@ -35,10 +38,143 @@ class GraphRead {
   neug_connection& connection_;
 };
 
+// Pages belong to one synchronous read. Cache only successful evaluations,
+// including negative results. Never retain an edge, its payload or a cursor.
+constexpr size_t kSlots = 16384;
+using Mask = std::array<uint64_t, kSlots / 64>;
+
+struct PredicatePage {
+  Mask known{};
+  Mask accepted{};
+
+  std::optional<bool> Lookup(uintptr_t key) const {
+    const auto word = key % kSlots / 64;
+    const auto bit = uint64_t{1} << (key % 64);
+    if (!(known[word] & bit))
+      return std::nullopt;
+    return (accepted[word] & bit) != 0;
+  }
+
+  void Store(uintptr_t key, bool result) {
+    const auto word = key % kSlots / 64;
+    const auto bit = uint64_t{1} << (key % 64);
+    if (result)
+      accepted[word] |= bit;
+    known[word] |= bit;
+  }
+};
+
+// Bound bitmap payload across all filters in the read. Fall back to direct
+// evaluation when the budget is exhausted.
+struct CacheBudget {
+  size_t pages = (8 * 1024 * 1024) / sizeof(PredicatePage);
+};
+
+// Two sparse levels cover the u32 local ID space. Looking up a high ID
+// must not allocate a directory proportional to that ID.
+template <typename Page>
+struct VertexPages {
+  static constexpr size_t kFanout = 512;
+  static_assert(uint64_t{kFanout} * kFanout * kSlots >
+                std::numeric_limits<vid_t>::max());
+  static_assert(sizeof(Page) == sizeof(PredicatePage));
+  using Directory = std::array<std::unique_ptr<Page>, kFanout>;
+  CacheBudget& budget;
+  std::vector<std::unique_ptr<Directory>> directories;
+
+  explicit VertexPages(CacheBudget& budget) : budget(budget) {}
+
+  Page* Find(vid_t id) const {
+    const auto index = id / kSlots;
+    const auto group = index / kFanout;
+    if (group >= directories.size() || !directories[group])
+      return nullptr;
+    return (*directories[group])[index % kFanout].get();
+  }
+
+  Page* Get(vid_t id) {
+    const auto index = id / kSlots;
+    const auto group = index / kFanout;
+    if (group >= directories.size()) {
+      if (!budget.pages)
+        return nullptr;
+      directories.resize(group + 1);
+    }
+    auto& directory = directories[group];
+    if (!directory) {
+      if (!budget.pages)
+        return nullptr;
+      directory = std::make_unique<Directory>();
+    }
+    auto& page = (*directory)[index % kFanout];
+    if (!page && budget.pages) {
+      page = std::make_unique<Page>();
+      --budget.pages;
+    }
+    return page.get();
+  }
+};
+
+struct EdgeCache {
+  struct RowVisits {
+    Mask outgoing{};
+    Mask incoming{};
+  };
+  VertexPages<RowVisits> visited;
+  std::unordered_map<uintptr_t, PredicatePage> pages;
+  uintptr_t last_block = 0;
+  PredicatePage* last = nullptr;
+
+  explicit EdgeCache(CacheBudget& budget) : visited(budget) {}
+
+  // Only memoize edges on a repeated row scan, so one-shot queries don't
+  // allocate the more expensive edge masks.
+  bool Repeated(vid_t id, bool incoming) {
+    auto* page = visited.Get(id);
+    if (!page)
+      return false;
+    auto& word = (incoming ? page->incoming : page->outgoing)[id % kSlots / 64];
+    const auto bit = uint64_t{1} << (id % 64);
+    const bool repeated = (word & bit) != 0;
+    word |= bit;
+    return repeated;
+  }
+
+  PredicatePage* Resolve(uintptr_t block) {
+    auto found = pages.find(block);
+    if (found == pages.end()) {
+      if (!visited.budget.pages)
+        return nullptr;
+      found = pages.try_emplace(block).first;
+      --visited.budget.pages;
+    }
+    last_block = block;
+    last = &found->second;
+    return last;
+  }
+
+  template <class Eval>
+  bool Test(const void* record, Eval eval) {
+    // Every visible record remains borrowed for the callback, as for spans.
+    // Parallel edges have distinct slots. Relocated rows use fresh keys.
+    const auto key = reinterpret_cast<uintptr_t>(record) / sizeof(vid_t);
+    const auto block = key / kSlots;
+    auto* page = last && block == last_block ? last : Resolve(block);
+    if (!page)
+      return eval();
+    if (auto hit = page->Lookup(key))
+      return *hit;
+    const bool result = eval();
+    page->Store(key, result);
+    return result;
+  }
+};
+
 // Multiple entries for one label or triplet are alternatives. A record
 // matching multiple predicates must still be yielded just once.
 struct Filter {
   bool all = false;
+  bool stable = true;
   std::vector<execution::GeneralPred> predicates;
 
   void Add(const ::common::Expression& expression, execution::VarType kind,
@@ -47,6 +183,21 @@ struct Filter {
     if (expression.operators().empty()) {
       all = true;
       return;
+    }
+    // Whitelist operators over snapshot data and fixed read parameters.
+    // Scalar functions, UDFs and nested expressions can be volatile.
+    for (const auto& op : expression.operators()) {
+      switch (op.item_case()) {
+      case ::common::ExprOpr::kVar:
+      case ::common::ExprOpr::kConst:
+      case ::common::ExprOpr::kParam:
+      case ::common::ExprOpr::kLogical:
+      case ::common::ExprOpr::kArith:
+      case ::common::ExprOpr::kBrace:
+        break;
+      default:
+        stable = false;
+      }
     }
     auto parsed = execution::parse_expression(expression, {}, kind);
     predicates.emplace_back(parsed->bind(&storage, params));
@@ -66,11 +217,62 @@ struct Nodes {
   Filter filter;
   std::vector<const Relation*> outgoing;
   std::vector<const Relation*> incoming;
+  std::unique_ptr<VertexPages<PredicatePage>> cache;
+  const uint64_t prefix =
+      static_cast<uint64_t>(encode_unique_vertex_id(label, 0));
+
+  // Skip only records with an already evaluated false predicate. Unknown
+  // positions must still be visited in order, including after an early exit.
+  size_t NextCandidate(vid_t v) const {
+    if (!cache)
+      return v;
+    auto* page = cache->Find(v);
+    if (!page)
+      return v;
+    const auto word = v % kSlots / 64;
+    const auto rejected = page->known[word] & ~page->accepted[word];
+    return size_t{v} + std::countr_one(rejected >> (v % 64));
+  }
 
   bool Contains(vid_t v) const {
-    return vertices.valid(v) && filter.Matches(label, v);
+    // A vertex has the same projection membership when enumerated, used
+    // as a row root, or encountered as the endpoint of any relation.
+    return vertices.valid(v) && (filter.all || MatchesFilter(v));
+  }
+
+  bool MatchesFilter(vid_t v) const {
+    auto* page = cache ? cache->Find(v) : nullptr;
+    if (page) {
+      if (auto hit = page->Lookup(v))
+        return *hit;
+    }
+    const bool result = filter.Matches(label, v);
+    if (!page && cache)
+      page = cache->Get(v);
+    if (page)
+      page->Store(v, result);
+    return result;
   }
 };
+
+neug_type WeightType(DataTypeId type) {
+  switch (type) {
+  case DataTypeId::kInt32:
+    return NEUG_TYPE_INT32;
+  case DataTypeId::kUInt32:
+    return NEUG_TYPE_UINT32;
+  case DataTypeId::kInt64:
+    return NEUG_TYPE_INT64;
+  case DataTypeId::kUInt64:
+    return NEUG_TYPE_UINT64;
+  case DataTypeId::kFloat:
+    return NEUG_TYPE_FLOAT;
+  case DataTypeId::kDouble:
+    return NEUG_TYPE_DOUBLE;
+  default:
+    throw Error(NEUG_ERROR_TYPE, "Expected a numeric edge weight");
+  }
+}
 
 struct Relation {
   LabelTriplet triplet;
@@ -80,6 +282,8 @@ struct Relation {
   CsrView incoming;
   Filter filter;
   std::optional<EdgeDataAccessor> weight;
+  neug_type weight_type;
+  std::unique_ptr<EdgeCache> cache;
 
   double Weight(const NbrIterator& it) const {
     if (!weight)
@@ -104,6 +308,7 @@ using namespace neug;
 using namespace neug::capi;
 
 struct neug_graph_view {
+  CacheBudget budget;
   std::array<std::unique_ptr<Nodes>, 256> nodes;
   std::map<uint32_t, Relation> relations;
 
@@ -117,7 +322,7 @@ struct neug_graph_view {
       auto& node = nodes[label];
       if (!node) {
         node = std::make_unique<Nodes>(
-            Nodes{label, storage.GetVertexSet(label), {}, {}, {}});
+            Nodes{label, storage.GetVertexSet(label), {}, {}, {}, {}});
       }
       node->filter.Add(v.predicate(), execution::VarType::kVertex, storage,
                        params);
@@ -138,14 +343,6 @@ struct neug_graph_view {
           Require(table->has_property(weight),
                   "Edge weight property is missing", NEUG_ERROR_TYPE);
           accessor.emplace(storage.GetEdgeDataAccessor(src, dst, rel, weight));
-          switch (accessor->data_type()) {
-#define NUMERIC(id, type) case DataTypeId::id:
-            FOR_EACH_NUMERIC_DATA_TYPE(NUMERIC)
-#undef NUMERIC
-            break;
-          default:
-            throw Error(NEUG_ERROR_TYPE, "Expected a numeric edge weight");
-          }
         }
         found =
             relations
@@ -157,13 +354,25 @@ struct neug_graph_view {
                              storage.GetGenericOutgoingGraphView(src, dst, rel),
                              storage.GetGenericIncomingGraphView(dst, src, rel),
                              {},
-                             accessor})
+                             accessor,
+                             accessor ? WeightType(accessor->data_type())
+                                      : NEUG_TYPE_DOUBLE,
+                             {}})
                 .first;
         nodes[src]->outgoing.push_back(&found->second);
         nodes[dst]->incoming.push_back(&found->second);
       }
       found->second.filter.Add(e.predicate(), execution::VarType::kEdge,
                                storage, params);
+    }
+    for (auto& node : nodes) {
+      if (node && !node->filter.all && node->filter.stable)
+        node->cache = std::make_unique<VertexPages<PredicatePage>>(budget);
+    }
+    for (auto& entry : relations) {
+      auto& r = entry.second;
+      if (!r.filter.all && r.filter.stable)
+        r.cache = std::make_unique<EdgeCache>(budget);
     }
   }
 };
@@ -183,9 +392,66 @@ struct EdgeCursor {
   const Nodes* root;
   vid_t id;
   bool incoming;
+  bool repeated;
   size_t next;
   const Relation* relation;
   NbrIterator it;
+
+  static EdgeCursor Open(const neug_graph_view* graph, int64_t node,
+                         uint8_t direction) {
+    Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
+    const auto [label, id] = decode_unique_vertex_id(node);
+    const auto& root = graph->nodes[label];
+    Require(root && (root->prefix | id) == static_cast<uint64_t>(node) &&
+                root->Contains(id),
+            "Node is outside the projection", NEUG_ERROR_INDEX);
+    return {root.get(), id, direction == NEUG_INCOMING, false, 0, nullptr, {}};
+  }
+
+  // Never advance this cursor on a miss. A degree can include tombstones
+  // and newer inserts even in a database reopened from a checkpoint.
+  bool WholeRow(neug_edge_span& span) const {
+    // Reopening a complete row must not require re-evaluating a volatile
+    // root predicate, even for a label with no incident relations.
+    if (!root->filter.all && !root->filter.stable)
+      return false;
+    const auto& rules = incoming ? root->incoming : root->outgoing;
+    if (rules.empty())
+      return true;
+    if (rules.size() != 1)
+      return false;
+    const auto& rule = *rules.front();
+    const auto& other = incoming ? *rule.source : *rule.target;
+    if (!rule.filter.all || !other.filter.all ||
+        (rule.weight && !rule.weight->is_bundled()))
+      return false;
+    const auto& view = incoming ? rule.incoming : rule.outgoing;
+    const auto row = view.get_edges(id);
+    if (row.empty())
+      return true;
+    auto current = row.begin();
+    if (current.cur != row.start_ptr)
+      return false;
+    const auto* first = static_cast<const unsigned char*>(row.start_ptr);
+    const auto stride = static_cast<size_t>(row.cfg.stride);
+    size_t count = 0;
+    do {
+      if (!other.vertices.valid(*current))
+        return false;
+      ++current;
+      ++count;
+      if (current.cur != first + count * stride)
+        return false;
+    } while (current.cur != current.end);
+    span.neighbors = {first, count, stride, other.prefix};
+    span.relationship_type = rule.triplet.edge_label;
+    span.weight_type = rule.weight_type;
+    if (rule.weight)
+      span.weights = first + row.cfg.data_offset;
+    else
+      span.constant_weight = 1.0;
+    return true;
+  }
 
   static EdgeCursor Load(const neug_edge_cursor* cursor) {
     static_assert(std::is_trivially_copyable_v<EdgeCursor>);
@@ -207,10 +473,16 @@ struct EdgeCursor {
 
   bool Matches() const {
     const vid_t neighbor = *it;
-    return Neighbors().Contains(neighbor) &&
-           relation->filter.Matches(relation->triplet, incoming ? neighbor : id,
-                                    incoming ? id : neighbor,
-                                    it.get_data_ptr());
+    if (!Neighbors().Contains(neighbor))
+      return false;
+    if (relation->filter.all)
+      return true;
+    auto eval = [&] {
+      return relation->filter.Matches(
+          relation->triplet, incoming ? neighbor : id, incoming ? id : neighbor,
+          it.get_data_ptr());
+    };
+    return repeated ? relation->cache->Test(it.cur, eval) : eval();
   }
 
   bool Seek() {
@@ -226,9 +498,62 @@ struct EdgeCursor {
       relation = rules[next++];
       const auto& view = incoming ? relation->incoming : relation->outgoing;
       it = view.get_edges(id).begin();
+      repeated = relation->cache && it.cur != it.end &&
+                 relation->cache->Repeated(id, incoming);
     }
   }
+
+  // Seek has already validated the first entry. NbrIterator can skip
+  // tombstones and newer records. Stop at gaps, filters or row boundaries.
+  neug_neighbor_span TakeRun(bool single = false) {
+    static_assert(std::is_same_v<vid_t, uint32_t>);
+    const auto* first = static_cast<const unsigned char*>(it.cur);
+    const auto stride = static_cast<size_t>(it.cfg.stride);
+    size_t count = 0;
+    for (;;) {
+      ++count;
+      ++it;
+      if (single || it.cur == it.end || it.cur != first + count * stride)
+        break;
+      if (!Matches()) {
+        ++it;
+        break;
+      }
+    }
+    return {first, count, stride, Neighbors().prefix};
+  }
 };
+
+size_t NextNodes(neug_node_cursor* cursor, int64_t& value, bool batch) {
+  Require(cursor && cursor->_graph, "Invalid node cursor");
+  const auto& nodes = cursor->_graph->nodes;
+  while (cursor->_label < nodes.size()) {
+    const auto& rule = nodes[cursor->_label];
+    while (rule && cursor->_next < rule->vertices.size()) {
+      const auto candidate = rule->NextCandidate(cursor->_next);
+      if (candidate >= rule->vertices.size())
+        break;
+      const auto id = static_cast<vid_t>(candidate);
+      cursor->_next = id + 1;
+      if (rule->Contains(id)) {
+        value = static_cast<int64_t>(rule->prefix | id);
+        // Never evaluate a later predicate before the caller asks for it.
+        // Limit lookahead to one vertex page for partial scans.
+        if (batch && rule->filter.all) {
+          while (cursor->_next < rule->vertices.size() &&
+                 cursor->_next - id < kSlots &&
+                 rule->vertices.valid(cursor->_next))
+            ++cursor->_next;
+        }
+        return cursor->_next - id;
+      }
+    }
+    ++cursor->_label;
+    cursor->_next = 0;
+  }
+  return 0;
+}
+
 }  // namespace
 
 neug_status neug_connection_read_graph(neug_connection* connection,
@@ -301,21 +626,17 @@ neug_status neug_graph_nodes_next(neug_node_cursor* cursor, int64_t* output,
   return Guard(error, [&] {
     auto& value = Output(output);
     auto& present = Output(has_value);
-    Require(cursor && cursor->_graph, "Invalid node cursor");
-    const auto& nodes = cursor->_graph->nodes;
-    while (cursor->_label < nodes.size()) {
-      const auto& rule = nodes[cursor->_label];
-      while (rule && cursor->_next < rule->vertices.size()) {
-        const auto id = cursor->_next++;
-        if (rule->Contains(id)) {
-          value = encode_unique_vertex_id(rule->label, id);
-          present = 1;
-          return;
-        }
-      }
-      ++cursor->_label;
-      cursor->_next = 0;
-    }
+    present = NextNodes(cursor, value, false) != 0;
+  });
+}
+
+neug_status neug_graph_nodes_next_range(neug_node_cursor* cursor,
+                                        int64_t* first, size_t* count,
+                                        neug_error** error) {
+  return Guard(error, [&] {
+    auto& value = Output(first);
+    auto& length = Output(count);
+    length = NextNodes(cursor, value, true);
   });
 }
 
@@ -324,15 +645,27 @@ neug_status neug_graph_edges(const neug_graph_view* graph, int64_t node,
                              neug_error** error) {
   return Guard(error, [&] {
     auto& cursor = Output(output);
-    Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
-    const auto [label, id] = decode_unique_vertex_id(node);
-    const auto& root = graph->nodes[label];
-    Require(encode_unique_vertex_id(label, id) == node && root &&
-                root->Contains(id),
-            "Node is outside the projection", NEUG_ERROR_INDEX);
-    EdgeCursor{root.get(), id, direction == NEUG_INCOMING, 0, nullptr, {}}.Save(
-        &cursor);
+    EdgeCursor::Open(graph, node, direction).Save(&cursor);
   });
+}
+
+neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
+                                uint8_t direction, neug_edge_span* output,
+                                neug_edge_cursor* cursor, uint8_t* complete,
+                                neug_error** error) {
+  const auto status = Guard(error, [&] {
+    auto& span = Output(output);
+    auto& done = Output(complete);
+    Require(cursor, "Edge cursor is NULL");
+    const auto state = EdgeCursor::Open(graph, node, direction);
+    if (state.WholeRow(span))
+      done = 1;
+    else
+      state.Save(cursor);
+  });
+  if (status != NEUG_OK && cursor)
+    *cursor = {};
+  return status;
 }
 
 neug_status neug_graph_edges_next(neug_edge_cursor* cursor,
@@ -360,29 +693,38 @@ neug_status neug_graph_neighbors_next_span(neug_edge_cursor* cursor,
                                            neug_neighbor_span* output,
                                            neug_error** error) {
   return Guard(error, [&] {
-    static_assert(std::is_same_v<vid_t, uint32_t>);
     auto& span = Output(output);
     auto state = EdgeCursor::Load(cursor);
+    if (state.Seek())
+      span = state.TakeRun();
+    state.Save(cursor);
+  });
+}
+
+neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
+                                       neug_edge_span* output,
+                                       neug_error** error) {
+  return Guard(error, [&] {
+    auto& result = Output(output);
+    auto state = EdgeCursor::Load(cursor);
     if (state.Seek()) {
-      auto& it = state.it;
-      const auto* first = static_cast<const unsigned char*>(it.cur);
-      const auto stride = static_cast<size_t>(it.cfg.stride);
-      size_t count = 0;
-      // NbrIterator can skip tombstones or newer records. End a run at
-      // every physical gap, rejected predicate or relation boundary.
-      for (;;) {
-        ++count;
-        ++it;
-        if (it.cur == it.end || it.cur != first + count * stride)
-          break;
-        if (!state.Matches()) {
-          ++it;
-          break;
-        }
+      // Publish only after weight decoding and all predicates succeed.
+      neug_edge_span span{};
+      const auto& relation = *state.relation;
+      span.relationship_type = relation.triplet.edge_label;
+      if (relation.weight && relation.weight->is_bundled()) {
+        span.weight_type = relation.weight_type;
+        span.weights =
+            static_cast<const unsigned char*>(state.it.get_data_ptr());
+        span.neighbors = state.TakeRun();
+      } else {
+        // Detached column indices need not be contiguous. Resolve only this
+        // entry so a later NULL cannot fail an earlier successful read.
+        span.weight_type = NEUG_TYPE_DOUBLE;
+        span.constant_weight = relation.Weight(state.it);
+        span.neighbors = state.TakeRun(relation.weight.has_value());
       }
-      span = {first, count, stride,
-              static_cast<uint64_t>(
-                  encode_unique_vertex_id(state.Neighbors().label, 0))};
+      result = span;
     }
     state.Save(cursor);
   });

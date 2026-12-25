@@ -1,4 +1,5 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -37,10 +38,13 @@ struct Walk {
   std::vector<int64_t> nodes, neighbors;
   std::vector<neug_graph_edge> edges;
   std::vector<size_t> runs;
+  std::vector<int64_t> bundled_weights;
+  size_t bundled_runs = 0;
+  uint8_t complete = 0;
 
   Walk(int64_t id, uint8_t dir) : root(id), direction(dir) {}
 
-  void Check(const neug_graph_view* graph) {
+  void Check(const neug_graph_view* graph, Walk* interleaved = nullptr) {
     neug_error* error = nullptr;
     neug_node_cursor vertices{};
     C_OK(neug_graph_nodes(graph, &vertices, &error));
@@ -52,6 +56,19 @@ struct Walk {
         break;
       nodes.push_back(node);
     }
+    C_OK(neug_graph_nodes(graph, &vertices, &error));
+    size_t seen = 0;
+    for (;;) {
+      int64_t first;
+      size_t count;
+      C_OK(neug_graph_nodes_next_range(&vertices, &first, &count, &error));
+      if (!count)
+        break;
+      ASSERT_LE(count, nodes.size() - seen);
+      for (size_t i = 0; i < count; ++i)
+        EXPECT_EQ(first + static_cast<int64_t>(i), nodes[seen++]);
+    }
+    EXPECT_EQ(seen, nodes.size());
 
     neug_edge_cursor cursor{};
     C_OK(neug_graph_edges(graph, root, direction, &cursor, &error));
@@ -78,6 +95,52 @@ struct Walk {
       }
     }
     ASSERT_EQ(edges.size(), neighbors.size());
+    neug_edge_cursor weighted{};
+    neug_edge_span span{};
+    C_OK(neug_graph_open_row(graph, root, direction, &span, &weighted,
+                             &complete, &error));
+    EXPECT_EQ(span.neighbors.count, complete ? edges.size() : 0u);
+    if (interleaved) {
+      ASSERT_EQ(complete, 1);
+      // Keep the borrowed span across another traversal, then decode it
+      // directly without reopening this row.
+      interleaved->Check(graph);
+    }
+    size_t index = 0;
+    for (;;) {
+      if (!complete) {
+        C_OK(neug_graph_edges_next_span(&weighted, &span, &error));
+      }
+      const auto& ids = span.neighbors;
+      if (!ids.count)
+        break;
+      if (span.weights) {
+        ASSERT_EQ(span.weight_type, NEUG_TYPE_INT64);
+        ASSERT_NE(ids.data, nullptr);
+        ++bundled_runs;
+      } else {
+        ASSERT_EQ(span.weight_type, NEUG_TYPE_DOUBLE);
+      }
+      for (size_t i = 0; i < ids.count; ++i, ++index) {
+        ASSERT_LT(index, edges.size());
+        uint32_t local;
+        std::memcpy(&local, ids.data + i * ids.stride, sizeof(local));
+        EXPECT_EQ(static_cast<int64_t>(ids.id_prefix | local),
+                  neighbors[index]);
+        EXPECT_EQ(span.relationship_type, edges[index].relationship_type);
+        double value = span.constant_weight;
+        if (span.weights) {
+          int64_t cost;
+          std::memcpy(&cost, span.weights + i * ids.stride, sizeof(cost));
+          bundled_weights.push_back(cost);
+          value = static_cast<double>(cost);
+        }
+        EXPECT_EQ(value, edges[index].weight);
+      }
+      if (complete)
+        break;
+    }
+    EXPECT_EQ(index, edges.size());
     for (size_t i = 0; i < edges.size(); ++i) {
       EXPECT_EQ(edges[i].source,
                 direction == NEUG_INCOMING ? neighbors[i] : root);
@@ -99,7 +162,10 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   Query(
       "MATCH (a:Person {id:1}), (b:Person {id:2}), (c:Person {id:3}) "
       "CREATE (a)-[:KNOWS {since:2010}]->(b), "
-      "(a)-[:KNOWS {since:2026}]->(b), (a)-[:KNOWS {since:2025}]->(c);");
+      "(a)-[:KNOWS {since:9007199254740993}]->(b), "
+      "(a)-[:KNOWS {since:2025}]->(c);");
+  // 2^53 + 1 cannot round-trip through the scalar cursor's double.
+  const std::vector<int64_t> exact{2024, 9007199254740993LL};
   const auto params = R"({"year":2020})";
   Query(
       "CALL project_graph('adults', {'Person':'n.age >= 18'}, "
@@ -113,9 +179,10 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(out.nodes, (std::vector<int64_t>{a, b}));
   EXPECT_EQ(out.neighbors, (std::vector<int64_t>{b, b}));
   EXPECT_EQ(out.runs, (std::vector<size_t>{1, 1}));
+  EXPECT_FALSE(out.complete);
   ASSERT_EQ(out.edges.size(), 2u);
   EXPECT_EQ(out.edges[0].weight, 2024);
-  EXPECT_EQ(out.edges[1].weight, 2026);
+  EXPECT_EQ(out.bundled_weights, exact);
   EXPECT_EQ(out.edges[0].relationship_type, out.edges[1].relationship_type);
 
   Walk in(b, NEUG_INCOMING);
@@ -123,7 +190,7 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
                                   S("since"), Walk::Read, &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
   ASSERT_EQ(in.edges.size(), 2u);
-  EXPECT_EQ(in.edges[1].weight, 2026);
+  EXPECT_EQ(in.bundled_weights, exact);
 
   Query("MATCH (:Person)-[r:KNOWS]->(:Person) WHERE r.since=2010 DELETE r;");
   Walk after(a, NEUG_OUTGOING);
@@ -133,6 +200,109 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(after.neighbors, (std::vector<int64_t>{b, b}));
   ASSERT_EQ(after.edges.size(), 2u);
   EXPECT_EQ(after.edges.front().weight, 1.0);
+}
+
+TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
+  Contacts();
+  Query(
+      "CREATE REL TABLE LINK(FROM Person TO Person, cost INT64, tag STRING);");
+  Query(
+      "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+      "CREATE (a)-[:LINK {cost:1, tag:'a'}]->(b), "
+      "(a)-[:LINK {cost:2, tag:'b'}]->(b);");
+  Query(
+      "CALL project_graph('links', {'Person':'n.age >= 20'}, "
+      "{'[Person,LINK,Person]':'r.cost <= $limit'});",
+      R"({"limit":1})");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  struct CountingColumn : neug::LongColumn {
+    mutable size_t reads = 0;
+    neug::Value get_any(size_t i) const override {
+      ++reads;
+      return neug::Value::CreateValue<int64_t>(i + 1);
+    }
+  };
+  auto graph = db->impl->graph().Clone();
+  const auto person = graph->schema().get_vertex_label_id("Person");
+  const auto link = graph->schema().get_edge_label_id("LINK");
+  auto* table = graph->get_edge_table(person, person, link).table();
+  auto column = std::make_unique<CountingColumn>();
+  auto* cost = column.get();
+  table->SetColumn(table->get_column_id_by_name("cost"), std::move(column));
+  ScopedGraphView view(db, *graph);
+  struct ReadState {
+    int64_t a, b;
+    size_t expected;
+  } state{Integer(Cell()), Integer(Cell(1)), 1};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    const auto& state = *static_cast<ReadState*>(data);
+    for (int i = 0; i < 3; ++i) {
+      Walk out(state.a, NEUG_OUTGOING), in(state.b, NEUG_INCOMING);
+      out.Check(g);
+      in.Check(g);
+      EXPECT_EQ(out.nodes, (std::vector<int64_t>{state.a, state.b}));
+      EXPECT_EQ(out.neighbors, std::vector<int64_t>(state.expected, state.b));
+      EXPECT_EQ(in.neighbors, std::vector<int64_t>(state.expected, state.a));
+    }
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), S(R"({"limit":1})"),
+                                  {}, read, &state, &error));
+  // Two parallel records in each direction, each evaluated on the first
+  // scan and when populating the cache. Later cursors reuse both results.
+  EXPECT_EQ(cost->reads, 8u);
+  state.expected = 2;
+  cost->reads = 0;
+  C_OK(neug_connection_read_graph(connection, S("links"), S(R"({"limit":2})"),
+                                  {}, read, &state, &error));
+  EXPECT_EQ(cost->reads, 8u);
+}
+
+TEST_F(CApiTest, GraphReadSharesVertexMembershipAcrossCursorRoles) {
+  Contacts();
+  Query(
+      "CALL project_graph('people', {'Person':'n.age >= $age'}, "
+      "{'[Person,KNOWS,Person]':''});",
+      R"({"age":30})");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  struct State {
+    int64_t alice, bob;
+    bool include_alice;
+  } state{Integer(Cell()), Integer(Cell(1)), false};
+  auto read = [](const neug_graph_view* graph, void* data, neug_error** err) {
+    const auto& s = *static_cast<State*>(data);
+    // Visit Alice as a neighbor before any node scan, then as a root.
+    neug_edge_cursor incoming{};
+    auto status = neug_graph_edges(graph, s.bob, NEUG_INCOMING, &incoming, err);
+    if (status != NEUG_OK)
+      return status;
+    neug_neighbor_span span{};
+    status = neug_graph_neighbors_next_span(&incoming, &span, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(span.count, s.include_alice ? 1u : 0u);
+    neug_edge_cursor outgoing{};
+    neug_edge_span row{};
+    uint8_t complete = 0;
+    EXPECT_EQ(neug_graph_open_row(graph, s.alice, NEUG_OUTGOING, &row,
+                                  &outgoing, &complete, nullptr),
+              s.include_alice ? NEUG_OK : NEUG_ERROR_INDEX);
+    Walk walk(s.bob, NEUG_INCOMING);
+    walk.Check(graph);
+    if (s.include_alice) {
+      EXPECT_EQ(walk.nodes, (std::vector<int64_t>{s.alice, s.bob}));
+      EXPECT_EQ(walk.neighbors, (std::vector<int64_t>{s.alice}));
+    } else {
+      EXPECT_EQ(walk.nodes, (std::vector<int64_t>{s.bob}));
+      EXPECT_TRUE(walk.neighbors.empty());
+    }
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("people"), S(R"({"age":30})"),
+                                  {}, read, &state, &error));
+  state.include_alice = true;
+  C_OK(neug_connection_read_graph(connection, S("people"), S(R"({"age":25})"),
+                                  {}, read, &state, &error));
 }
 
 TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
@@ -151,6 +321,7 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
                                   &empty, &error));
   EXPECT_EQ(empty.nodes.size(), 3u);
   EXPECT_TRUE(empty.edges.empty());
+  EXPECT_TRUE(empty.complete);
   Query(
       "MATCH (a:Person {id:1}), (d:Doc) CREATE (a)-[:WROTE]->(d), "
       "(a)-[:WROTE]->(d);");
@@ -159,10 +330,106 @@ TEST_F(CApiTest, GraphReadHandlesMultipleLabelsAndNewCommits) {
                                   &out, &error));
   EXPECT_EQ(out.neighbors, (std::vector<int64_t>{d, d}));
   EXPECT_EQ(out.runs, (std::vector<size_t>{2}));
+  EXPECT_TRUE(out.complete);
   Walk in(d, NEUG_INCOMING);
   C_OK(neug_connection_read_graph(connection, S("docs"), {}, {}, Walk::Read,
                                   &in, &error));
   EXPECT_EQ(in.neighbors, (std::vector<int64_t>{a, a}));
+  EXPECT_TRUE(in.complete);
+
+  // A property cast uses the extension path and is conservatively treated
+  // as volatile. Reusing a complete row would bypass the root predicate.
+  Query(
+      "CALL project_graph('writers', {'Person':\"CAST(n.age, 'DOUBLE') > 0.0\","
+      "'Doc':''}, "
+      "{'[Person,WROTE,Doc]':''});");
+  Walk filtered(a, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("writers"), {}, {}, Walk::Read,
+                                  &filtered, &error));
+  EXPECT_FALSE(filtered.complete);
+  EXPECT_EQ(filtered.neighbors, out.neighbors);
+  Walk isolated(a, NEUG_INCOMING);
+  C_OK(neug_connection_read_graph(connection, S("writers"), {}, {}, Walk::Read,
+                                  &isolated, &error));
+  EXPECT_FALSE(isolated.complete);
+  EXPECT_TRUE(isolated.neighbors.empty());
+}
+
+TEST_F(CApiTest, GraphReadResumesPartiallyEvaluatedVertexMasks) {
+  Contacts();
+  for (int base = 3; base < 147; base += 16) {
+    std::string insert = "CREATE ";
+    for (int i = base; i < base + 16; ++i) {
+      if (i != base)
+        insert += ", ";
+      insert += "(:Person {id:" + std::to_string(i) + ", age:10})";
+    }
+    Query(insert.c_str());
+  }
+  Query("CREATE (:Person {id:151, age:40});");
+  Query(
+      "CALL project_graph('adults', {'Person':'n.age >= 18'}, "
+      "{'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) WHERE n.age >= 18 RETURN id(n) ORDER BY n.id;");
+  std::vector<int64_t> expected{Integer(Cell()), Integer(Cell(1)),
+                                Integer(Cell(2))};
+  auto read = [](const neug_graph_view* g, void* data, neug_error** err) {
+    auto& ids = *static_cast<std::vector<int64_t>*>(data);
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(g, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    int64_t node;
+    uint8_t present;
+    status = neug_graph_nodes_next(&cursor, &node, &present, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(node, ids.front());
+    for (int i = 0; i < 3; ++i) {
+      Walk walk(ids.front(), NEUG_OUTGOING);
+      walk.Check(g);
+      EXPECT_EQ(walk.nodes, ids);
+    }
+    status = neug_graph_nodes_next(&cursor, &node, &present, err);
+    if (status == NEUG_OK) {
+      EXPECT_EQ(present, 1);
+      EXPECT_EQ(node, ids[1]);
+    }
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("adults"), {}, {}, read,
+                                  &expected, &error));
+  Query("MATCH (n:Person {id:2}) SET n.age = 12;");
+  expected.erase(expected.begin() + 1);
+  C_OK(neug_connection_read_graph(connection, S("adults"), {}, {}, read,
+                                  &expected, &error));
+}
+
+TEST_F(CApiTest, GraphReadReturnsCompleteNativeWeightRows) {
+  Contacts();
+  Query(
+      "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+      "CREATE (a)-[:KNOWS {since:9007199254740993}]->(b);");
+  Query(
+      "CALL project_graph('links', ['Person'], {'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
+  Walk rows[] = {{Integer(Cell()), NEUG_OUTGOING},
+                 {Integer(Cell(1)), NEUG_INCOMING}};
+  auto read = [](const neug_graph_view* graph, void* data,
+                 neug_error**) -> neug_status {
+    auto* walks = static_cast<Walk*>(data);
+    walks[0].Check(graph, &walks[1]);
+    return NEUG_OK;
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), {}, S("since"), read,
+                                  rows, &error));
+  // The second weight cannot round-trip through double.
+  const std::vector<int64_t> exact{2024, 9007199254740993LL};
+  for (const auto& row : rows) {
+    EXPECT_EQ(row.complete, 1);
+    EXPECT_EQ(row.bundled_runs, 1u);
+    EXPECT_EQ(row.bundled_weights, exact);
+  }
 }
 
 TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
@@ -178,6 +445,13 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
     Query("MATCH (:Person {id:1})-[r:KNOWS]->(:Person) RETURN count(r);");
     EXPECT_EQ(Integer(Cell()), static_cast<int64_t>(expected));
     EXPECT_EQ(walk.neighbors.size(), expected);
+    EXPECT_EQ(walk.bundled_weights.size(), expected);
+    if (walk.runs.size() > 1) {
+      EXPECT_FALSE(walk.complete);
+    }
+    if (expected > 1) {
+      EXPECT_LT(walk.bundled_runs, expected);
+    }
   };
   check(1);
   for (int base = 0; base < 256; base += 32) {
@@ -196,13 +470,59 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
   check(129);
 }
 
+TEST_F(CApiTest, GraphReadInterleavesNodeRangesAndSingleIdsAcrossHoles) {
+  Contacts();
+  Query("CREATE (:Person {id:3});");
+  Query("CREATE (:Person {id:4});");
+  Query("CREATE (:Person {id:5});");
+  Query("MATCH (n:Person {id:3}) DELETE n;");
+  Query(
+      "CALL project_graph('links', ['Person'], {'[Person,KNOWS,Person]':''});");
+  Query("MATCH (n:Person) RETURN id(n);");
+  std::vector<int64_t> ids;
+  for (size_t i = 0; i < 4; ++i)
+    ids.push_back(Integer(Cell(i)));
+  std::sort(ids.begin(), ids.end());
+  auto read = [](const neug_graph_view* g, void* data, neug_error** err) {
+    const auto& expected = *static_cast<std::vector<int64_t>*>(data);
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(g, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    size_t count = 0;
+    int64_t first = 0;
+    status = neug_graph_nodes_next_range(&cursor, &first, &count, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(count, 2u);
+    EXPECT_EQ(first, expected[0]);
+    uint8_t present = 0;
+    status = neug_graph_nodes_next(&cursor, &first, &present, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_TRUE(present);
+    EXPECT_EQ(first, expected[2]);
+    status = neug_graph_nodes_next_range(&cursor, &first, &count, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(count, 1u);
+    EXPECT_EQ(first, expected[3]);
+    status = neug_graph_nodes_next(&cursor, &first, &present, err);
+    EXPECT_FALSE(present);
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), {}, {}, read, &ids,
+                                  &error));
+}
+
 TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
   Contacts();
   Query(
       "CREATE REL TABLE LINK(FROM Person TO Person, cost INT64, tag STRING);");
   Query(
       "MATCH (a:Person {id:1}), (b:Person {id:2}) "
-      "CREATE (a)-[:LINK {cost:1, tag:'x'}]->(b);");
+      "CREATE (a)-[:LINK {cost:1, tag:'x'}]->(b), "
+      "(a)-[:LINK {cost:2, tag:'y'}]->(b);");
   Query(
       "CALL project_graph('links', ['Person'], {'[Person,LINK,Person]':''});");
   Query("MATCH (n:Person {id:1}) RETURN id(n);");
@@ -217,7 +537,9 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
   neug_error_destroy(&error);
 
   struct NullWeightColumn : neug::LongColumn {
-    neug::Value get_any(size_t) const override {
+    neug::Value get_any(size_t index) const override {
+      if (index == 0)
+        return neug::Value::CreateValue<int64_t>(1);
       return neug::Value(neug::DataType::INT64);
     }
   };
@@ -233,10 +555,33 @@ TEST_F(CApiTest, GraphReadChecksWeightTypeBeforeCallbackAndNullOnRead) {
     auto& state = *static_cast<ReadState*>(data);
     state.called = true;
     neug_edge_cursor cursor{};
-    auto status = neug_graph_edges(g, state.root, NEUG_OUTGOING, &cursor, err);
+    neug_edge_span span{};
+    uint8_t complete = 1;
+    auto status = neug_graph_open_row(g, state.root, NEUG_OUTGOING, &span,
+                                      &cursor, &complete, err);
+    EXPECT_FALSE(complete);
+    EXPECT_EQ(span.neighbors.count, 0u);
     EXPECT_EQ(status, NEUG_OK);
     if (status != NEUG_OK)
       return status;
+    status = neug_graph_edges_next_span(&cursor, &span, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(span.neighbors.count, 1u);
+    EXPECT_EQ(span.constant_weight, 1.0);
+    EXPECT_EQ(span.weight_type, NEUG_TYPE_DOUBLE);
+    // Reuse the same output. The failed read must clear every field and
+    // leave the cursor on the NULL weight for a scalar retry.
+    EXPECT_EQ(neug_graph_edges_next_span(&cursor, &span, nullptr),
+              NEUG_ERROR_TYPE);
+    EXPECT_EQ(span.neighbors.data, nullptr);
+    EXPECT_EQ(span.neighbors.count, 0u);
+    EXPECT_EQ(span.neighbors.stride, 0u);
+    EXPECT_EQ(span.neighbors.id_prefix, 0u);
+    EXPECT_EQ(span.weights, nullptr);
+    EXPECT_EQ(span.constant_weight, 0.0);
+    EXPECT_EQ(span.weight_type, NEUG_TYPE_NULL);
+    EXPECT_EQ(span.relationship_type, 0u);
     neug_graph_edge edge{};
     uint8_t present = 1;
     status = neug_graph_edges_next(&cursor, &edge, &present, err);
@@ -368,7 +713,22 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
     neug_neighbor_span span{};
     EXPECT_EQ(neug_graph_neighbors_next_span(&cursor, &span, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
+    neug_edge_span weighted{};
+    EXPECT_EQ(neug_graph_edges_next_span(&cursor, &weighted, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(neug_graph_edges(graph, 0, 2, &cursor, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    uint8_t complete = 1;
+    EXPECT_EQ(neug_graph_open_row(graph, 0, 2, &weighted, &cursor, &complete,
+                                  nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    EXPECT_FALSE(complete);
+    EXPECT_EQ(neug_graph_open_row(graph, -1, NEUG_OUTGOING, &weighted, &cursor,
+                                  &complete, nullptr),
+              NEUG_ERROR_INDEX);
+    int64_t first;
+    size_t count;
+    EXPECT_EQ(neug_graph_nodes_next_range(nullptr, &first, &count, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
     return neug_graph_edges(graph, -1, NEUG_OUTGOING, &cursor, err);
   };
