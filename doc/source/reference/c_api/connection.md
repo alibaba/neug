@@ -97,7 +97,11 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
 
 - Initialize a `neug_node_cursor` with `neug_graph_nodes`. Call
   `neug_graph_nodes_next` until `has_value` is zero. This includes isolated
-  vertices.
+  vertices. For bulk reads, `neug_graph_nodes_next_range` returns consecutive
+  visible IDs starting at `first` with length `count`. A zero count ends the
+  scan. Ranges stop at label boundaries and visibility gaps. Filtered nodes
+  are returned one at a time to preserve lazy predicate evaluation. Both
+  functions advance the same cursor and can be interleaved.
 - Start a `neug_edge_cursor` with `neug_graph_edges` and either `NEUG_OUTGOING`
   or `NEUG_INCOMING`. Use `neug_graph_edges_next` for individual edges in their
   stored orientation. Parallel edges are distinct. An empty weight property
@@ -106,6 +110,15 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   `NEUG_ERROR_TYPE` before the callback. A NULL weight returns the same
   error when reading that edge. Weights are converted to `double`, which
   can round large integers.
+- To read a whole row in one call when possible, use `neug_graph_open_row`
+  with a span, cursor and completion flag. On success with `complete == 1`,
+  ignore the cursor and use the returned span. You can reuse the complete
+  span, even an empty one, for that node and direction until the callback
+  returns. A potentially volatile root predicate always takes the cursor path.
+  With `complete == 0`, the span is empty. Read from the start of the cursor
+  using any of the edge or neighbor functions. The complete path checks
+  visibility through the same snapshot as the cursor and requires a single
+  contiguous run with a constant or inline weight.
 - For zero-copy neighbor access, `neug_graph_neighbors_next_span` advances the
   same cursor over a contiguous run of visible entries. It skips weight
   decoding. For each `i < span.count`, use
@@ -113,6 +126,26 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   from `<string.h>`. The neighbor ID is `(int64_t)(span.id_prefix | local)`.
   Only these four bytes per entry are readable. Continue until the count is
   zero, since filters and gaps can split a row into multiple spans.
+- For weighted traversal, pass a `neug_edge_span` to
+  `neug_graph_edges_next_span` on the same cursor. Read `span.neighbors`
+  as above. A zero count ends the row. Each run has one
+  `span.relationship_type`. If `span.weights` is non-null, use `memcpy` at
+  `span.weights + i * span.neighbors.stride` with the native numeric type
+  indicated by `span.weight_type`. For example, use `int64_t` for
+  `NEUG_TYPE_INT64`. Otherwise use `span.constant_weight` for the entire
+  run. This covers unit weights and single entries whose weights come
+  from separate property columns. No property column index is exposed.
+
+Within a single callback NeuG can reuse predicate results for the same
+projection and parameters. Node enumeration, row validation and neighbor
+traversal share the same per-label mask of stable vertex predicate results.
+Both matches and rejections are recorded on demand after visibility checks.
+An edge predicate gets its own cache when a row is scanned again in the
+same direction. A vertex predicate alone needs no edge cache.
+The graph view budgets up to 8 MiB for bitmap data plus indexing overhead.
+After the budget is exhausted, uncached records use ordinary predicate
+evaluation. Unfiltered traversals need no masks. A new graph read always
+starts with fresh predicate state. No adjacency lists are copied.
 
 All views, cursors and spans expire on return from the callback. Use them
 only on the calling thread. Return a failing traversal's status with its
