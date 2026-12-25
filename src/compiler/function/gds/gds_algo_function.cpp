@@ -19,13 +19,10 @@
 #include "neug/compiler/binder/binder.h"
 #include "neug/compiler/binder/expression/path_expression.h"
 #include "neug/compiler/binder/expression/rel_expression.h"
-#include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/function/gds/gds_graph.h"
 #include "neug/compiler/function/table/table_function.h"
-#include "neug/compiler/main/client_context.h"
-#include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/exception/exception.h"
 
 namespace neug {
@@ -92,7 +89,7 @@ static common::case_insensitive_map_t<std::string> extractStringOptions(
     return out;
   }
   THROW_BINDER_EXCEPTION(
-      "Second argument to GDS CALL must be a map literal or struct literal, "
+      "GDS options must be a map literal or struct literal, "
       "got " +
       value.type().ToString() + ".");
 }
@@ -139,24 +136,19 @@ static std::shared_ptr<binder::Expression> bindGDSOutputColumn(
 }  // namespace
 
 std::unique_ptr<TableFuncBindData> bindGDSFunction(
-    main::ClientContext* clientContext, const TableFuncBindInput* input,
+    main::ClientContext* /*clientContext*/, const TableFuncBindInput* input,
     call_output_columns outputColumns) {
   if (input->binder == nullptr) {
     THROW_BINDER_EXCEPTION("Internal error: binder not set for GDS CALL.");
   }
   auto& binder = *input->binder;
-  auto graphName = input->getLiteralVal<std::string>(0);
-  auto catalog = clientContext->getCatalog();
-  if (!catalog->hasGraphEntry(graphName)) {
-    THROW_BINDER_EXCEPTION("Projected graph '" + graphName +
-                           "' does not exist.");
+  const auto graphName = input->getLiteralVal<std::string>(0);
+  const auto& active = binder.getActiveNamespaceName();
+  if (active && *active != graphName) {
+    THROW_BINDER_EXCEPTION("GDS graph '" + graphName +
+                           "' conflicts with USE NAMESPACE '" + *active + "'.");
   }
-  auto projectedGraph = catalog->getGraphEntry(graphName);
-  if (!projectedGraph) {
-    THROW_BINDER_EXCEPTION(projectedGraph.error().error_message());
-  }
-  auto graphEntry =
-      graph::GDSFunction::bindGraphEntry(*clientContext, **projectedGraph);
+  const auto& graphEntry = binder.bindProjectedGraph(graphName);
   auto options = extractStringOptions(input->getValue(1));
   binder::expression_vector columns;
   const auto& yieldVariables = input->yieldVariables;
@@ -187,7 +179,7 @@ std::unique_ptr<TableFuncBindData> bindGDSFunction(
     }
   }
   return std::make_unique<GDSFuncBindData>(std::move(columns), 0, input->params,
-                                           std::move(graphEntry),
+                                           graphEntry.copy(),
                                            std::move(options));
 }
 

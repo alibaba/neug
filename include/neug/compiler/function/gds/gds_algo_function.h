@@ -48,9 +48,8 @@ struct NEUG_API GDSFuncBindData : TableFuncBindData {
   std::unique_ptr<TableFuncBindData> copy() const override;
 };
 
-// Shared binder for all GDS [`CALL`] algorithms: resolves projected graph
-// name, binds subgraph, parses options, and builds YIELD columns from
-// `yieldSchema`.
+// GDS calls use the query binder's cached projection. The table function
+// binder supplies the active namespace when the graph argument is omitted.
 NEUG_API std::unique_ptr<TableFuncBindData> bindGDSFunction(
     main::ClientContext* clientContext, const TableFuncBindInput* input,
     call_output_columns outputColumns);

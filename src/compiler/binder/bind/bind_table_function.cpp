@@ -26,7 +26,9 @@
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/binder/expression/scalar_function_expression.h"
 #include "neug/compiler/catalog/catalog.h"
+#include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
 #include "neug/compiler/function/built_in_function_utils.h"
+#include "neug/compiler/function/gds/gds_algo_function.h"
 #include "neug/compiler/function/list/vector_list_functions.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/function/table/bind_input.h"
@@ -74,6 +76,21 @@ BoundTableScanInfo Binder::bindTableFunc(
   std::vector<DataType> positionalParamTypes;
   optional_params_t optionalParams;
   expression_vector optionalParamsLegacy;
+  auto* functionEntry = entry->ptrCast<catalog::FunctionCatalogEntry>();
+  const auto& functions = functionEntry->getFunctionSet();
+  // Supply the omitted graph before overload resolution so both forms use
+  // the same GDS signature and physical operator.
+  if (expr.getNumChildren() == 1 && !expr.getChild(0)->hasAlias() &&
+      functions.size() == 1 &&
+      dynamic_cast<const GDSAlgoFunction*>(functions.front().get())) {
+    if (!activeNamespaceName) {
+      THROW_BINDER_EXCEPTION(
+          "A GDS call requires a graph name or USE NAMESPACE.");
+    }
+    auto graph = expressionBinder.createLiteralExpression(*activeNamespaceName);
+    positionalParamTypes.push_back(graph->getDataType().copy());
+    positionalParams.push_back(std::move(graph));
+  }
   for (auto i = 0u; i < expr.getNumChildren(); i++) {
     auto& childExpr = *expr.getChild(i);
     auto param = expressionBinder.bindExpression(childExpr);
@@ -95,8 +112,7 @@ BoundTableScanInfo Binder::bindTableFunc(
     }
   }
   auto func = BuiltInFunctionsUtils::matchFunction(
-      tableFuncName, positionalParamTypes,
-      entry->ptrCast<catalog::FunctionCatalogEntry>());
+      tableFuncName, positionalParamTypes, functionEntry);
   auto callFunc = func->constPtrCast<NeugCallFunction>();
   const auto& signatureParamTypes = callFunc->parameterTypes;
   std::vector<common::DataType> inputTypes;

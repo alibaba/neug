@@ -21,6 +21,8 @@ import os
 import sys
 from contextlib import contextmanager
 
+import pytest
+
 sys.path.append(os.path.join(os.path.dirname(__file__), "../"))
 
 from conftest import wait_for_server_ready
@@ -49,28 +51,99 @@ def tinysnb_connection(tmp_path):
         db.close()
 
 
-def test_namespace_query_scope_for_gds(tmp_path):
-    with tinysnb_connection(tmp_path) as conn:
+@pytest.fixture
+def namespace_gds_conn(tmp_path):
+    # Vertex 3 is excluded by age. Vertex 4 remains, but its edge is excluded.
+    with custom_graph_connection(
+        tmp_path,
+        "namespace_gds",
+        "CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id));",
+        "CREATE REL TABLE KNOWS(FROM Person TO Person, cost INT64);",
+        [
+            "CREATE (:Person {id:1, age:22}), (:Person {id:2, age:25}), "
+            "(:Person {id:3, age:12}), (:Person {id:4, age:32});"
+        ],
+        [
+            "MATCH (a:Person {id:1}), (b:Person {id:2}), "
+            "(c:Person {id:3}), (d:Person {id:4}) "
+            "CREATE (a)-[:KNOWS {cost:3}]->(b), (a)-[:KNOWS {cost:4}]->(c), "
+            "(a)-[:KNOWS {cost:1}]->(d);"
+        ],
+        "social",
+        "{'Person': 'n.age >= 18'}",
+        "{'[Person,KNOWS,Person]': 'r.cost > 2'}",
+    ) as conn:
         conn.execute(
-            "CALL project_graph('adult_graph', {'person': 'n.age > 20'}, "
-            "{'[person, knows, person]': ''});"
+            "CALL project_graph('all_people', ['Person'], ['[Person,KNOWS,Person]']);"
         )
-        all_ages = [row[0] for row in conn.execute("MATCH (n:person) RETURN n.age;")]
-        assert any(age <= 20 for age in all_ages)
+        yield conn
+
+
+def test_namespace_bfs(namespace_gds_conn):
+    conn = namespace_gds_conn
+    for query in [
+        "CALL bfs('social', {source:'1'}) RETURN node.id, distance;",
+        "USE NAMESPACE social CALL bfs({source:'1'}) RETURN node.id, distance;",
+        "USE NAMESPACE social CALL bfs('social', {source:'1'}) "
+        "YIELD node AS p, distance AS hops RETURN p.id, hops;",
+    ]:
+        assert dict(conn.execute(query)) == {1: 0, 2: 1, 4: -1}
+
+
+def test_namespace_page_rank(namespace_gds_conn):
+    conn = namespace_gds_conn
+    tail = "{max_iterations: 20}) YIELD node, rank RETURN node.id, rank;"
+    explicit = dict(conn.execute("CALL page_rank('social', " + tail))
+    scoped = dict(conn.execute("USE NAMESPACE social CALL page_rank(" + tail))
+    assert set(scoped) == {1, 2, 4}
+    assert scoped == pytest.approx(explicit)
+
+
+def test_namespace_match_and_gds(namespace_gds_conn):
+    rows = namespace_gds_conn.execute(
+        "USE NAMESPACE social CALL bfs({source:'1'}) YIELD node, distance "
+        "WITH node, distance MATCH (node)-[:KNOWS]->(p:Person) "
+        "RETURN node.id, p.id, distance;"
+    )
+    assert [tuple(row) for row in rows] == [(1, 2, 0)]
+
+
+def test_namespace_gds_binding_errors(namespace_gds_conn):
+    conn = namespace_gds_conn
+    with pytest.raises(RuntimeError, match="conflicts with USE NAMESPACE"):
         conn.execute(
-            "CALL project_graph('all_graph', ['person'], "
-            "{'[person, knows, person]': ''});"
+            "USE NAMESPACE social CALL page_rank('all_people', {max_iterations: 20}) "
+            "YIELD node, rank RETURN node.id, rank;"
         )
-        conn.execute("LOAD gds;")
-        gds_ages = [
-            row[0]
-            for row in conn.execute(
-                "USE NAMESPACE adult_graph "
-                "CALL page_rank('all_graph', {max_iterations: 20}) "
-                "YIELD node, rank RETURN node.age, rank;"
-            )
-        ]
-        assert sorted(gds_ages) == sorted(all_ages)
+    with pytest.raises(RuntimeError, match="does not exist"):
+        conn.execute("USE NAMESPACE missing CALL bfs({source:'1'}) RETURN distance;")
+    with pytest.raises(RuntimeError, match="does not exist"):
+        conn.execute("CALL bfs('missing', {source:'1'}) RETURN distance;")
+    with pytest.raises(RuntimeError, match="only support read-only"):
+        conn.execute(
+            "USE NAMESPACE social CALL bfs({source:'1'}) YIELD node, distance "
+            "SET node.age = 40;"
+        )
+
+
+def test_namespace_query_scope_for_gds(namespace_gds_conn):
+    conn = namespace_gds_conn
+    bfs = "CALL bfs({source:'1'}) RETURN node.id, distance;"
+    assert len(list(conn.execute("USE NAMESPACE social " + bfs))) == 3
+    with pytest.raises(RuntimeError, match="graph name or USE NAMESPACE"):
+        conn.execute(bfs)
+    rows = conn.execute(
+        "CALL bfs('all_people', {source:'1'}) RETURN node.id, distance;"
+    )
+    assert dict(rows) == {1: 0, 2: 1, 3: 1, 4: 1}
+
+
+def test_namespace_preserves_non_gds_call_signature(namespace_gds_conn):
+    conn = namespace_gds_conn
+    info = "CALL projected_graph_info('social') RETURN *;"
+    assert sorted(conn.execute("USE NAMESPACE social " + info)) == sorted(
+        conn.execute(info)
+    )
 
 
 def test_gds_uses_projected_graph_after_reopen(tmp_path):

@@ -12,6 +12,7 @@ Consider a graph that contains two node tables, `Entity` and `Product`, and two 
 CREATE NODE TABLE Entity(
     uid STRING PRIMARY KEY,
     name STRING,
+    status STRING,
     description STRING,
     entity_type STRING,
     product STRING,
@@ -34,6 +35,7 @@ CREATE NODE TABLE Product(
 ```cypher
 CREATE REL TABLE rel_ee(
     FROM Entity TO Entity,
+    year INT64,
     rel_type STRING,
     content STRING
 );
@@ -51,15 +53,20 @@ In this example, both `Entity` and `Product` contain a `domain` property. The pr
 
 > **Note:** `domain` is only an example property used in this document. It is **not** a special or reserved property required by Namespace, and users do not need to add a `domain` property to their schema before using Namespace. Any existing property can be used to define filtering conditions according to the application's data model.
 
-For example:
+Run the following statement to populate the example graph.
 
-```text
-Entity A   domain = "user1"
-Entity B   domain = "user1"
-Entity C   domain = "user2"
-
-Product X  domain = "user1"
-Product Y  domain = "user2"
+```cypher
+CREATE (a:Entity {uid: 'A', name: 'A', domain: 'user1', status: 'active'}),
+       (b:Entity {uid: 'B', name: 'B', domain: 'user1', status: 'inactive'}),
+       (c:Entity {uid: 'C', name: 'C', domain: 'user2', status: 'active'}),
+       (x:Product {name: 'X', domain: 'user1'}),
+       (y:Product {name: 'Y', domain: 'user2'}),
+       (a)-[:rel_ee {year: 2015}]->(b),
+       (b)-[:rel_ee {year: 2010}]->(a),
+       (a)-[:rel_ep]->(x),
+       (a)-[:rel_ep]->(y),
+       (b)-[:rel_ep]->(y),
+       (c)-[:rel_ep]->(x);
 ```
 
 Multiple domains can therefore share the same physical node and relationship tables while exposing different logical subsets of the graph through Namespaces.
@@ -170,8 +177,9 @@ Predicate expressions use the following variables:
 ### Supported Predicate Expressions
 
 A Namespace predicate must return `BOOL`. Predicates support property
-expressions, literals, dynamic parameters, and scalar operations composed from
-those values. Supported scalar operations include:
+expressions, literals, and scalar operations. `MATCH` also supports dynamic
+parameters in these predicates. See [GDS limitations](#run-a-gds-algorithm-in-a-namespace)
+before using a parameterized projection with an algorithm. Supported scalar operations include:
 
 - comparisons such as `=`, `<>`, `<`, `<=`, `>`, and `>=`;
 - membership and string predicates such as `IN`, `CONTAINS`, `STARTS WITH`, and
@@ -287,11 +295,11 @@ For example:
 ```cypher
 USE NAMESPACE user1_subgraph
 MATCH (a:Entity)
-OPTIONAL MATCH (a)-[r]->(b)
+OPTIONAL MATCH (a)-[r:rel_ep]->(b:Product)
 RETURN a, r, b;
 ```
 
-The first `MATCH` selects `Entity` nodes from `user1_subgraph`. The `OPTIONAL MATCH` then tries to find outgoing relationships and target nodes that are also included in the same Namespace.
+The first `MATCH` selects `Entity` nodes from `user1_subgraph`. The `OPTIONAL MATCH` then looks for outgoing `rel_ep` relationships to `Product` nodes in the same Namespace.
 
 If a matching relationship exists in the original graph but the relationship or target node is outside `user1_subgraph`, it does not satisfy the optional pattern. As with a regular `OPTIONAL MATCH`, the row from the preceding `MATCH` is preserved and the unmatched optional elements are returned as `NULL`.
 
@@ -336,7 +344,30 @@ Entity A   domain = "user1"
 Entity B   domain = "user1"
 ```
 
-The Namespace selection is query-wide. It applies to every `MATCH` and `OPTIONAL MATCH`, including nested pattern expressions and subqueries; individual pattern elements cannot opt out or select a different Namespace.
+The Namespace selection applies to every `MATCH` and `OPTIONAL MATCH` in the query, including nested pattern expressions and subqueries. Individual pattern elements cannot opt out or select a different Namespace.
+
+### Run a GDS Algorithm in a Namespace
+
+After loading the [GDS extension](../extensions/load_gds.md), you can pass just the options to an algorithm inside `USE NAMESPACE`. For example, PageRank can use the filtered projection defined above.
+
+```cypher
+LOAD gds;
+
+USE NAMESPACE user1_subgraph_with_rel_filter
+CALL page_rank({max_iterations: 20})
+YIELD node, rank
+RETURN node.uid, rank;
+```
+
+PageRank and `MATCH` share the same projection definition. In this example, PageRank ranks A and B. The 2015 edge from A to B passes the year filter, while the reverse edge from 2010 is excluded.
+
+If you also pass a graph name to the algorithm, it must match the Namespace. A different name raises a binding error.
+
+> **Query parameters in predicates**
+>
+> `MATCH` can use a query parameter in a projection predicate such as `n.age >= $min_age`. GDS currently does not pass query parameters to vertex or relationship predicates, even when you supply the values. This affects both explicit graph names and `USE NAMESPACE`. Use literal values in predicates for GDS until [#1332](https://github.com/alibaba/neug/issues/1332) is resolved.
+
+The selection ends with the query. Without `USE NAMESPACE`, pass the graph name explicitly as the first argument.
 
 ## Inspect Namespaces
 
@@ -452,10 +483,11 @@ No explicit Namespace refresh or recreation is required after data or schema cha
 
 ## Limitations
 
-`USE NAMESPACE` is currently supported only for read-only graph matching operations:
+`USE NAMESPACE` supports read-only queries that use the following operations.
 
 - `MATCH`
 - `OPTIONAL MATCH`
+- GDS algorithm calls
 
 For example:
 
