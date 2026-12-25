@@ -44,7 +44,7 @@ struct Walk {
 
   Walk(int64_t id, uint8_t dir) : root(id), direction(dir) {}
 
-  void Check(const neug_graph_view* graph) {
+  void Check(const neug_graph_view* graph, Walk* interleaved = nullptr) {
     neug_error* error = nullptr;
     neug_node_cursor vertices{};
     C_OK(neug_graph_nodes(graph, &vertices, &error));
@@ -100,10 +100,17 @@ struct Walk {
     C_OK(neug_graph_open_row(graph, root, direction, &span, &weighted,
                              &complete, &error));
     EXPECT_EQ(span.neighbors.count, complete ? edges.size() : 0u);
+    if (interleaved) {
+      ASSERT_EQ(complete, 1);
+      // Keep the borrowed span across another traversal, then decode it
+      // directly without reopening this row.
+      interleaved->Check(graph);
+    }
     size_t index = 0;
     for (;;) {
-      if (!complete)
+      if (!complete) {
         C_OK(neug_graph_edges_next_span(&weighted, &span, &error));
+      }
       const auto& ids = span.neighbors;
       if (!ids.count)
         break;
@@ -406,16 +413,22 @@ TEST_F(CApiTest, GraphReadReturnsCompleteNativeWeightRows) {
   Query(
       "CALL project_graph('links', ['Person'], {'[Person,KNOWS,Person]':''});");
   Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id;");
-  Walk out(Integer(Cell()), NEUG_OUTGOING);
-  Walk in(Integer(Cell(1)), NEUG_INCOMING);
+  Walk rows[] = {{Integer(Cell()), NEUG_OUTGOING},
+                 {Integer(Cell(1)), NEUG_INCOMING}};
+  auto read = [](const neug_graph_view* graph, void* data,
+                 neug_error**) -> neug_status {
+    auto* walks = static_cast<Walk*>(data);
+    walks[0].Check(graph, &walks[1]);
+    return NEUG_OK;
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), {}, S("since"), read,
+                                  rows, &error));
   // The second weight cannot round-trip through double.
   const std::vector<int64_t> exact{2024, 9007199254740993LL};
-  for (auto* walk : {&out, &in}) {
-    C_OK(neug_connection_read_graph(connection, S("links"), {}, S("since"),
-                                    Walk::Read, walk, &error));
-    EXPECT_EQ(walk->complete, 1);
-    EXPECT_EQ(walk->bundled_runs, 1u);
-    EXPECT_EQ(walk->bundled_weights, exact);
+  for (const auto& row : rows) {
+    EXPECT_EQ(row.complete, 1);
+    EXPECT_EQ(row.bundled_runs, 1u);
+    EXPECT_EQ(row.bundled_weights, exact);
   }
 }
 
@@ -436,8 +449,9 @@ TEST_F(CApiTest, GraphReadReopensRowsAfterGrowthAndDeletion) {
     if (walk.runs.size() > 1) {
       EXPECT_FALSE(walk.complete);
     }
-    if (expected > 1)
+    if (expected > 1) {
       EXPECT_LT(walk.bundled_runs, expected);
+    }
   };
   check(1);
   for (int base = 0; base < 256; base += 32) {

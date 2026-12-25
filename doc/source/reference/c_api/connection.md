@@ -112,11 +112,10 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   can round large integers.
 - To read a whole row in one call when possible, use `neug_graph_open_row`
   with a span, cursor and completion flag. On success with `complete == 1`,
-  use the returned span, even if empty, and ignore the cursor. SDKs defining
-  `NEUG_GRAPH_REUSABLE_ROWS` guarantee that a complete span can be reused
-  for that node and direction during the same callback. A potentially
-  volatile root predicate always takes the cursor path.
-  Otherwise the span is empty. Read from the start of the returned cursor
+  ignore the cursor and use the returned span. You can reuse the complete
+  span, even an empty one, for that node and direction until the callback
+  returns. A potentially volatile root predicate always takes the cursor path.
+  With `complete == 0`, the span is empty. Read from the start of the cursor
   using any of the edge or neighbor functions. The complete path checks
   visibility through the same snapshot as the cursor and requires a single
   contiguous run with a constant or inline weight.

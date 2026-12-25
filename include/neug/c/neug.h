@@ -303,15 +303,13 @@ NEUG_C_API neug_status neug_graph_edges_next_span(neug_edge_cursor* cursor,
                                                   neug_edge_span* out_span,
                                                   neug_error** out_error);
 
-/* Open a row for either weighted or neighbor-only traversal. If out_complete
- * is 1, out_span holds the entire row (possibly empty), and out_cursor is
- * unused. Otherwise out_span is empty and out_cursor starts BEFORE the first
- * edge, exactly as with neug_graph_edges. All outputs are required. The span
- * has the same borrowing and decoding rules as neug_graph_edges_next_span.
- * With NEUG_GRAPH_REUSABLE_ROWS, a complete span (including an empty one)
- * can be reused for the same node and direction until this callback returns.
- * Partial spans and cursors carry no such guarantee. */
-#define NEUG_GRAPH_REUSABLE_ROWS 1
+/* Open a row for either weighted or neighbor-only traversal. On success:
+ * - If out_complete is 1, out_span holds the entire row, including an empty
+ *   row. It can be reused for the same node and direction until this callback
+ *   returns. Ignore out_cursor.
+ * - If out_complete is 0, out_span is empty and out_cursor starts BEFORE the
+ *   first edge, exactly as with neug_graph_edges.
+ * All outputs are required. Decoding follows neug_graph_edges_next_span. */
 NEUG_C_API neug_status neug_graph_open_row(const neug_graph_view* graph,
                                            int64_t node, uint8_t direction,
                                            neug_edge_span* out_span,
