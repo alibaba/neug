@@ -728,11 +728,13 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      - name: Restore Linux workspace ownership
+      - name: Restore Linux mounted directory ownership
         if: always() && runner.os == 'Linux'
         run: |
           if [[ "$(id -u)" == 0 ]]; then
-            chown -R neug:neug "$GITHUB_WORKSPACE"
+            # Match package.yml: root also writes runner temp/cache paths
+            # outside the checkout (including the npm pack cache).
+            chown -R neug:neug /__w
           fi
 
   recover_npm_entry:
