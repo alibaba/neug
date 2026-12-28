@@ -114,6 +114,96 @@ TEST(PlanParserTest, RejectsConflictingGDSProjectionParameterTypes) {
   }
 }
 
+TEST(PlanParserTest, ChecksGDSTypesAcrossTheWholePlanRegardlessOfOrder) {
+  for (const std::string layout : {"flat", "join", "union", "intersect"}) {
+    for (const bool gds_first : {false, true}) {
+      for (const bool procedure : {false, true}) {
+        SCOPED_TRACE(layout);
+        SCOPED_TRACE(gds_first);
+        SCOPED_TRACE(procedure);
+        physical::PhysicalPlan plan;
+        auto* first = &plan;
+        auto* second = &plan;
+        if (layout == "join") {
+          auto* join = plan.add_plan()->mutable_opr()->mutable_join();
+          first = join->mutable_left_plan();
+          second = join->mutable_right_plan();
+        } else if (layout == "union") {
+          auto* branches = plan.add_plan()->mutable_opr()->mutable_union_();
+          first = branches->add_sub_plans();
+          second = branches->add_sub_plans();
+        } else if (layout == "intersect") {
+          auto* branches = plan.add_plan()->mutable_opr()->mutable_intersect();
+          first = branches->add_sub_plans();
+          second = branches->add_sub_plans();
+        }
+        auto add_gds = [](physical::PhysicalPlan& branch) {
+          *branch.add_plan()
+               ->mutable_opr()
+               ->mutable_gds_algo()
+               ->mutable_sub_graph()
+               ->add_vertex_entries()
+               ->mutable_predicate() =
+              parameter("x", ::common::DT_SIGNED_INT64);
+        };
+        auto add_other = [procedure](physical::PhysicalPlan& branch) {
+          auto* op = branch.add_plan()->mutable_opr();
+          const auto expression = parameter("x", ::common::DT_DOUBLE);
+          if (procedure) {
+            *op->mutable_procedure_call()
+                 ->mutable_query()
+                 ->add_arguments()
+                 ->mutable_param() = expression.operators(0).param();
+          } else {
+            *op->mutable_project()->add_mappings()->mutable_expr() = expression;
+          }
+        };
+        if (gds_first) {
+          add_gds(*first);
+          add_other(*second);
+        } else {
+          add_other(*first);
+          add_gds(*second);
+        }
+        try {
+          PlanParser::parse_params_type(plan);
+          FAIL() << "GDS parameter conflicts must not depend on plan order";
+        } catch (const exception::InvalidArgumentException& error) {
+          const std::string message = error.what();
+          EXPECT_NE(message.find("$x"), std::string::npos);
+          EXPECT_NE(message.find("INT64"), std::string::npos);
+          EXPECT_NE(message.find("DOUBLE"), std::string::npos);
+        }
+      }
+    }
+  }
+}
+
+TEST(PlanParserTest, PreservesOrdinaryParametersAndSameTypeGDSReuse) {
+  physical::PhysicalPlan plan;
+  for (const auto type : {::common::DT_SIGNED_INT64, ::common::DT_DOUBLE}) {
+    *plan.add_plan()
+         ->mutable_opr()
+         ->mutable_project()
+         ->add_mappings()
+         ->mutable_expr() = parameter("ordinary", type);
+  }
+  *plan.add_plan()
+       ->mutable_opr()
+       ->mutable_gds_algo()
+       ->mutable_sub_graph()
+       ->add_vertex_entries()
+       ->mutable_predicate() = parameter("x", ::common::DT_SIGNED_INT64);
+  *plan.add_plan()
+       ->mutable_opr()
+       ->mutable_project()
+       ->add_mappings()
+       ->mutable_expr() = parameter("x", ::common::DT_SIGNED_INT64);
+  const ParamsMetaMap expected{{"ordinary", DataType::INT64},
+                               {"x", DataType::INT64}};
+  EXPECT_EQ(PlanParser::parse_params_type(plan), expected);
+}
+
 TEST(PlanParserTest, CollectsIntervalParametersAndDeduplicatesNames) {
   physical::PhysicalPlan plan;
   auto* predicate =

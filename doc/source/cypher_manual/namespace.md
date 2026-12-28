@@ -182,7 +182,7 @@ expressions, literals, dynamic query parameters, and scalar operations. Both
 See [GDS predicate parameters](../extensions/load_gds.md#query-parameters-in-projection-predicates)
 for Python examples using both GDS calling forms.
 
-For GDS calls, each parameter name must have a consistent type across the node and relationship predicates. Conflicting types are rejected with the parameter name and both types; use distinct parameter names for predicates requiring different types.
+For GDS calls, each parameter used in a projection predicate must have a consistent inferred type throughout the query, including node predicates, relationship predicates and outer expressions such as `RETURN`. Conflicting types are rejected with the parameter name and both types; use distinct parameter names for expressions requiring different types.
 
 Supported scalar operations include:
 

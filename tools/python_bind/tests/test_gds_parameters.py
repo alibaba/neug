@@ -192,6 +192,38 @@ def test_shared_projection_parameter_same_type(projected_connection, implicit):
 
 
 @pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("conflicting", [True, False])
+def test_projection_parameter_used_in_return(
+    projected_connection, implicit, conflicting
+):
+    conn = projected_connection
+    conn.execute(
+        "CALL project_graph('outer_param', {'Person': 'n.age >= $x'}, "
+        "{'[Person,Knows,Person]': ''});",
+        parameters={"x": 0},
+    )
+    expression = "rank >= $x" if conflicting else "node.age >= $x"
+    query = _call(
+        implicit,
+        "page_rank",
+        "{max_iterations: 20}",
+        f"YIELD node, rank RETURN {expression}",
+        graph_name="outer_param",
+    )
+    if conflicting:
+        with pytest.raises(
+            Exception, match=r"Conflicting types.*\$x.*(INT64.*DOUBLE|DOUBLE.*INT64)"
+        ):
+            list(conn.execute(query, parameters={"x": 0}))
+    else:
+        for threshold, count in [(0, 4), (30, 2), (0, 4)]:
+            assert (
+                list(conn.execute(query, parameters={"x": threshold}))
+                == [[True]] * count
+            )
+
+
+@pytest.mark.parametrize("implicit", [False, True])
 @pytest.mark.parametrize("algorithm", ["bfs", "sssp"])
 def test_path_backtracking_filters_equal_distance_predecessors(
     projected_connection, implicit, algorithm
