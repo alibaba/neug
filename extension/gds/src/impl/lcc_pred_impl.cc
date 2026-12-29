@@ -32,8 +32,10 @@ namespace gds {
 LCCPred::LCCPred(const StorageReadInterface& graph, label_t vertex_label,
                  label_t edge_label, bool directed, int concurrency,
                  execution::ExprBase* vertex_pred,
-                 execution::ExprBase* edge_pred)
+                 execution::ExprBase* edge_pred,
+                 const execution::ParamsMap& params)
     : graph_(graph),
+      params_(params),
       vertex_label_(vertex_label),
       edge_label_(edge_label),
       directed_(directed),
@@ -55,12 +57,12 @@ void LCCPred::compute() {
   std::unique_ptr<execution::GeneralPred> vpred;
   if (vertex_pred_ != nullptr) {
     vpred = std::make_unique<execution::GeneralPred>(
-        vertex_pred_->bind(&graph_, {}));
+        vertex_pred_->bind(&graph_, params_));
   }
   std::unique_ptr<execution::GeneralPred> epred;
   if (edge_pred_ != nullptr) {
-    epred =
-        std::make_unique<execution::GeneralPred>(edge_pred_->bind(&graph_, {}));
+    epred = std::make_unique<execution::GeneralPred>(
+        edge_pred_->bind(&graph_, params_));
   }
 
   std::vector<char> in_subgraph(n, 0);

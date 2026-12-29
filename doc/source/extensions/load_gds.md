@@ -60,9 +60,45 @@ RETURN node.fName, rank;
 
 An explicit graph name inside `USE NAMESPACE` must match the selected Namespace. A conflicting name raises a binding error. Each new query must select a Namespace or pass the graph name explicitly.
 
-> **Query parameters in predicates**
->
-> With either calling form, GDS currently does not pass query parameters to vertex or relationship predicates in the projection. For example, `MATCH` can use `n.age >= $min_age`, but PageRank cannot read `$min_age` even when the query supplies it. Use a literal such as `n.age >= 18` for GDS. See [#1332](https://github.com/alibaba/neug/issues/1332).
+### Query Parameters in Projection Predicates
+
+All GDS algorithms support query parameters in projected node and relationship predicates, with either an explicit graph name or `USE NAMESPACE`. Supply the values through the current query's `parameters` argument, just as for `MATCH`.
+
+For example, assume `conn` is a Python connection to a database containing `Person(id, age)` nodes and `Knows(weight)` relationships:
+
+```python
+conn.execute("LOAD gds;")
+conn.execute(
+    "CALL project_graph('filtered_social', "
+    "{'Person': 'n.age >= $min_age'}, "
+    "{'[Person,Knows,Person]': 'r.weight >= $min_weight'});",
+    parameters={"min_age": 18, "min_weight": 5.0},
+)
+
+# Explicit graph name: include adults and relationships with weight >= 5.
+query = (
+    "CALL page_rank('filtered_social', {max_iterations: 20}) "
+    "YIELD node, rank RETURN node.id, rank;"
+)
+rows = list(conn.execute(query, parameters={"min_age": 18, "min_weight": 5.0}))
+
+# Reuse the same projection and query with different predicate values.
+rows = list(conn.execute(query, parameters={"min_age": 30, "min_weight": 10.0}))
+
+# Omitting the graph name inside USE NAMESPACE uses the same parameters.
+rows = list(conn.execute(
+    "USE NAMESPACE filtered_social "
+    "CALL page_rank({max_iterations: 20}) "
+    "YIELD node, rank RETURN node.id, rank;",
+    parameters={"min_age": 30, "min_weight": 10.0},
+))
+```
+
+The projection stores the predicate expressions, not the parameter values used when it was created. Values are bound for each algorithm invocation and are not retained in cached query plans. Supply every parameter referenced by either predicate on each execution, including when reusing a query. A missing value raises an error naming the parameter, such as `Missing query parameter: $min_weight`.
+
+These parameters filter the projected graph; they are separate from algorithm options such as `max_iterations` or BFS `source`.
+
+A parameter used in a GDS predicate must have a consistent inferred type everywhere it appears in the query, including other predicates and outer expressions such as `RETURN`. For example, reusing `$x` for an `INT64` age comparison and either a `DOUBLE` weight comparison or `RETURN rank >= $x` raises an error naming `$x` and both conflicting types. Use separate parameter names when expressions need different types. Reusing a parameter with the same type remains supported.
 
 Namespace creation and management are shared NeuG capabilities and are not specific to the GDS extension.
 
@@ -147,6 +183,7 @@ Computes the shortest hop distance from a source node to all reachable nodes.
 
 ```cypher
 CALL bfs('<graph_name>', {<options>})
+YIELD node, distance
 RETURN node, distance;
 ```
 
@@ -164,12 +201,13 @@ RETURN node, distance;
 |---|---|---|
 | `node` | NODE | The node |
 | `distance` | INT64 | Hop count from the source node |
-| `path` | PATH | Shortest path from source to this node (optional, only when YIELDed) |
+| `path` | PATH | Shortest path from source to this node; included by default if `YIELD` is omitted. Use `YIELD node, distance` to skip path construction. |
 
 **Example:**
 
 ```cypher
 CALL bfs('social', {source: '0'})
+YIELD node, distance
 RETURN node.fName, distance
 ORDER BY distance;
 ```
@@ -202,6 +240,7 @@ reachable nodes. Without a weight property, it behaves like BFS but returns
 
 ```cypher
 CALL sssp('<graph_name>', {<options>})
+YIELD node, distance
 RETURN node, distance;
 ```
 
@@ -220,12 +259,13 @@ RETURN node, distance;
 |---|---|---|
 | `node` | NODE | The node |
 | `distance` | DOUBLE | Shortest path distance from the source |
-| `path` | PATH | Shortest path from source to this node (optional, only when YIELDed) |
+| `path` | PATH | Shortest path from source to this node; included by default if `YIELD` is omitted. Use `YIELD node, distance` to skip path construction. |
 
 **Example:**
 
 ```cypher
 CALL sssp('social', {source: '0', weight: 'cost', directed: true})
+YIELD node, distance
 RETURN node.fName, distance;
 ```
 
@@ -618,13 +658,21 @@ BFS and SSSP algorithms support returning the actual shortest path (sequence of 
 and relationships) in addition to the distance. The path is returned as a `PATH` type
 that supports all standard Cypher path functions.
 
+Returned paths retain the exact relationships selected by the projection predicates,
+including their stored direction when traversed as an undirected graph. Weighted
+SSSP paths support non-negative weights, including zero-weight edges.
+
 ### Requesting the Path
 
-The path column is optional and only returned when explicitly YIELDed:
+Omitting `YIELD` selects all `CALL` output columns, including `path`. Selecting
+only `node` and `distance` in the outer `RETURN` does not skip the earlier path
+construction. For distance-only queries, explicitly use `YIELD node, distance`;
+distances are still computed, but no path or predecessor storage is allocated.
 
 ```cypher
--- Without path (default, fastest)
+-- Distance only: explicitly exclude path from the CALL output
 CALL bfs('graph', {source: '0'})
+YIELD node, distance
 RETURN node, distance;
 
 -- With path (returns shortest path from source to each node)
@@ -661,8 +709,10 @@ RETURN distance, path;
 
 ### Performance Considerations
 
-- **Zero overhead when not YIELDed**: If you don't request the `path` column, there is
-  no performance penalty compared to distance-only queries.
+- **Exclude path explicitly to save storage**: Predecessor and path storage is
+  allocated when the `CALL` output includes `path`, including when `YIELD` is
+  omitted. Use `YIELD node, distance` to skip this storage and path construction;
+  the outer `RETURN` list alone does not control it.
 - **Default is full mode**: By default, paths include all vertex and edge properties,
   matching the behavior of standard `MATCH p = ...` queries for backward compatibility.
 - **Large result sets**: When returning paths for many nodes, be aware that
@@ -683,7 +733,7 @@ RETURN distance, path;
 | Louvain | `louvain` | `node`, `community`, `previous_community` *(optional)* | `resolution`, `directed`, `threshold`, `concurrency`, `initial_community_property`, `allow_relocation`, `weight` |
 | Leiden | `leiden` | `node`, `community`, `previous_community` *(optional)* | `resolution`, `directed`, `threshold`, `concurrency`, `initial_community_property`, `allow_relocation`, `weight` |
 
-**Note:** The `path` column for BFS and SSSP is optional and only returned when explicitly YIELDed. The `previous_community` column for Louvain and Leiden is always yieldable but NULL unless `initial_community_property` is set. See the individual algorithm sections for details.
+**Note:** Omitting `YIELD` selects all output columns. For BFS and SSSP, explicitly use `YIELD node, distance` to avoid building paths and allocating their predecessor storage; omitting `path` from the outer `RETURN` is insufficient. The `previous_community` column for Louvain and Leiden is always yieldable but NULL unless `initial_community_property` is set. See the individual algorithm sections for details.
 
 ## Common Options
 

@@ -20,13 +20,14 @@
 
 #include "impl/kcore_impl.h"
 #include "impl/kcore_pred_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
 namespace neug {
 namespace gds {
 
-struct KCoreInput : public function::CallFuncInputBase {
+struct KCoreInput : public GDSInput<KCoreInput> {
   ~KCoreInput() = default;
 
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -48,8 +49,8 @@ struct KCoreInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int32_t k;
   int32_t concurrency;
   int32_t node_alias;
@@ -95,6 +96,7 @@ std::unique_ptr<function::CallFuncInputBase> KCoreFunction::bind(
 execution::Context KCoreFunction::exec(const function::CallFuncInputBase& input,
                                        IStorageInterface& g) {
   const auto& kcore_input = dynamic_cast<const KCoreInput&>(input);
+  const auto& params = kcore_input.params;
 
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
@@ -102,8 +104,8 @@ execution::Context KCoreFunction::exec(const function::CallFuncInputBase& input,
   if (kcore_input.vertex_pred != nullptr || kcore_input.edge_pred != nullptr) {
     KCorePred runner(graph, kcore_input.vertex_label, kcore_input.edge_label,
                      kcore_input.k, kcore_input.concurrency,
-                     kcore_input.vertex_pred.get(),
-                     kcore_input.edge_pred.get());
+                     kcore_input.vertex_pred.get(), kcore_input.edge_pred.get(),
+                     params);
     runner.compute();
     runner.sink(ret, kcore_input.node_alias, kcore_input.core_alias);
   } else {

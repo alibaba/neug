@@ -37,7 +37,8 @@ class Louvain {
           bool allow_relocation = false,
           const std::string& weight_property = "",
           std::vector<execution::ExprBase*> vertex_preds = {},
-          std::vector<execution::ExprBase*> edge_preds = {});
+          std::vector<execution::ExprBase*> edge_preds = {},
+          const execution::ParamsMap& params = {});
   void compute();
   void sink(execution::Context& ctx, int node_alias, int community_alias,
             int previous_community_alias = -1);

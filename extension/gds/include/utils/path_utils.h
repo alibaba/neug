@@ -31,9 +31,40 @@
 #include "neug/compiler/function/table/table_function.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "neug/utils/exception/exception.h"
 
 namespace neug {
 namespace gds {
+
+// The edge selected when a vertex is reached, oriented from its predecessor
+// toward the vertex. Keep the payload even when it is null (propertyless edge).
+struct PathPredecessor {
+  vid_t vertex;
+  Direction direction;
+  const void* data;
+};
+
+inline Path build_path_from_predecessors(
+    vid_t target, vid_t source,
+    const std::vector<PathPredecessor>& predecessors, label_t vertex_label,
+    label_t edge_label) {
+  std::vector<vid_t> chain;
+  std::vector<std::pair<Direction, const void*>> edges;
+  vid_t cur = target;
+  while (cur != source) {
+    if (cur >= predecessors.size() || chain.size() >= predecessors.size()) {
+      THROW_RUNTIME_ERROR("Invalid GDS path predecessor chain");
+    }
+    chain.push_back(cur);
+    const auto& predecessor = predecessors[cur];
+    edges.emplace_back(predecessor.direction, predecessor.data);
+    cur = predecessor.vertex;
+  }
+  chain.push_back(source);
+  std::reverse(chain.begin(), chain.end());
+  std::reverse(edges.begin(), edges.end());
+  return Path(vertex_label, edge_label, chain, edges);
+}
 
 // Build a Path object from a predecessor chain, looking up real edge data
 // pointers from the CSR graph view.  The caller provides the vertex chain in

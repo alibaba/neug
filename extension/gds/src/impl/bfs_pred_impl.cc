@@ -32,8 +32,10 @@ namespace gds {
 BFSPred::BFSPred(const StorageReadInterface& graph, label_t vertex_label,
                  label_t edge_label, vid_t source, bool directed,
                  int concurrency, execution::ExprBase* vertex_pred,
-                 execution::ExprBase* edge_pred, bool return_path)
+                 execution::ExprBase* edge_pred, bool return_path,
+                 const execution::ParamsMap& params)
     : graph_(graph),
+      params_(params),
       vertex_label_(vertex_label),
       edge_label_(edge_label),
       source_(source),
@@ -47,6 +49,9 @@ void BFSPred::compute() {
   const auto& vertex_set = graph_.GetVertexSet(vertex_label_);
   size_t n = vertex_set.size();
   distances_.reset(new uint32_t[n]);
+  if (return_path_) {
+    predecessors_.resize(n);
+  }
   for (size_t i = 0; i < n; ++i) {
     distances_[i] = std::numeric_limits<uint32_t>::max();
   }
@@ -54,12 +59,12 @@ void BFSPred::compute() {
   std::unique_ptr<execution::GeneralPred> vpred;
   if (vertex_pred_ != nullptr) {
     vpred = std::make_unique<execution::GeneralPred>(
-        vertex_pred_->bind(&graph_, {}));
+        vertex_pred_->bind(&graph_, params_));
   }
   std::unique_ptr<execution::GeneralPred> epred;
   if (edge_pred_ != nullptr) {
-    epred =
-        std::make_unique<execution::GeneralPred>(edge_pred_->bind(&graph_, {}));
+    epred = std::make_unique<execution::GeneralPred>(
+        edge_pred_->bind(&graph_, params_));
   }
 
   std::vector<char> in_subgraph(n, 0);
@@ -86,12 +91,15 @@ void BFSPred::compute() {
   while (!frontier.empty()) {
     std::vector<vid_t> next;
     for (vid_t u : frontier) {
-      auto relax = [&](vid_t w) {
+      auto relax = [&](vid_t w, Direction direction, const void* data) {
         if (!in_subgraph[w] ||
             distances_[w] != std::numeric_limits<uint32_t>::max()) {
           return;
         }
         distances_[w] = level;
+        if (return_path_) {
+          predecessors_[w] = {u, direction, data};
+        }
         next.push_back(w);
       };
 
@@ -101,7 +109,7 @@ void BFSPred::compute() {
         if (epred && !(*epred)(triplet, u, w, it.get_data_ptr())) {
           continue;
         }
-        relax(w);
+        relax(w, Direction::kOut, it.get_data_ptr());
       }
 
       if (!directed_) {
@@ -111,7 +119,7 @@ void BFSPred::compute() {
           if (epred && !(*epred)(triplet, w, u, it.get_data_ptr())) {
             continue;
           }
-          relax(w);
+          relax(w, Direction::kIn, it.get_data_ptr());
         }
       }
     }
@@ -128,49 +136,13 @@ void BFSPred::sink(execution::Context& ctx, int node_alias, int distance_alias,
 
   std::shared_ptr<IContextColumn> path_column;
   if (return_path_) {
-    auto oe_view = graph_.GetGenericOutgoingGraphView(
-        vertex_label_, vertex_label_, edge_label_);
-    auto ie_view = graph_.GetGenericIncomingGraphView(
-        vertex_label_, vertex_label_, edge_label_);
-
-    std::unique_ptr<execution::GeneralPred> epred;
-    if (edge_pred_ != nullptr) {
-      epred = std::make_unique<execution::GeneralPred>(
-          edge_pred_->bind(&graph_, {}));
-    }
-    LabelTriplet triplet{vertex_label_, vertex_label_, edge_label_};
-
-    auto find_pred = [&](vid_t v) -> vid_t {
-      auto ie_edges = ie_view.get_edges(v);
-      for (auto it = ie_edges.begin(); it != ie_edges.end(); ++it) {
-        vid_t u = *it;
-        if (distances_[u] == distances_[v] - 1) {
-          if (!epred || (*epred)(triplet, u, v, it.get_data_ptr())) {
-            return u;
-          }
-        }
-      }
-      if (!directed_) {
-        auto oe_edges = oe_view.get_edges(v);
-        for (auto it = oe_edges.begin(); it != oe_edges.end(); ++it) {
-          vid_t u = *it;
-          if (distances_[u] == distances_[v] - 1) {
-            if (!epred || (*epred)(triplet, v, u, it.get_data_ptr())) {
-              return u;
-            }
-          }
-        }
-      }
-      return source_;
-    };
-
     PathColumnBuilder path_builder;
     for (vid_t v : vertices_) {
       if (distances_[v] == std::numeric_limits<uint32_t>::max()) {
         path_builder.push_back_null();
       } else {
-        auto path = reconstruct_path(v, source_, find_pred, vertex_label_,
-                                     edge_label_, directed_, graph_);
+        auto path = build_path_from_predecessors(v, source_, predecessors_,
+                                                 vertex_label_, edge_label_);
         path_builder.push_back_opt(std::move(path));
       }
     }
