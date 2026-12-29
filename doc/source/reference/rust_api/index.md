@@ -99,7 +99,7 @@ The result owns its data, so the example can read it after closing the database.
 | --- | --- |
 | [Database](database.md) | Open, configure, and close an embedded database. |
 | [Connection](connection.md) | Parameterized queries, transactions, and named Cypher projections. |
-| [Graph traversal](graph_read.md) | Read projected nodes and edges or run BFS and Dijkstra with petgraph. |
+| [Graph traversal](graph_read.md) | Read nodes and edges with `conn.graph(name).read(...)` or run BFS and Dijkstra with petgraph. |
 | [Query results](query_result.md) | Typed and nullable values, borrowed data, result formatting, and errors. |
 
 The [crate API documentation](https://docs.rs/neug) lists the public types and method signatures for published versions.

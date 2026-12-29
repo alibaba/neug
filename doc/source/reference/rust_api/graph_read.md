@@ -1,6 +1,6 @@
 # Traverse a projected graph in Rust
 
-Use `Connection::read_graph` to visit a [named projection](connection.md#named-graph-projections) in one synchronous read transaction. The callback borrows a `&GraphView` directly from NeuG. You can run several algorithms on the same snapshot without copying the graph into a second data structure.
+Select a [named projection](connection.md#named-graph-projections) with `conn.graph("roads")`. Call `.read(...)` to open a snapshot and borrow a `&GraphView` for the duration of a synchronous callback. Several algorithms can share that snapshot without copying the graph.
 
 ## Traverse nodes and edges
 
@@ -30,7 +30,7 @@ fn main() -> Result<()> {
 
     let ids = conn.query("MATCH (p:Place {id:10}) RETURN id(p)")?;
     let start: i64 = ids.row(0)?.get(0)?;
-    conn.read_graph("roads", Some("cost"), |graph| {
+    conn.graph("roads").weight("cost").read(|graph| {
         let places = graph.try_nodes()?.collect::<Result<Vec<_>>>()?;
         let neighbors = graph
             .try_neighbors(start, Outgoing)?
@@ -77,7 +77,7 @@ use petgraph::{
 
 let ids = conn.query("MATCH (p:Place {id:30}) RETURN id(p)")?;
 let goal: i64 = ids.row(0)?.get(0)?;
-let (visited, distances) = conn.read_graph("roads", Some("cost"), |graph| {
+let (visited, distances) = conn.graph("roads").weight("cost").read(|graph| {
     let mut bfs = Bfs::new(graph, start);
     let mut visited = 0;
     while bfs.next(graph).is_some() {
@@ -91,9 +91,15 @@ assert_eq!(distances[&goal], 8.0);
 
 ## Read options and callback lifetime
 
-- For a projection created with `project_graph_with`, supply the predicate values on each read using `conn.read_graph_with(name, weight, &params, callback)`.
-- Pass `None` for unit weights or `Some("cost")` for a numeric property present on every projected relationship type. Edge weights are converted to `f64`. Reading a null weight fails.
-- Use an idle connection with the GOpt planner and both adjacency directions available. Keep the view and cursors on the callback thread. Return owned values such as counts or distances. Finish the read before writing, then open a new read to see committed changes.
+`conn.graph(name)` borrows the connection while you configure a single read. Calling `.read(...)` consumes the builder, validates the options and starts the read transaction.
+
+| Call | Edge weights and predicates |
+| --- | --- |
+| `conn.graph("roads").read(callback)` | Each edge has weight `1.0`. |
+| `conn.graph("roads").weight("cost").read(callback)` | Read the numeric `cost` property as `f64`. Every projected relationship type must have this property. Reading a null weight fails. |
+| `conn.graph(name).params(&params).read(callback)` | Supply the current values for a parameterized projection. Pass them on each read. You can combine `.params(&params)` with `.weight("cost")`. |
+
+- Use an idle connection with the GOpt planner and both adjacency directions available. Keep the view and cursors on the callback thread. Return owned values such as counts or distances. The snapshot is released when the callback finishes. You can then reuse the connection and start a fresh read to see committed changes.
 - A petgraph iterator stops on a native error. Check the enclosing read with `?` before using algorithm results.
 
 ## Repeated traversals
