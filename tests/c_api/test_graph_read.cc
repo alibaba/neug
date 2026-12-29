@@ -202,6 +202,69 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(after.edges.front().weight, 1.0);
 }
 
+TEST_F(CApiTest, GraphReadPlanRebindsAfterCommitAndRollback) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  auto read = [&](const char* params, std::vector<int64_t> expected) {
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, S("social"), S(params),
+                                    S("since"), Walk::Read, &walk, &error));
+    EXPECT_EQ(walk.bundled_weights, expected);
+  };
+  const auto params = R"({"year":2020})";
+  read(params, {2024});
+  read(R"({"year":2025})", {});
+  const auto update = "MATCH (:Person)-[r:KNOWS]->(:Person) SET r.since=2010";
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query(update);
+  C_OK(neug_connection_rollback(connection, &error));
+  read(params, {2024});
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query(update);
+  C_OK(neug_connection_commit(connection, &error));
+  read(params, {});
+  read(R"({"year":2000})", {2010});
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query("ALTER TABLE KNOWS RENAME since TO started");
+  C_OK(neug_connection_rollback(connection, &error));
+  read(R"({"year":2000})", {2010});
+
+  // The predicate must be rebound even if its text did not change.
+  Query("ALTER TABLE KNOWS RENAME since TO started");
+  EXPECT_NE(neug_connection_read_graph(connection, S("social"), S(params), {},
+                                       UnexpectedRead, nullptr, nullptr),
+            NEUG_OK);
+  Query("ALTER TABLE KNOWS RENAME started TO since");
+  read(R"({"year":2000})", {2010});
+}
+
+TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  Query("CALL project_graph('social', ['Person'], ['[Person,KNOWS,Person]'])");
+  Walk before(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &before, &error));
+  ASSERT_EQ(before.edges.size(), 1u);
+  Query("CALL drop_projected_graph('social')");
+  EXPECT_NE(neug_connection_read_graph(connection, S("social"), {}, {},
+                                       UnexpectedRead, nullptr, nullptr),
+            NEUG_OK);
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since < 2000'})");
+  Walk after(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &after, &error));
+  EXPECT_TRUE(after.edges.empty());
+}
+
 TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
   Contacts();
   Query(

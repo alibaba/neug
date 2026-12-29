@@ -12,8 +12,6 @@
 #include <vector>
 
 #include "neug/common/types/graph_types.h"
-#include "neug/compiler/planner/gopt_planner.h"
-#include "neug/execution/execute/plan_parser.h"
 #include "neug/execution/expression/predicates.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/graph_interface.h"
@@ -32,6 +30,14 @@ class GraphRead {
 
   SnapshotReadTransaction Begin() const {
     return connection_.impl->execution_slot_->BeginSnapshotReadTransaction();
+  }
+
+  std::shared_ptr<const execution::CacheValue> Prepare(
+      const SnapshotReadTransaction& tx, const std::string& name) const {
+    auto plan = connection_.impl->execution_slot_->PrepareGraphRead(tx, name);
+    if (!plan)
+      CheckStatus(plan.error());
+    return *plan;
   }
 
  private:
@@ -379,13 +385,6 @@ struct neug_graph_view {
 
 namespace {
 
-void CheckDirections(const EdgeSchema& edge) {
-  Require(edge.oe_strategy != EdgeStrategy::kNone &&
-              edge.ie_strategy != EdgeStrategy::kNone,
-          "Graph traversal requires both CSR directions",
-          NEUG_ERROR_NOT_SUPPORTED);
-}
-
 // Copy the cursor, never the row. The public C storage requires no C++
 // construction, heap allocation or aliasing of a foreign struct.
 struct EdgeCursor {
@@ -580,17 +579,9 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     GraphRead read(*connection);
     auto tx = read.Begin();
     const auto& schema = tx.schema();
-    auto entry = schema.GetGraphEntry(name);
-    if (!entry)
-      CheckStatus(entry.error());
-    auto planner = std::dynamic_pointer_cast<GOptPlanner>(
-        connection->database->GetPlanner());
-    Require(planner != nullptr, "Graph reads require the GOpt planner",
-            NEUG_ERROR_NOT_SUPPORTED);
-    auto subgraph = planner->compileProjectedGraph(
-        **entry, schema, tx.statistic(), CheckDirections);
-    auto params = execution::parseJsonParameters(
-        execution::PlanParser::parse_params_type(subgraph), json);
+    const auto plan = read.Prepare(tx, name);
+    const auto& subgraph = std::get<physical::Subgraph>(plan->plan);
+    auto params = execution::parseJsonParameters(plan->params_type, json);
     if (!params)
       CheckStatus(params.error());
     {

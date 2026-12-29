@@ -92,6 +92,14 @@ class IGraphPlanner {
       const std::string& query, const Schema* schema,
       const GraphStats& stats) = 0;
 
+  // Compile a named projection against the same pinned snapshot as the cache
+  // lookup. Planners without graph traversal support can still handle Cypher.
+  virtual result<physical::Subgraph> compileProjectedGraph(
+      const std::string&, const GraphStats&) const {
+    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
+                        "Graph reads require the GOpt planner"));
+  }
+
   // Classifies schema-independent query properties without compiling a plan.
   // Access-mode inference cannot distinguish insert from general update
   // statements because that requires operator-combination analysis.

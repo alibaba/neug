@@ -34,6 +34,16 @@ class BlockingPlanner final : public IGraphPlanner {
  public:
   std::string type() const override { return "blocking"; }
 
+  result<physical::Subgraph> compileProjectedGraph(
+      const std::string&, const GraphStats& stats) const override {
+    ++projection_compiles;
+    physical::Subgraph graph;
+    graph.add_vertex_entries()->set_label_id(stats.planning_generation());
+    return graph;
+  }
+
+  mutable std::atomic<int> projection_compiles{0};
+
   result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
       const std::string& query, const Schema*, const GraphStats&) override {
     total_compile_count_.fetch_add(1);
@@ -92,6 +102,46 @@ class QueryCacheTest : public ::testing::Test {
   GraphStats old_stats_;
   GraphStats new_stats_;
 };
+
+TEST_F(QueryCacheTest, GraphReadsAndQueriesShareGenerationsButNotKeys) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache first(global), second(global);
+  const std::string text = "RETURN 1";
+  constexpr auto graph = PlanKind::kGraphRead;
+  auto query = first.Get(old_stats_, text);
+  auto projection = first.Get(old_stats_, text, graph);
+  ASSERT_TRUE(query);
+  ASSERT_TRUE(projection);
+  EXPECT_TRUE(std::holds_alternative<Pipeline>((*query)->plan));
+  EXPECT_TRUE(std::holds_alternative<physical::Subgraph>((*projection)->plan));
+  EXPECT_EQ(first.Get(old_stats_, text, graph).value(), *projection);
+  EXPECT_EQ(second.Get(old_stats_, text, graph).value(), *projection);
+  EXPECT_EQ(second.Get(old_stats_, text).value(), *query);
+  EXPECT_EQ(planner->projection_compiles.load(), 1);
+
+  auto next = second.Get(new_stats_, text, graph);
+  ASSERT_TRUE(next);
+  EXPECT_NE(*next, *projection);
+  EXPECT_NE(second.Get(new_stats_, text).value(), *query);
+  EXPECT_EQ(planner->total_compile_count(), 2);
+  EXPECT_EQ(planner->projection_compiles.load(), 2);
+
+  // A pinned old slot keeps its plan. A cold old reader may compile but
+  // cannot replace the new global entry, even with identical text.
+  EXPECT_EQ(first.Get(old_stats_, text, graph).value(), *projection);
+  LocalQueryCache late(global);
+  auto old = late.Get(old_stats_, text, graph);
+  ASSERT_TRUE(old);
+  EXPECT_EQ(
+      std::get<physical::Subgraph>((*old)->plan).vertex_entries(0).label_id(),
+      0);
+  EXPECT_EQ(
+      std::get<physical::Subgraph>((*next)->plan).vertex_entries(0).label_id(),
+      1);
+  EXPECT_EQ(late.Get(new_stats_, text, graph).value(), *next);
+  EXPECT_EQ(planner->projection_compiles.load(), 3);
+}
 
 TEST_F(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
   auto planner = std::make_shared<BlockingPlanner>();

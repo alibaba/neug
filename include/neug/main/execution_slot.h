@@ -176,6 +176,12 @@ class ExecutionSlot {
 
   SnapshotReadTransaction BeginSnapshotReadTransaction() const;
 
+  result<std::shared_ptr<execution::CacheValue>> PrepareGraphRead(
+      const SnapshotReadTransaction& tx, const std::string& name) {
+    return pipeline_cache_.Get(tx.statistic(), name,
+                               execution::PlanKind::kGraphRead);
+  }
+
   MvccInsertTransaction BeginMvccInsertTransaction();
 
   SnapshotCowWriteTransaction BeginSnapshotCowWriteTransaction();

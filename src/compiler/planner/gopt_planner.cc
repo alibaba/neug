@@ -31,12 +31,20 @@ limitations under the License.
 
 namespace neug {
 
-physical::Subgraph GOptPlanner::compileProjectedGraph(
-    const ProjectedGraphEntry& entry, const Schema& schema,
-    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
+result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
+    const std::string& name, const GraphStats& stats) const {
+  const auto& schema = stats.schema();
+  GS_AUTO(entry, schema.GetGraphEntry(name));
   auto query_database = database->clone(&schema, stats);
   main::ClientContext context(query_database.get());
-  auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
+  auto bound = graph::GDSFunction::bindGraphEntry(
+      context, *entry, [](const EdgeSchema& edge) {
+        if (edge.oe_strategy == EdgeStrategy::kNone ||
+            edge.ie_strategy == EdgeStrategy::kNone) {
+          THROW_NOT_SUPPORTED_EXCEPTION(
+              "Graph traversal requires both CSR directions");
+        }
+      });
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);

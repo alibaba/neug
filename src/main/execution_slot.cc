@@ -133,10 +133,10 @@ Status executePreparedPipeline(execution::CacheValue& prepared_query,
                                IStorageInterface& storage,
                                neug::QueryResponse& response) {
   response.mutable_schema()->CopyFrom(prepared_query.result_schema);
+  auto& pipeline = std::get<execution::Pipeline>(prepared_query.plan);
 
   if (explain_mode == ExplainMode::kExplain) {
-    auto tree_result =
-        prepared_query.pipeline.explain_tree(storage, parameters);
+    auto tree_result = pipeline.explain_tree(storage, parameters);
     if (!tree_result) {
       return tree_result.error();
     }
@@ -153,8 +153,8 @@ Status executePreparedPipeline(execution::CacheValue& prepared_query,
     timer = std::make_unique<execution::OprTimer>();
   }
 
-  auto context = prepared_query.pipeline.Execute(storage, execution::Context(),
-                                                 parameters, timer.get());
+  auto context =
+      pipeline.Execute(storage, execution::Context(), parameters, timer.get());
   if (!context) {
     return context.error();
   }
