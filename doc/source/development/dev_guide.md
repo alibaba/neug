@@ -219,10 +219,6 @@ EXTRA_CMAKE_FLAGS="-DNEUG_LITE=ON" make cpp-build
 
 The lite build minimizes NeuG's external dependencies, making it easier to use across different environments, including mobile platforms. It removes the core's OpenSSL dependency and disables HTTP server support and dynamic extension loading.
 
-The [Rust crate](../reference/rust_api/index.md) lives in a separate repository
-and links to the prebuilt Lite C SDK by default. To test [Rust graph traversal](../reference/rust_api/graph_read.md)
-with a local Lite build, unset `NEUG_C_API_DIR` and point `NEUG_BUILD_DIR` at the build directory.
-
 To restore the full build, set `NEUG_LITE=OFF` and re-enable `BUILD_HTTP_SERVER=ON` if needed.
 
 ##### Build a standalone Lite C API package
@@ -240,6 +236,10 @@ Use Python 3, CMake, and a native toolchain. Use GCC and binutils on Linux, Xcod
 ```sh
 python3 scripts/package_c_api.py verify /path/to/package.tar.gz
 ```
+
+#### Rust binding development
+
+For building the Rust bindings against a local NeuG build, follow the [crate development instructions](https://github.com/neug-ai/neug-rust#development). For application installation and usage, see the [Rust API guide](../reference/rust_api/index.md).
 
 #### Debugging
 

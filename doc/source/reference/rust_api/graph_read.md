@@ -2,31 +2,16 @@
 
 Use `Connection::read_graph` to visit a [named projection](connection.md#named-graph-projections) in one synchronous read transaction. The callback borrows a `&GraphView` directly from NeuG. You can run several algorithms on the same snapshot without copying the graph into a second data structure.
 
-## Set up a development build
+## Enable graph traversal
 
-Direct traversal requires both a Rust crate with the `graph-read` feature and a Lite SDK with [graph cursors](../c_api/connection.md#traverse-a-projected-graph). Both were added after 0.4.1. Build NeuG from the core repository's `main` branch and use the Rust revision below.
-
-On Linux or macOS, follow the [build prerequisites](../../development/dev_guide.md#building-from-source), then run these commands from a NeuG checkout with its submodules initialized.
+From your application's Cargo project, enable the `petgraph` feature and add the algorithm library:
 
 ```sh
-EXTRA_CMAKE_FLAGS="-DNEUG_LITE=ON" make cpp-build
-unset NEUG_C_API_DIR
-export NEUG_BUILD_DIR="$PWD/build"
-case "$(uname -s)" in
-  Linux)  export LD_LIBRARY_PATH="$NEUG_BUILD_DIR/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
-  Darwin) export DYLD_LIBRARY_PATH="$NEUG_BUILD_DIR/src${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" ;;
-esac
+cargo add neug --features petgraph
+cargo add petgraph@0.8.3
 ```
 
-`NEUG_C_API_DIR` takes precedence over `NEUG_BUILD_DIR`. Keep the runtime library and the headers from the same build. Cargo detects support for complete adjacency rows, weighted spans and consecutive node IDs from the header at build time.
-
-In your Rust application's `Cargo.toml`, use these dependencies. The `petgraph` feature enables `graph-read` and implements petgraph 0.8 traversal traits for `&GraphView`. The application also needs a direct dependency on `petgraph` to import its algorithms.
-
-```toml
-[dependencies]
-neug = { git = "https://github.com/neug-ai/neug-rust.git", rev = "0658ba3662b0e2791f170890d19701f55bd9983c", default-features = false, features = ["petgraph"] }
-petgraph = "0.8.3"
-```
+The `petgraph` feature enables `graph-read` and implements petgraph 0.8 traversal traits for `&GraphView`. The application also needs a direct dependency on `petgraph` to import its algorithms. Cargo downloads the matching Lite SDK automatically; see [Rust SDK installation](index.md) for supported platforms and offline builds.
 
 ## Run BFS and Dijkstra
 
