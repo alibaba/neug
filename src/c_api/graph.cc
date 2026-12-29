@@ -241,13 +241,13 @@ struct Nodes {
     return size_t{v} + std::countr_one(rejected >> (v % 64));
   }
 
-  bool Contains(vid_t v) const {
+  NEUG_ALWAYS_INLINE bool Contains(vid_t v) const {
     // A vertex has the same projection membership when enumerated, used
     // as a row root, or encountered as the endpoint of any relation.
     return vertices.valid(v) && (filter.all || MatchesFilter(v));
   }
 
-  bool MatchesFilter(vid_t v) const {
+  NEUG_ALWAYS_INLINE bool MatchesFilter(vid_t v) const {
     auto* page = cache ? cache->Find(v) : nullptr;
     if (page) {
       if (auto hit = page->Lookup(v))
@@ -473,7 +473,7 @@ struct EdgeCursor {
     return incoming ? *relation->source : *relation->target;
   }
 
-  bool Matches() const {
+  NEUG_ALWAYS_INLINE bool Matches() const {
     const vid_t neighbor = *it;
     if (!Neighbors().Contains(neighbor))
       return false;
