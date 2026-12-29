@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
@@ -243,6 +244,39 @@ TEST_F(CApiTest, GraphReadPlanRebindsAfterCommitAndRollback) {
   read(R"({"year":2000})", {2010});
 }
 
+TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
+  Contacts();
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  options.read_only = 1;
+  ASSERT_NO_FATAL_FAILURE(Reopen());
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  neug_connection* other = nullptr;
+  C_OK(neug_db_connect(db, &other, &error));
+
+  auto reader = [root](neug_connection* conn, bool weighted) {
+    neug_error* error = nullptr;
+    for (int i = 0; i < 32; ++i) {
+      const bool include = (i % 2 == 0) == weighted;
+      auto params = S(include ? R"({"year":2024})" : R"({"year":2025})");
+      Walk walk(root, NEUG_OUTGOING);
+      C_OK(neug_connection_read_graph(conn, S("social"), params,
+                                      S(weighted ? "since" : ""), Walk::Read,
+                                      &walk, &error));
+      ASSERT_EQ(walk.edges.size(), include ? 1u : 0u);
+      if (include)
+        EXPECT_EQ(walk.edges[0].weight, weighted ? 2024.0 : 1.0);
+    }
+  };
+  std::thread concurrent(reader, other, false);
+  reader(connection, true);
+  concurrent.join();
+  C_OK(neug_connection_destroy(&other, &error));
+}
+
 TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
   Contacts();
   Query("MATCH (n:Person {id:1}) RETURN id(n)");
@@ -253,9 +287,9 @@ TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
                                   &before, &error));
   ASSERT_EQ(before.edges.size(), 1u);
   Query("CALL drop_projected_graph('social')");
-  EXPECT_NE(neug_connection_read_graph(connection, S("social"), {}, {},
+  EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {},
                                        UnexpectedRead, nullptr, nullptr),
-            NEUG_OK);
+            NEUG_ERROR_INVALID_ARGUMENT);
   Query(
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':'r.since < 2000'})");
