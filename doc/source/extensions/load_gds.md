@@ -654,6 +654,10 @@ BFS and SSSP algorithms support returning the actual shortest path (sequence of 
 and relationships) in addition to the distance. The path is returned as a `PATH` type
 that supports all standard Cypher path functions.
 
+Returned paths retain the exact relationships selected by the projection predicates,
+including their stored direction when traversed as an undirected graph. Weighted
+SSSP paths support non-negative weights, including zero-weight edges.
+
 ### Requesting the Path
 
 The path column is optional and only returned when explicitly YIELDed:
@@ -697,8 +701,8 @@ RETURN distance, path;
 
 ### Performance Considerations
 
-- **Zero overhead when not YIELDed**: If you don't request the `path` column, there is
-  no performance penalty compared to distance-only queries.
+- **Storage only when requested**: Predecessor and path storage is allocated only
+  when you request the `path` column.
 - **Default is full mode**: By default, paths include all vertex and edge properties,
   matching the behavior of standard `MATCH p = ...` queries for backward compatibility.
 - **Large result sets**: When returning paths for many nodes, be aware that

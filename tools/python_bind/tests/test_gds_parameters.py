@@ -12,11 +12,130 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import subprocess
+import sys
 from contextlib import closing
+from contextlib import contextmanager
 
 import pytest
 
 from neug import Database
+
+
+@contextmanager
+def _edge_filtered_connection(db_path, edges):
+    with closing(Database(str(db_path), mode="w")) as db:
+        with db.connect() as conn:
+            conn.execute("CREATE NODE TABLE V(id INT64, PRIMARY KEY(id))")
+            conn.execute("CREATE REL TABLE E(FROM V TO V, weight DOUBLE)")
+            for node in range(1 + max(max(src, dst) for src, dst, _ in edges)):
+                conn.execute(f"CREATE (:V {{id: {node}}})")
+            for src, dst, weight in edges:
+                conn.execute(
+                    f"MATCH (a:V {{id: {src}}}), (b:V {{id: {dst}}}) "
+                    f"CREATE (a)-[:E {{weight: {weight}}}]->(b)"
+                )
+            conn.execute(
+                "CALL project_graph('paths', ['V'], "
+                "{'[V,E,V]': 'r.weight >= $min_weight'});",
+                parameters={"min_weight": 0.0},
+            )
+            conn.execute("LOAD gds;")
+            yield conn
+
+
+def _check_zero_weight_paths(db_path, implicit):
+    with _edge_filtered_connection(db_path, [(1, 0, 10.0), (2, 1, 0.0)]) as conn:
+        query = _call(
+            implicit,
+            "sssp",
+            "{source: '0', directed: false, weight: 'weight'}",
+            "YIELD node, distance, path RETURN node.id, distance, path",
+            graph_name="paths",
+        )
+        for threshold in [1.0, 0.0, 1.0, 0.0]:
+            rows = {
+                node: (distance, path)
+                for node, distance, path in conn.execute(
+                    query, parameters={"min_weight": threshold}
+                )
+            }
+            assert rows[0][0] == 0
+            assert rows[1][0] == 10
+            distance, path = rows[2]
+            if threshold == 1:
+                assert distance == -1
+                assert path is None
+            else:
+                assert distance == 10
+                assert [node["id"] for node in path["nodes"]] == [0, 1, 2]
+                assert [edge["weight"] for edge in path["rels"]] == [10.0, 0.0]
+                # Both steps follow incoming edges, preserving stored direction.
+                assert [(e["_SRC_ID"], e["_DST_ID"]) for e in path["rels"]] == [
+                    (1, 0),
+                    (2, 1),
+                ]
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+def test_zero_weight_sssp_paths_finish(tmp_path, implicit):
+    # Isolate the query so a predecessor-cycle regression fails within a bound
+    # instead of hanging the full suite or growing a path without limit.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; "
+            "runpy.run_path(sys.argv[1])['_check_zero_weight_paths']"
+            "(sys.argv[2], sys.argv[3] == 'True')",
+            __file__,
+            str(tmp_path / "zero_weight"),
+            str(implicit),
+        ],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("algorithm", ["bfs", "sssp"])
+def test_paths_preserve_filtered_reciprocal_edge(tmp_path, implicit, algorithm):
+    with _edge_filtered_connection(
+        tmp_path / "reciprocal", [(0, 1, 1.0), (1, 0, 10.0)]
+    ) as conn:
+        options = "{source: '0', directed: false"
+        if algorithm == "sssp":
+            options += ", weight: 'weight'"
+        query = _call(
+            implicit,
+            algorithm,
+            options + "}",
+            "YIELD node, distance, path RETURN node.id, distance, path",
+            graph_name="paths",
+        )
+        for threshold in [5.0, 0.0, 11.0, 5.0]:
+            rows = {
+                node: (distance, path)
+                for node, distance, path in conn.execute(
+                    query, parameters={"min_weight": threshold}
+                )
+            }
+            distance, path = rows[1]
+            if threshold == 11:
+                assert distance == -1
+                assert path is None
+            else:
+                expected_weight = 10.0 if threshold == 5 else 1.0
+                assert distance == (expected_weight if algorithm == "sssp" else 1)
+                assert [node["id"] for node in path["nodes"]] == [0, 1]
+                (edge,) = path["rels"]
+                assert edge["weight"] == expected_weight
+                assert (edge["_SRC_ID"], edge["_DST_ID"]) == (
+                    (1, 0) if threshold == 5 else (0, 1)
+                )
 
 
 @pytest.fixture
@@ -65,7 +184,7 @@ def test_traversal_projection_parameters(projected_connection, implicit, algorit
         "YIELD node, distance, path " "RETURN node.id, distance, path ORDER BY node.id",
     )
     # Repeat the identical query, including returning to the initial values.
-    # The path sink also binds the relationship predicate.
+    # Returned paths must retain edges selected by the current predicate.
     for age, weight, expected in [
         (20, 0.0, [[0, 0, 0], [1, 1, 1], [2, 1, 1]]),
         (20, 2.0, [[0, 0, 0], [1, 1, 1], [2, 2, 2]]),
@@ -235,7 +354,7 @@ def test_path_backtracking_filters_equal_distance_predecessors(
     for node in [4, 5]:
         conn.execute(f"CREATE (:Person {{id: {node}, age: 20}})")
     # Each target has two predecessors at distance 1. Opposite filtered edges
-    # ensure backtracking must check the predicate regardless of CSR order.
+    # ensure paths retain only permitted edges regardless of CSR order.
     for src, dst, weight in [(1, 4, 1.0), (2, 4, 10.0), (1, 5, 10.0), (2, 5, 1.0)]:
         conn.execute(
             f"MATCH (a:Person {{id: {src}}}), (b:Person {{id: {dst}}}) "

@@ -30,6 +30,9 @@ struct GDSInput : public function::CallFuncInputBase {
 
   std::unique_ptr<function::CallFuncInputBase> bindParams(
       const execution::ParamsMap& parameters) const override {
+    if (parameters.empty()) {
+      return nullptr;
+    }
     auto bound = std::make_unique<Input>(static_cast<const Input&>(*this));
     bound->params = parameters;
     return bound;

@@ -24,6 +24,7 @@
 #include "neug/execution/common/context.h"
 #include "neug/execution/expression/expr.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "utils/gds_params.h"
 
 namespace neug {
 namespace gds {
@@ -40,14 +41,14 @@ class CDLPPred {
            const LabelTriplet& edge_triplet, int max_iterations,
            int concurrency, execution::ExprBase* vertex_pred,
            execution::ExprBase* edge_pred,
-           const execution::ParamsMap& params = {});
+           const execution::ParamsMap& params = empty_gds_params());
 
   void compute();
   void sink(execution::Context& ctx, int32_t node_alias, int32_t label_alias);
 
  private:
   const StorageReadInterface& graph_;
-  const execution::ParamsMap params_;
+  const execution::ParamsMap& params_;
   label_t vertex_label_;
   LabelTriplet edge_triplet_;
   int max_iterations_;

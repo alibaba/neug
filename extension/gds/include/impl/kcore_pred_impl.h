@@ -23,6 +23,7 @@
 #include "neug/execution/common/context.h"
 #include "neug/execution/expression/expr.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "utils/gds_params.h"
 
 namespace neug {
 namespace gds {
@@ -38,14 +39,14 @@ class KCorePred {
   KCorePred(const StorageReadInterface& graph, label_t vertex_label,
             label_t edge_label, int32_t k, int32_t concurrency,
             execution::ExprBase* vertex_pred, execution::ExprBase* edge_pred,
-            const execution::ParamsMap& params = {});
+            const execution::ParamsMap& params = empty_gds_params());
 
   void compute();
   void sink(execution::Context& ctx, int node_alias, int core_alias);
 
  private:
   const StorageReadInterface& graph_;
-  const execution::ParamsMap params_;
+  const execution::ParamsMap& params_;
   label_t vertex_label_;
   label_t edge_label_;
   int32_t k_;

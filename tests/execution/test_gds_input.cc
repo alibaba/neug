@@ -15,8 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <future>
+
 #include "neug/compiler/function/gds/gds_algo_function.h"
 #include "utils/gds_input.h"
+#include "utils/path_utils.h"
 
 namespace neug::gds {
 namespace {
@@ -43,6 +46,65 @@ TEST(GDSInputTest, EachInvocationOwnsParametersAndSharesOnlyImmutableState) {
   first_input.params["threshold"] = Value::INT64(30);
   EXPECT_EQ(second_input.params.at("threshold").GetValue<int64_t>(), 20);
   EXPECT_TRUE(cached.params.empty());
+}
+
+TEST(GDSInputTest, EmptyParametersReuseTheImmutableTemplate) {
+  const TestInput cached;
+  EXPECT_EQ(cached.bindParams({}), nullptr);
+  EXPECT_TRUE(cached.params.empty());
+  EXPECT_EQ(*cached.predicate, 42);
+}
+
+TEST(GDSInputTest, ConcurrentInvocationsDoNotShareParameterValues) {
+  const TestInput cached;
+  auto bind = [&](int64_t value) {
+    for (int i = 0; i < 100; ++i) {
+      auto bound = cached.bindParams({{"threshold", Value::INT64(value)}});
+      const auto& input = dynamic_cast<const TestInput&>(*bound);
+      EXPECT_EQ(input.params.at("threshold").GetValue<int64_t>(), value);
+    }
+  };
+  auto first = std::async(std::launch::async, bind, 10);
+  auto second = std::async(std::launch::async, bind, 20);
+  first.get();
+  second.get();
+  EXPECT_TRUE(cached.params.empty());
+}
+
+TEST(GDSPathTest, PreservesSelectedIncomingEdgesIncludingZeroWeight) {
+  double heavy = 10.0;
+  double zero = 0.0;
+  std::vector<PathPredecessor> predecessors{{0, Direction::kOut, nullptr},
+                                            {0, Direction::kIn, &heavy},
+                                            {1, Direction::kIn, &zero}};
+  const auto path = build_path_from_predecessors(2, 0, predecessors, 0, 0);
+  ASSERT_EQ(path.length(), 2);
+  const auto nodes = path.nodes();
+  ASSERT_EQ(nodes.size(), 3);
+  EXPECT_EQ(nodes[0].vid_, 0);
+  EXPECT_EQ(nodes[1].vid_, 1);
+  EXPECT_EQ(nodes[2].vid_, 2);
+  const auto edges = path.relationships();
+  ASSERT_EQ(edges.size(), 2);
+  EXPECT_EQ(edges[0].dir, Direction::kIn);
+  EXPECT_EQ(edges[0].src, 1);
+  EXPECT_EQ(edges[0].dst, 0);
+  EXPECT_EQ(edges[0].prop, &heavy);
+  EXPECT_EQ(edges[1].dir, Direction::kIn);
+  EXPECT_EQ(edges[1].prop, &zero);
+  predecessors[1].data = nullptr;
+  EXPECT_EQ(build_path_from_predecessors(1, 0, predecessors, 0, 0)
+                .relationships()[0]
+                .prop,
+            nullptr);
+}
+
+TEST(GDSPathTest, RejectsInvalidPredecessorCycles) {
+  const std::vector<PathPredecessor> predecessors{{0, Direction::kOut, nullptr},
+                                                  {2, Direction::kIn, nullptr},
+                                                  {1, Direction::kIn, nullptr}};
+  EXPECT_THROW(build_path_from_predecessors(2, 0, predecessors, 0, 0),
+               std::exception);
 }
 
 }  // namespace

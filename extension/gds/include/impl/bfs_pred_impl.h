@@ -18,11 +18,14 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "neug/common/types/container_types.h"
 #include "neug/execution/common/context.h"
 #include "neug/execution/expression/expr.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "utils/gds_params.h"
+#include "utils/path_utils.h"
 
 namespace neug {
 namespace gds {
@@ -36,7 +39,8 @@ class BFSPred {
   BFSPred(const StorageReadInterface& graph, label_t vertex_label,
           label_t edge_label, vid_t source, bool directed, int concurrency,
           execution::ExprBase* vertex_pred, execution::ExprBase* edge_pred,
-          bool return_path = false, const execution::ParamsMap& params = {});
+          bool return_path = false,
+          const execution::ParamsMap& params = empty_gds_params());
 
   void compute();
   void sink(execution::Context& ctx, int node_alias, int distance_alias,
@@ -44,7 +48,7 @@ class BFSPred {
 
  private:
   const StorageReadInterface& graph_;
-  const execution::ParamsMap params_;
+  const execution::ParamsMap& params_;
   label_t vertex_label_;
   label_t edge_label_;
   vid_t source_;
@@ -55,6 +59,7 @@ class BFSPred {
   execution::ExprBase* edge_pred_;
 
   std::unique_ptr<uint32_t[]> distances_;
+  std::vector<PathPredecessor> predecessors_;
   vector_t<vid_t> vertices_;
 };
 

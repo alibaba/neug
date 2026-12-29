@@ -15,7 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <iostream>
 #include <string>
+#include <vector>
 
 #include "neug/execution/execute/plan_parser.h"
 #include "neug/generated/proto/plan/physical.pb.h"
@@ -202,6 +206,55 @@ TEST(PlanParserTest, PreservesOrdinaryParametersAndSameTypeGDSReuse) {
   const ParamsMetaMap expected{{"ordinary", DataType::INT64},
                                {"x", DataType::INT64}};
   EXPECT_EQ(PlanParser::parse_params_type(plan), expected);
+}
+
+// Run explicitly with --gtest_also_run_disabled_tests and this test's filter.
+// Timing is diagnostic, never a CI assertion. The reference implements the
+// previous first-seen behavior for the flat parameter-only projection fixture.
+TEST(PlanParserTest, DISABLED_BenchmarkRepeatedParameterCollection) {
+  for (const int count : {16, 256, 2048}) {
+    physical::PhysicalPlan plan;
+    auto* project = plan.add_plan()->mutable_opr()->mutable_project();
+    for (int i = 0; i < count; ++i) {
+      *project->add_mappings()->mutable_expr() =
+          parameter("x", ::common::DT_SIGNED_INT64);
+    }
+    auto reference = [&] {
+      ParamsMetaMap types;
+      for (const auto& mapping : project->mappings()) {
+        for (const auto& op : mapping.expr().operators()) {
+          if (op.has_param() && !types.contains(op.param().name())) {
+            types.emplace(op.param().name(),
+                          parse_from_ir_data_type(op.param().data_type()));
+          }
+        }
+      }
+      return types;
+    };
+    EXPECT_EQ(PlanParser::parse_params_type(plan), reference());
+    auto measure = [](auto collect) {
+      std::vector<double> samples;
+      volatile size_t checksum = 0;
+      for (int round = 0; round < 7; ++round) {
+        auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 500; ++i) {
+          checksum = checksum + collect().size();
+        }
+        auto elapsed = std::chrono::duration<double, std::micro>(
+            std::chrono::steady_clock::now() - start);
+        samples.push_back(elapsed.count() / 500);
+      }
+      EXPECT_EQ(checksum, 3500);
+      std::sort(samples.begin(), samples.end());
+      return samples[samples.size() / 2];
+    };
+    const double current_us =
+        measure([&] { return PlanParser::parse_params_type(plan); });
+    const double reference_us = measure(reference);
+    std::cout << "PARAM_COLLECTION_BENCH refs=" << count
+              << " current_us=" << current_us
+              << " first_seen_reference_us=" << reference_us << std::endl;
+  }
 }
 
 TEST(PlanParserTest, CollectsIntervalParametersAndDeduplicatesNames) {
