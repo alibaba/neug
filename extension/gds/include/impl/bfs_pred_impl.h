@@ -42,6 +42,12 @@ class BFSPred {
           bool return_path = false,
           const execution::ParamsMap& params = empty_gds_params());
 
+  // Borrowed parameters must outlive synchronous compute/sink calls.
+  BFSPred(const StorageReadInterface& graph, label_t vertex_label,
+          label_t edge_label, vid_t source, bool directed, int concurrency,
+          execution::ExprBase* vertex_pred, execution::ExprBase* edge_pred,
+          bool return_path, const execution::ParamsMap&& params) = delete;
+
   void compute();
   void sink(execution::Context& ctx, int node_alias, int distance_alias,
             int path_alias);

@@ -43,6 +43,13 @@ class CDLPPred {
            execution::ExprBase* edge_pred,
            const execution::ParamsMap& params = empty_gds_params());
 
+  // Borrowed parameters must outlive synchronous compute/sink calls.
+  CDLPPred(const StorageReadInterface& graph, label_t vertex_label,
+           const LabelTriplet& edge_triplet, int max_iterations,
+           int concurrency, execution::ExprBase* vertex_pred,
+           execution::ExprBase* edge_pred,
+           const execution::ParamsMap&& params) = delete;
+
   void compute();
   void sink(execution::Context& ctx, int32_t node_alias, int32_t label_alias);
 

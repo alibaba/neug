@@ -183,6 +183,7 @@ Computes the shortest hop distance from a source node to all reachable nodes.
 
 ```cypher
 CALL bfs('<graph_name>', {<options>})
+YIELD node, distance
 RETURN node, distance;
 ```
 
@@ -200,12 +201,13 @@ RETURN node, distance;
 |---|---|---|
 | `node` | NODE | The node |
 | `distance` | INT64 | Hop count from the source node |
-| `path` | PATH | Shortest path from source to this node (optional, only when YIELDed) |
+| `path` | PATH | Shortest path from source to this node; included by default if `YIELD` is omitted. Use `YIELD node, distance` to skip path construction. |
 
 **Example:**
 
 ```cypher
 CALL bfs('social', {source: '0'})
+YIELD node, distance
 RETURN node.fName, distance
 ORDER BY distance;
 ```
@@ -238,6 +240,7 @@ reachable nodes. Without a weight property, it behaves like BFS but returns
 
 ```cypher
 CALL sssp('<graph_name>', {<options>})
+YIELD node, distance
 RETURN node, distance;
 ```
 
@@ -256,12 +259,13 @@ RETURN node, distance;
 |---|---|---|
 | `node` | NODE | The node |
 | `distance` | DOUBLE | Shortest path distance from the source |
-| `path` | PATH | Shortest path from source to this node (optional, only when YIELDed) |
+| `path` | PATH | Shortest path from source to this node; included by default if `YIELD` is omitted. Use `YIELD node, distance` to skip path construction. |
 
 **Example:**
 
 ```cypher
 CALL sssp('social', {source: '0', weight: 'cost', directed: true})
+YIELD node, distance
 RETURN node.fName, distance;
 ```
 
@@ -660,11 +664,15 @@ SSSP paths support non-negative weights, including zero-weight edges.
 
 ### Requesting the Path
 
-The path column is optional and only returned when explicitly YIELDed:
+Omitting `YIELD` selects all `CALL` output columns, including `path`. Selecting
+only `node` and `distance` in the outer `RETURN` does not skip the earlier path
+construction. For distance-only queries, explicitly use `YIELD node, distance`;
+distances are still computed, but no path or predecessor storage is allocated.
 
 ```cypher
--- Without path (default, fastest)
+-- Distance only: explicitly exclude path from the CALL output
 CALL bfs('graph', {source: '0'})
+YIELD node, distance
 RETURN node, distance;
 
 -- With path (returns shortest path from source to each node)
@@ -701,8 +709,10 @@ RETURN distance, path;
 
 ### Performance Considerations
 
-- **Storage only when requested**: Predecessor and path storage is allocated only
-  when you request the `path` column.
+- **Exclude path explicitly to save storage**: Predecessor and path storage is
+  allocated when the `CALL` output includes `path`, including when `YIELD` is
+  omitted. Use `YIELD node, distance` to skip this storage and path construction;
+  the outer `RETURN` list alone does not control it.
 - **Default is full mode**: By default, paths include all vertex and edge properties,
   matching the behavior of standard `MATCH p = ...` queries for backward compatibility.
 - **Large result sets**: When returning paths for many nodes, be aware that
@@ -723,7 +733,7 @@ RETURN distance, path;
 | Louvain | `louvain` | `node`, `community`, `previous_community` *(optional)* | `resolution`, `directed`, `threshold`, `concurrency`, `initial_community_property`, `allow_relocation`, `weight` |
 | Leiden | `leiden` | `node`, `community`, `previous_community` *(optional)* | `resolution`, `directed`, `threshold`, `concurrency`, `initial_community_property`, `allow_relocation`, `weight` |
 
-**Note:** The `path` column for BFS and SSSP is optional and only returned when explicitly YIELDed. The `previous_community` column for Louvain and Leiden is always yieldable but NULL unless `initial_community_property` is set. See the individual algorithm sections for details.
+**Note:** Omitting `YIELD` selects all output columns. For BFS and SSSP, explicitly use `YIELD node, distance` to avoid building paths and allocating their predecessor storage; omitting `path` from the outer `RETURN` is insufficient. The `previous_community` column for Louvain and Leiden is always yieldable but NULL unless `initial_community_property` is set. See the individual algorithm sections for details.
 
 ## Common Options
 

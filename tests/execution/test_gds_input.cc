@@ -16,7 +16,16 @@
 #include <gtest/gtest.h>
 
 #include <future>
+#include <type_traits>
+#include <utility>
 
+#include "impl/bfs_pred_impl.h"
+#include "impl/cdlp_pred_impl.h"
+#include "impl/kcore_pred_impl.h"
+#include "impl/lcc_pred_impl.h"
+#include "impl/page_rank_pred_impl.h"
+#include "impl/sssp_pred_impl.h"
+#include "impl/wcc_pred_impl.h"
 #include "neug/compiler/function/gds/gds_algo_function.h"
 #include "utils/gds_input.h"
 #include "utils/path_utils.h"
@@ -27,6 +36,47 @@ namespace {
 // Old extension binaries allocate this exported class using the base layout.
 static_assert(sizeof(function::GDSAlgoFunction) ==
               sizeof(function::NeugCallFunction));
+
+// All borrowing runners accept their stable empty default and either lvalue
+// qualification, but reject mutable and const temporaries at compile time.
+template <typename Runner, typename... Args>
+constexpr bool accepts_only_persistent_params =
+    std::is_constructible_v<Runner, Args...>&& std::is_constructible_v<
+        Runner, Args..., execution::ParamsMap&>&&
+        std::is_constructible_v<Runner, Args..., const execution::ParamsMap&> &&
+    !std::is_constructible_v<Runner, Args..., execution::ParamsMap&&> &&
+    !std::is_constructible_v<Runner, Args..., const execution::ParamsMap&&> &&
+    !requires {
+  Runner(std::declval<Args>()..., {});
+};
+
+using GraphRef = const StorageReadInterface&;
+using Predicate = execution::ExprBase*;
+static_assert(accepts_only_persistent_params<PageRankPred, GraphRef, label_t,
+                                             label_t, double, int, int, bool,
+                                             Predicate, Predicate>);
+static_assert(
+    accepts_only_persistent_params<BFSPred, GraphRef, label_t, label_t, vid_t,
+                                   bool, int, Predicate, Predicate, bool>);
+static_assert(accepts_only_persistent_params<
+              SSSPPred, GraphRef, label_t, label_t, vid_t, bool,
+              const std::string&, int, Predicate, Predicate, bool>);
+static_assert(accepts_only_persistent_params<CDLPPred, GraphRef, label_t,
+                                             const LabelTriplet&, int, int,
+                                             Predicate, Predicate>);
+static_assert(
+    accepts_only_persistent_params<KCorePred, GraphRef, label_t, label_t,
+                                   int32_t, int32_t, Predicate, Predicate>);
+static_assert(
+    accepts_only_persistent_params<LCCPred, GraphRef, label_t, label_t, bool,
+                                   int, Predicate, Predicate>);
+static_assert(accepts_only_persistent_params<
+              WCCPred, GraphRef, label_t, label_t, int, Predicate, Predicate>);
+static_assert(std::is_constructible_v<BFSPred, GraphRef, label_t, label_t,
+                                      vid_t, bool, int, Predicate, Predicate>);
+static_assert(
+    std::is_constructible_v<SSSPPred, GraphRef, label_t, label_t, vid_t, bool,
+                            const std::string&, int, Predicate, Predicate>);
 
 struct TestInput : GDSInput<TestInput> {
   std::shared_ptr<const int> predicate = std::make_shared<const int>(42);

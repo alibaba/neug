@@ -41,6 +41,12 @@ class WCCPred {
           execution::ExprBase* edge_pred,
           const execution::ParamsMap& params = empty_gds_params());
 
+  // Borrowed parameters must outlive synchronous compute/sink calls.
+  WCCPred(const StorageReadInterface& graph, label_t vertex_label,
+          label_t edge_label, int concurrency, execution::ExprBase* vertex_pred,
+          execution::ExprBase* edge_pred,
+          const execution::ParamsMap&& params) = delete;
+
   void compute();
   void sink(execution::Context& ctx, int node_alias, int component_alias);
 

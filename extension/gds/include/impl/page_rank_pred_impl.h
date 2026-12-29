@@ -42,6 +42,13 @@ class PageRankPred {
                execution::ExprBase* edge_pred,
                const execution::ParamsMap& params = empty_gds_params());
 
+  // Borrowed parameters must outlive synchronous compute/sink calls.
+  PageRankPred(const StorageReadInterface& graph, label_t vertex_label,
+               label_t edge_label, double damping_factor, int max_iterations,
+               int concurrency, bool directed, execution::ExprBase* vertex_pred,
+               execution::ExprBase* edge_pred,
+               const execution::ParamsMap&& params) = delete;
+
   void compute();
   void sink(execution::Context& ctx, int node_alias, int pr_alias);
 
