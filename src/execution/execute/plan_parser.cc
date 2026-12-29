@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <exception>
 #include <ostream>
+#include <set>
 #include <string>
 
 #include "neug/execution/common/context.h"
@@ -74,6 +75,7 @@
 #include "neug/execution/execute/ops/ddl/rename_vertex_property.h"
 
 #include "neug/execution/execute/pipeline.h"
+#include "neug/utils/exception/exception.h"
 #include "neug/utils/result.h"
 
 namespace neug {
@@ -389,65 +391,99 @@ PlanParser::parse_execute_pipeline(const neug::Schema& schema,
   return ret;
 }
 
+namespace {
+
+class ParamTypeCollector {
+ public:
+  void add(const ::common::DynamicParam& param, bool gds_predicate) {
+    auto type = parse_from_ir_data_type(param.data_type());
+    auto [it, inserted] = types_.emplace(param.name(), type);
+    if (!inserted && it->second != type) {
+      conflicts_.try_emplace(param.name(), type);
+    }
+    if (gds_predicate) {
+      gds_params_.insert(param.name());
+    }
+  }
+
+  ParamsMetaMap finish() && {
+    // A GDS predicate may occur before or after a conflicting declaration,
+    // including in a different subplan. Validate after the full traversal.
+    for (const auto& name : gds_params_) {
+      auto conflict = conflicts_.find(name);
+      if (conflict != conflicts_.end()) {
+        THROW_INVALID_ARGUMENT_EXCEPTION(
+            "Conflicting types for query parameter $" + name + ": " +
+            types_.at(name).ToString() + " and " + conflict->second.ToString());
+      }
+    }
+    return std::move(types_);
+  }
+
+ private:
+  ParamsMetaMap types_;
+  ParamsMetaMap conflicts_;
+  std::set<std::string> gds_params_;
+};
+
+}  // namespace
+
 static void expression_parse(const ::common::Expression& expr,
-                             ParamsMetaMap& params_type) {
+                             ParamTypeCollector& params_type,
+                             bool gds_predicate = false) {
   for (int i = 0; i < expr.operators_size(); ++i) {
     const auto& opr = expr.operators(i);
     if (opr.has_param()) {
-      const auto& param = opr.param();
-      if (params_type.find(param.name()) != params_type.end()) {
-        continue;
-      }
-      params_type[param.name()] = parse_from_ir_data_type(param.data_type());
+      params_type.add(opr.param(), gds_predicate);
     }
     if (opr.has_case_()) {
       const auto& case_expr = opr.case_();
       for (int j = 0; j < case_expr.when_then_expressions_size(); ++j) {
         const auto& when_clause = case_expr.when_then_expressions(j);
-        expression_parse(when_clause.when_expression(), params_type);
-        expression_parse(when_clause.then_result_expression(), params_type);
+        expression_parse(when_clause.when_expression(), params_type,
+                         gds_predicate);
+        expression_parse(when_clause.then_result_expression(), params_type,
+                         gds_predicate);
       }
       if (case_expr.has_else_result_expression()) {
-        expression_parse(case_expr.else_result_expression(), params_type);
+        expression_parse(case_expr.else_result_expression(), params_type,
+                         gds_predicate);
       }
     }
     if (opr.has_scalar_func()) {
       const auto& scalar_func = opr.scalar_func();
       for (const auto& parameter : scalar_func.parameters()) {
-        expression_parse(parameter, params_type);
+        expression_parse(parameter, params_type, gds_predicate);
       }
     }
     if (opr.has_udf_func()) {
       for (const auto& parameter : opr.udf_func().parameters()) {
-        expression_parse(parameter, params_type);
+        expression_parse(parameter, params_type, gds_predicate);
       }
     }
     if (opr.has_to_tuple()) {
       for (const auto& field : opr.to_tuple().fields()) {
-        expression_parse(field, params_type);
+        expression_parse(field, params_type, gds_predicate);
       }
     }
     if (opr.has_to_list()) {
       for (const auto& field : opr.to_list().fields()) {
-        expression_parse(field, params_type);
+        expression_parse(field, params_type, gds_predicate);
       }
     }
     if (opr.has_to_array()) {
       for (const auto& field : opr.to_array().fields()) {
-        expression_parse(field, params_type);
+        expression_parse(field, params_type, gds_predicate);
       }
     }
     if (opr.has_time_interval() && opr.time_interval().has_param()) {
-      const auto& param = opr.time_interval().param();
-      if (params_type.find(param.name()) == params_type.end()) {
-        params_type[param.name()] = parse_from_ir_data_type(param.data_type());
-      }
+      params_type.add(opr.time_interval().param(), gds_predicate);
     }
   }
 }
 
 static void range_parse(const algebra::Range& range,
-                        ParamsMetaMap& params_type) {
+                        ParamTypeCollector& params_type) {
   if (range.has_offset()) {
     expression_parse(range.offset(), params_type);
   }
@@ -457,7 +493,7 @@ static void range_parse(const algebra::Range& range,
 }
 
 static void parse_params_type_impl(const physical::PhysicalPlan& plan,
-                                   ParamsMetaMap& params_type) {
+                                   ParamTypeCollector& params_type) {
   int opr_num = plan.plan_size();
   for (int i = 0; i < opr_num; ++i) {
     const auto& cur_op_kind = plan.plan(i).opr().op_kind_case();
@@ -654,6 +690,20 @@ static void parse_params_type_impl(const physical::PhysicalPlan& plan,
       expression_parse(unfold_opr.input_expr(), params_type);
       break;
     }
+    case physical::PhysicalOpr_Operator::OpKindCase::kGdsAlgo: {
+      const auto& subgraph = plan.plan(i).opr().gds_algo().sub_graph();
+      for (const auto& entry : subgraph.vertex_entries()) {
+        if (entry.has_predicate()) {
+          expression_parse(entry.predicate(), params_type, true);
+        }
+      }
+      for (const auto& entry : subgraph.edge_entries()) {
+        if (entry.has_predicate()) {
+          expression_parse(entry.predicate(), params_type, true);
+        }
+      }
+      break;
+    }
     case physical::PhysicalOpr_Operator::OpKindCase::kProcedureCall: {
       const auto& query = plan.plan(i).opr().procedure_call().query();
       for (int j = 0; j < query.arguments_size(); ++j) {
@@ -661,11 +711,7 @@ static void parse_params_type_impl(const physical::PhysicalPlan& plan,
         if (!arg.has_param()) {
           continue;
         }
-        const auto& param = arg.param();
-        if (params_type.find(param.name()) != params_type.end()) {
-          continue;
-        }
-        params_type[param.name()] = parse_from_ir_data_type(param.data_type());
+        params_type.add(arg.param(), false);
       }
       break;
     }
@@ -677,21 +723,21 @@ static void parse_params_type_impl(const physical::PhysicalPlan& plan,
 }
 ParamsMetaMap PlanParser::parse_params_type(
     const physical::PhysicalPlan& plan) {
-  ParamsMetaMap params_type;
+  ParamTypeCollector params_type;
   parse_params_type_impl(plan, params_type);
-  return params_type;
+  return std::move(params_type).finish();
 }
 
 ParamsMetaMap PlanParser::parse_params_type(
     const physical::Subgraph& subgraph) {
-  ParamsMetaMap params_type;
+  ParamTypeCollector params_type;
   for (const auto& vertex : subgraph.vertex_entries()) {
-    expression_parse(vertex.predicate(), params_type);
+    expression_parse(vertex.predicate(), params_type, true);
   }
   for (const auto& edge : subgraph.edge_entries()) {
-    expression_parse(edge.predicate(), params_type);
+    expression_parse(edge.predicate(), params_type, true);
   }
-  return params_type;
+  return std::move(params_type).finish();
 }
 
 }  // namespace execution

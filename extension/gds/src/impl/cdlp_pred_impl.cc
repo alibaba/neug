@@ -35,8 +35,10 @@ constexpr int64_t kExcluded = std::numeric_limits<int64_t>::max();
 CDLPPred::CDLPPred(const StorageReadInterface& graph, label_t vertex_label,
                    const LabelTriplet& edge_triplet, int max_iterations,
                    int concurrency, execution::ExprBase* vertex_pred,
-                   execution::ExprBase* edge_pred)
+                   execution::ExprBase* edge_pred,
+                   const execution::ParamsMap& params)
     : graph_(graph),
+      params_(params),
       vertex_label_(vertex_label),
       edge_triplet_(edge_triplet),
       max_iterations_(max_iterations),
@@ -55,12 +57,12 @@ void CDLPPred::compute() {
   std::unique_ptr<execution::GeneralPred> vpred;
   if (vertex_pred_ != nullptr) {
     vpred = std::make_unique<execution::GeneralPred>(
-        vertex_pred_->bind(&graph_, {}));
+        vertex_pred_->bind(&graph_, params_));
   }
   std::unique_ptr<execution::GeneralPred> epred;
   if (edge_pred_ != nullptr) {
-    epred =
-        std::make_unique<execution::GeneralPred>(edge_pred_->bind(&graph_, {}));
+    epred = std::make_unique<execution::GeneralPred>(
+        edge_pred_->bind(&graph_, params_));
   }
 
   auto id_column_holder = graph_.GetVertexPropColumn(vertex_label_, "id");

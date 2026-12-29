@@ -67,7 +67,8 @@ class MultiLabelIndex {
                   std::vector<LabelTriplet> edge_triplets,
                   const std::string& weight_property = "",
                   std::vector<execution::ExprBase*> vertex_preds = {},
-                  std::vector<execution::ExprBase*> edge_preds = {})
+                  std::vector<execution::ExprBase*> edge_preds = {},
+                  const execution::ParamsMap& params = {})
       : vertex_labels_(std::move(vertex_labels)),
         edge_triplets_(std::move(edge_triplets)),
         has_weight_(!weight_property.empty()) {
@@ -90,8 +91,8 @@ class MultiLabelIndex {
       execution::ExprBase* pred =
           (li < vertex_preds.size()) ? vertex_preds[li] : nullptr;
       if (pred != nullptr) {
-        vertex_preds_[li] =
-            std::make_unique<execution::GeneralPred>(pred->bind(&graph, {}));
+        vertex_preds_[li] = std::make_unique<execution::GeneralPred>(
+            pred->bind(&graph, params));
         has_vertex_pred = true;
       }
     }
@@ -100,8 +101,8 @@ class MultiLabelIndex {
       execution::ExprBase* pred =
           (ti < edge_preds.size()) ? edge_preds[ti] : nullptr;
       if (pred != nullptr) {
-        edge_preds_[ti] =
-            std::make_unique<execution::GeneralPred>(pred->bind(&graph, {}));
+        edge_preds_[ti] = std::make_unique<execution::GeneralPred>(
+            pred->bind(&graph, params));
       }
     }
 

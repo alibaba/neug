@@ -18,13 +18,14 @@
 
 #include <unordered_set>
 #include "impl/louvain_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
 namespace neug {
 namespace gds {
 
-struct LouvainInput : public function::CallFuncInputBase {
+struct LouvainInput : public GDSInput<LouvainInput> {
   ~LouvainInput() = default;
   LouvainInput() = default;
 
@@ -87,8 +88,8 @@ struct LouvainInput : public function::CallFuncInputBase {
   std::vector<LabelTriplet> edge_triplets;
   // Predicates aligned with vertex_labels / edge_triplets; entries may be
   // null when the corresponding entry carries no predicate.
-  std::vector<std::unique_ptr<execution::ExprBase>> vertex_preds;
-  std::vector<std::unique_ptr<execution::ExprBase>> edge_preds;
+  std::vector<std::shared_ptr<execution::ExprBase>> vertex_preds;
+  std::vector<std::shared_ptr<execution::ExprBase>> edge_preds;
   double resolution = 1.0;
   bool directed = false;
   double threshold = 1e-7;
@@ -150,6 +151,7 @@ std::unique_ptr<function::CallFuncInputBase> LouvainFunction::bind(
 execution::Context LouvainFunction::exec(
     const function::CallFuncInputBase& input_base, IStorageInterface& g) {
   const auto& input = dynamic_cast<const LouvainInput&>(input_base);
+  const auto& params = input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
 
   // directed is accepted for interface compatibility but ignored (same as
@@ -166,7 +168,7 @@ execution::Context LouvainFunction::exec(
       graph, input.vertex_labels, input.edge_triplets, input.resolution,
       input.threshold, input.concurrency, input.initial_community_property,
       input.allow_relocation, input.weight, std::move(vertex_preds),
-      std::move(edge_preds));
+      std::move(edge_preds), params);
   louvain.compute();
 
   execution::Context ctx;

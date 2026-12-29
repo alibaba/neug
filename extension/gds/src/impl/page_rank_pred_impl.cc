@@ -31,8 +31,10 @@ PageRankPred::PageRankPred(const StorageReadInterface& graph,
                            double damping_factor, int max_iterations,
                            int concurrency, bool directed,
                            execution::ExprBase* vertex_pred,
-                           execution::ExprBase* edge_pred)
+                           execution::ExprBase* edge_pred,
+                           const execution::ParamsMap& params)
     : graph_(graph),
+      params_(params),
       vertex_label_(vertex_label),
       edge_label_(edge_label),
       damping_factor_(damping_factor),
@@ -54,12 +56,12 @@ void PageRankPred::compute() {
   std::unique_ptr<execution::GeneralPred> vpred;
   if (vertex_pred_ != nullptr) {
     vpred = std::make_unique<execution::GeneralPred>(
-        vertex_pred_->bind(&graph_, {}));
+        vertex_pred_->bind(&graph_, params_));
   }
   std::unique_ptr<execution::GeneralPred> epred;
   if (edge_pred_ != nullptr) {
-    epred =
-        std::make_unique<execution::GeneralPred>(edge_pred_->bind(&graph_, {}));
+    epred = std::make_unique<execution::GeneralPred>(
+        edge_pred_->bind(&graph_, params_));
   }
 
   std::vector<char> in_subgraph(capacity, 0);

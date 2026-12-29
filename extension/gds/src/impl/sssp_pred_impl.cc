@@ -17,7 +17,6 @@
 #include "impl/sssp_pred_impl.h"
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
 #include <queue>
 #include <utility>
@@ -35,8 +34,10 @@ SSSPPred::SSSPPred(const StorageReadInterface& graph, label_t vertex_label,
                    label_t edge_label, vid_t source, bool directed,
                    const std::string& edge_weight_prop, int concurrency,
                    execution::ExprBase* vertex_pred,
-                   execution::ExprBase* edge_pred, bool return_path)
+                   execution::ExprBase* edge_pred, bool return_path,
+                   const execution::ParamsMap& params)
     : graph_(graph),
+      params_(params),
       vertex_label_(vertex_label),
       edge_label_(edge_label),
       source_(source),
@@ -51,6 +52,9 @@ void SSSPPred::compute() {
   const auto& vertex_set = graph_.GetVertexSet(vertex_label_);
   size_t n = vertex_set.size();
   distances_.reset(new double[n]);
+  if (return_path_) {
+    predecessors_.resize(n);
+  }
   for (size_t i = 0; i < n; ++i) {
     distances_[i] = -1.0;
   }
@@ -58,12 +62,12 @@ void SSSPPred::compute() {
   std::unique_ptr<execution::GeneralPred> vpred;
   if (vertex_pred_ != nullptr) {
     vpred = std::make_unique<execution::GeneralPred>(
-        vertex_pred_->bind(&graph_, {}));
+        vertex_pred_->bind(&graph_, params_));
   }
   std::unique_ptr<execution::GeneralPred> epred;
   if (edge_pred_ != nullptr) {
-    epred =
-        std::make_unique<execution::GeneralPred>(edge_pred_->bind(&graph_, {}));
+    epred = std::make_unique<execution::GeneralPred>(
+        edge_pred_->bind(&graph_, params_));
   }
 
   std::vector<char> in_subgraph(n, 0);
@@ -107,7 +111,7 @@ void SSSPPred::compute() {
     }
 
     auto relax = [&, dist = dist](auto& it, vid_t w, vid_t edge_src,
-                                  vid_t edge_dst) {
+                                  vid_t edge_dst, Direction direction) {
       if (!in_subgraph[w]) {
         return;
       }
@@ -119,18 +123,23 @@ void SSSPPred::compute() {
       double cand = dist + weight;
       if (distances_[w] < 0 || cand < distances_[w]) {
         distances_[w] = cand;
+        if (return_path_) {
+          // Equal-distance zero-weight alternatives must not replace a parent:
+          // only strict improvements build the source-rooted predecessor tree.
+          predecessors_[w] = {u, direction, it.get_data_ptr()};
+        }
         pq.push({cand, w});
       }
     };
 
     auto oe_edges = oe_view.get_edges(u);
     for (auto it = oe_edges.begin(); it != oe_edges.end(); ++it) {
-      relax(it, *it, u, *it);
+      relax(it, *it, u, *it, Direction::kOut);
     }
     if (!directed_) {
       auto ie_edges = ie_view.get_edges(u);
       for (auto it = ie_edges.begin(); it != ie_edges.end(); ++it) {
-        relax(it, *it, *it, u);
+        relax(it, *it, *it, u, Direction::kIn);
       }
     }
   }
@@ -144,68 +153,13 @@ void SSSPPred::sink(execution::Context& ctx, int node_alias, int distance_alias,
 
   std::shared_ptr<IContextColumn> path_column;
   if (return_path_) {
-    auto oe_view = graph_.GetGenericOutgoingGraphView(
-        vertex_label_, vertex_label_, edge_label_);
-    auto ie_view = graph_.GetGenericIncomingGraphView(
-        vertex_label_, vertex_label_, edge_label_);
-
-    bool has_weight = !edge_weight_prop_.empty();
-    std::unique_ptr<EdgeDataAccessor> weight_accessor;
-    if (has_weight) {
-      weight_accessor =
-          std::make_unique<EdgeDataAccessor>(graph_.GetEdgeDataAccessor(
-              vertex_label_, vertex_label_, edge_label_, edge_weight_prop_));
-    }
-
-    std::unique_ptr<execution::GeneralPred> epred;
-    if (edge_pred_ != nullptr) {
-      epred = std::make_unique<execution::GeneralPred>(
-          edge_pred_->bind(&graph_, {}));
-    }
-    LabelTriplet triplet{vertex_label_, vertex_label_, edge_label_};
-
-    auto find_pred = [&](vid_t v) -> vid_t {
-      double dv = distances_[v];
-      auto ie_edges = ie_view.get_edges(v);
-      for (auto it = ie_edges.begin(); it != ie_edges.end(); ++it) {
-        vid_t u = *it;
-        double du = distances_[u];
-        if (du < 0)
-          continue;
-        if (epred && !(*epred)(triplet, u, v, it.get_data_ptr()))
-          continue;
-        double weight =
-            has_weight ? weight_accessor->get_typed_data<double>(it) : 1.0;
-        if (std::abs(du + weight - dv) < 1e-9) {
-          return u;
-        }
-      }
-      if (!directed_) {
-        auto oe_edges = oe_view.get_edges(v);
-        for (auto it = oe_edges.begin(); it != oe_edges.end(); ++it) {
-          vid_t u = *it;
-          double du = distances_[u];
-          if (du < 0)
-            continue;
-          if (epred && !(*epred)(triplet, v, u, it.get_data_ptr()))
-            continue;
-          double weight =
-              has_weight ? weight_accessor->get_typed_data<double>(it) : 1.0;
-          if (std::abs(du + weight - dv) < 1e-9) {
-            return u;
-          }
-        }
-      }
-      return source_;
-    };
-
     PathColumnBuilder path_builder;
     for (vid_t v : vertices_) {
       if (distances_[v] < 0) {
         path_builder.push_back_null();
       } else {
-        auto path = reconstruct_path(v, source_, find_pred, vertex_label_,
-                                     edge_label_, directed_, graph_);
+        auto path = build_path_from_predecessors(v, source_, predecessors_,
+                                                 vertex_label_, edge_label_);
         path_builder.push_back_opt(std::move(path));
       }
     }

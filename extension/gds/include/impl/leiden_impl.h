@@ -44,7 +44,8 @@ class Leiden {
          const std::string& initial_community_property = "",
          bool allow_relocation = false, const std::string& weight_property = "",
          std::vector<execution::ExprBase*> vertex_preds = {},
-         std::vector<execution::ExprBase*> edge_preds = {});
+         std::vector<execution::ExprBase*> edge_preds = {},
+         const execution::ParamsMap& params = {});
 
   void compute();
 

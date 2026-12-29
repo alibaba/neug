@@ -19,13 +19,14 @@
 #include "impl/page_rank_directed_impl.h"
 #include "impl/page_rank_pred_impl.h"
 #include "impl/page_rank_undirected_impl.h"
+#include "utils/gds_input.h"
 #include "utils/option_utils.h"
 #include "utils/subgraph_utils.h"
 
 namespace neug {
 namespace gds {
 
-struct PageRankInput : public function::CallFuncInputBase {
+struct PageRankInput : public GDSInput<PageRankInput> {
   ~PageRankInput() = default;
   PageRankInput() = default;
   bool parse_subgraph(const ::physical::Subgraph& subgraph,
@@ -47,8 +48,8 @@ struct PageRankInput : public function::CallFuncInputBase {
 
   label_t vertex_label;
   label_t edge_label;
-  std::unique_ptr<execution::ExprBase> vertex_pred;
-  std::unique_ptr<execution::ExprBase> edge_pred;
+  std::shared_ptr<execution::ExprBase> vertex_pred;
+  std::shared_ptr<execution::ExprBase> edge_pred;
   int max_iterations;
   double damping_factor;
   int concurrency;
@@ -93,6 +94,7 @@ std::unique_ptr<function::CallFuncInputBase> PageRankFunction::bind(
 execution::Context PageRankFunction::exec(
     const function::CallFuncInputBase& input, IStorageInterface& g) {
   const auto& func_input = dynamic_cast<const PageRankInput&>(input);
+  const auto& params = func_input.params;
   const auto& graph = dynamic_cast<const StorageReadInterface&>(g);
   execution::Context ret;
   if (func_input.vertex_pred != nullptr || func_input.edge_pred != nullptr) {
@@ -100,7 +102,7 @@ execution::Context PageRankFunction::exec(
                           func_input.damping_factor, func_input.max_iterations,
                           func_input.concurrency, func_input.directed,
                           func_input.vertex_pred.get(),
-                          func_input.edge_pred.get());
+                          func_input.edge_pred.get(), params);
     pagerank.compute();
     pagerank.sink(ret, func_input.node_alias, func_input.pr_alias);
   } else if (func_input.directed) {
