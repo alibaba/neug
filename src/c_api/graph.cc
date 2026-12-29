@@ -15,6 +15,7 @@
 #include "neug/execution/expression/predicates.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "neug/utils/platform.h"
 
 namespace neug::capi {
 
@@ -396,8 +397,10 @@ struct EdgeCursor {
   const Relation* relation;
   NbrIterator it;
 
-  static EdgeCursor Open(const neug_graph_view* graph, int64_t node,
-                         uint8_t direction) {
+  // Keep the cursor in registers on the complete-row path. Only the
+  // fallback needs to materialize it in the caller's storage.
+  static NEUG_ALWAYS_INLINE EdgeCursor Open(const neug_graph_view* graph,
+                                            int64_t node, uint8_t direction) {
     Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
     const auto [label, id] = decode_unique_vertex_id(node);
     const auto& root = graph->nodes[label];
