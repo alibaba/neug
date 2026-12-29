@@ -93,11 +93,8 @@ sudo dnf -y install git python3 python3-pip cmake gcc-c++ make
 
 With the environment ready, you can proceed to build NeuG with Python and use Python client.
 
-**Build model**: NeuG uses a single root build tree at `<repo>/build/`. The
-core engine is compiled once into a shared library `libneug.{dylib,so}`, and
-each language binding (currently Python; future Node/Rust) builds its own `.so`
-that dynamically links against the same core library. There is no separate
-per-binding build of the core.
+NeuG builds the core engine once in `<repo>/build/`. The Python extension
+links dynamically against `libneug.{dylib,so}` in that tree.
 
 NeuG-specific version, protocol, allocator and test definitions are scoped to
 the core and its consumers, rather than bundled third-party libraries. Changing
@@ -221,6 +218,10 @@ EXTRA_CMAKE_FLAGS="-DNEUG_LITE=ON" make cpp-build
 ```
 
 The lite build minimizes NeuG's external dependencies, making it easier to use across different environments, including mobile platforms. It removes the core's OpenSSL dependency and disables HTTP server support and dynamic extension loading.
+
+The [Rust crate](../reference/rust_api/index.md) lives in a separate repository
+and links to the prebuilt Lite C SDK by default. To test [Rust graph traversal](../reference/rust_api/graph_read.md)
+with a local Lite build, unset `NEUG_C_API_DIR` and point `NEUG_BUILD_DIR` at the build directory.
 
 To restore the full build, set `NEUG_LITE=OFF` and re-enable `BUILD_HTTP_SERVER=ON` if needed.
 
