@@ -2,7 +2,7 @@
 
 The `neug` crate runs Cypher against an embedded NeuG database in your Rust process. It links to the prebuilt NeuG Lite C SDK and requires Rust 1.85 or later.
 
-Use named projections through Cypher, traverse their nodes and edges directly in Rust with the `graph-read` feature, or run petgraph algorithms with the `petgraph` feature. See the [graph traversal guide](graph_read.md) for setup and examples.
+You can query named projections through Cypher or [traverse nodes and edges directly in Rust](graph_read.md). Direct traversal is built in. The optional `petgraph` feature adds support for petgraph algorithms.
 
 ## Install
 

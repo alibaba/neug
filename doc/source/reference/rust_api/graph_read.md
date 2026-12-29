@@ -2,27 +2,20 @@
 
 Use `Connection::read_graph` to visit a [named projection](connection.md#named-graph-projections) in one synchronous read transaction. The callback borrows a `&GraphView` directly from NeuG. You can run several algorithms on the same snapshot without copying the graph into a second data structure.
 
-## Enable graph traversal
+## Traverse nodes and edges
 
-From your application's Cargo project, enable the `petgraph` feature and add the algorithm library:
+Graph reads are part of the base `neug` crate. From your Cargo project, add NeuG with its default settings.
 
 ```sh
-cargo add neug --features petgraph
-cargo add petgraph@0.8.3
+cargo add neug
 ```
 
-The `petgraph` feature enables `graph-read` and implements petgraph 0.8 traversal traits for `&GraphView`. The application also needs a direct dependency on `petgraph` to import its algorithms. Cargo downloads the matching Lite SDK automatically; see [Rust SDK installation](index.md) for supported platforms and offline builds.
+Cargo downloads the matching Lite SDK automatically. Graph reads also work with `default-features = false` and a [local SDK](index.md#use-a-local-sdk).
 
-## Run BFS and Dijkstra
-
-Save this as `src/main.rs` and run `cargo run` from your application in the same shell. The projection excludes negative costs because Dijkstra requires nonnegative weights. Breadth-first search reaches three places. The cheapest route from 10 to 30 goes through 20 and costs 8, compared with 12 for the direct road.
+Save this example as `src/main.rs` and run `cargo run`. The projection contains four places, including the isolated place 40. Place 10 has two outgoing roads with costs 5 and 12.
 
 ```rust
-use neug::{Database, Result};
-use petgraph::{
-    algo::dijkstra,
-    visit::{Bfs, EdgeRef},
-};
+use neug::{Database, Result, graph::Direction::Outgoing};
 
 fn main() -> Result<()> {
     let db = Database::temporary()?;
@@ -35,29 +28,29 @@ fn main() -> Result<()> {
     )?;
     conn.execute("CALL project_graph('roads', ['Place'], {'[Place,ROAD,Place]': 'r.cost >= 0'})")?;
 
-    let ids = conn.query("MATCH (p:Place) WHERE p.id IN [10, 30] RETURN id(p) ORDER BY p.id")?;
+    let ids = conn.query("MATCH (p:Place {id:10}) RETURN id(p)")?;
     let start: i64 = ids.row(0)?.get(0)?;
-    let goal: i64 = ids.row(1)?.get(0)?;
-    let (visited, distances) = conn.read_graph("roads", Some("cost"), |graph| {
-        let mut bfs = Bfs::new(graph, start);
-        let mut visited = 0;
-        while bfs.next(graph).is_some() {
-            visited += 1;
+    conn.read_graph("roads", Some("cost"), |graph| {
+        let places = graph.try_nodes()?.collect::<Result<Vec<_>>>()?;
+        let neighbors = graph
+            .try_neighbors(start, Outgoing)?
+            .collect::<Result<Vec<_>>>()?;
+        let mut total_cost = 0.0;
+        for edge in graph.try_edges(start, Outgoing)? {
+            total_cost += edge?.weight;
         }
-        Ok((visited, dijkstra(graph, start, None, |edge| *edge.weight())))
+        assert_eq!(places.len(), 4);
+        assert_eq!(neighbors.len(), 2);
+        assert_eq!(total_cost, 17.0);
+        Ok(())
     })?;
-
-    assert_eq!(visited, 3);
-    assert_eq!(distances[&goal], 8.0);
     Ok(())
 }
 ```
 
 Use Cypher `id(p)` for traversal. The primary key `p.id` identifies a place in the application. NeuG's internal `i64` IDs include the node label and can be sparse.
 
-## Iterate without petgraph
-
-To use only NeuG's iterators, change the `neug` feature list to `["graph-read"]` and remove the `petgraph` dependency and imports. Choose `Outgoing` or `Incoming` from `neug::graph::Direction`.
+Choose `Outgoing` or `Incoming` from `neug::graph::Direction`. Opening a cursor and advancing it can both fail. Use `?` on each item or collect the iterator into a `Result`.
 
 | Method on `&GraphView` | Items |
 | --- | --- |
@@ -65,17 +58,35 @@ To use only NeuG's iterators, change the `neug` feature list to `["graph-read"]`
 | `try_neighbors(start, direction)?` | Neighbor IDs, with one entry per visible relationship. |
 | `try_edges(start, direction)?` | `GraphEdge` values with `source`, `target`, `relationship_type` and `weight`. Incoming edges keep their original orientation. |
 
-In the example above, replace the lines from `let goal` through the last assertion with this snippet. The first `?` checks that the cursor opened. Collecting into a `Result` also catches errors while advancing it.
+## Run BFS and Dijkstra with petgraph
+
+The optional `petgraph` feature implements petgraph 0.8 traversal traits for `&GraphView`. Enable it and add the algorithm library to your application.
+
+```sh
+cargo add neug --features petgraph
+cargo add petgraph@0.8.3
+```
+
+Insert the following code before the final `Ok(())` in `main`. Breadth-first search reaches three places. Dijkstra finds the route from 10 through 20 to 30 with a total cost of 8, compared with 12 for the direct road. The projection excludes negative costs because Dijkstra requires nonnegative weights.
 
 ```rust
-use neug::graph::Direction::Outgoing;
+use petgraph::{
+    algo::dijkstra,
+    visit::{Bfs, EdgeRef},
+};
 
-let neighbors = conn.read_graph("roads", None, |graph| {
-    graph
-        .try_neighbors(start, Outgoing)?
-        .collect::<Result<Vec<_>>>()
+let ids = conn.query("MATCH (p:Place {id:30}) RETURN id(p)")?;
+let goal: i64 = ids.row(0)?.get(0)?;
+let (visited, distances) = conn.read_graph("roads", Some("cost"), |graph| {
+    let mut bfs = Bfs::new(graph, start);
+    let mut visited = 0;
+    while bfs.next(graph).is_some() {
+        visited += 1;
+    }
+    Ok((visited, dijkstra(graph, start, None, |edge| *edge.weight())))
 })?;
-assert_eq!(neighbors.len(), 2);
+assert_eq!(visited, 3);
+assert_eq!(distances[&goal], 8.0);
 ```
 
 ## Read options and callback lifetime
