@@ -127,7 +127,7 @@ void ExecutionSlotLease::reset() noexcept {
 
 namespace {
 
-Status executePreparedPipeline(execution::CacheValue& prepared_query,
+Status executePreparedPipeline(execution::PreparedQuery& prepared_query,
                                ExplainMode explain_mode,
                                const execution::ParamsMap& parameters,
                                IStorageInterface& storage,
@@ -199,7 +199,7 @@ Status executeCheckpoint(ExplainMode explain_mode,
 }
 
 Status validateQueryAnalysis(const QueryAnalysis& analysis,
-                             const execution::CacheValue& prepared_query) {
+                             const execution::PreparedQuery& prepared_query) {
   if (analysis.checkpoint() != prepared_query.flags.checkpoint()) {
     return Status::InternalError(
         "Lightweight query analysis does not match the compiled plan.");
@@ -311,7 +311,7 @@ ExecutionSlot::BeginInPlaceCompactionTransaction() {
                                       version_manager_, ts);
 }
 
-result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
+result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
     const GraphStats& stats, const std::string& query, int32_t num_threads,
     QueryCacheMode cache_mode) {
   if (num_threads == 0) {
@@ -324,7 +324,7 @@ result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
   }
 
   if (cache_mode == QueryCacheMode::kBypassShared) {
-    return pipeline_cache_.CompileUncached(stats, query);
+    return execution::CompileQuery(*planner_, stats, query);
   }
   return pipeline_cache_.Get(stats, query);
 }
@@ -478,7 +478,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
@@ -522,10 +522,10 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
     const AnalyzedQuery query{query_string, analysis, resolved_mode, parameters,
                               num_threads};
     QueryResponse response;
-    auto prepare_query =
-        [this, &query](
-            const GraphStats& stats, QueryCacheMode cache_mode,
-            bool read_only) -> result<std::shared_ptr<execution::CacheValue>> {
+    auto prepare_query = [this, &query](const GraphStats& stats,
+                                        QueryCacheMode cache_mode,
+                                        bool read_only)
+        -> result<std::shared_ptr<execution::PreparedQuery>> {
       auto prepared =
           prepareQuery(stats, query.text, query.num_threads, cache_mode);
       if (NEUG_UNLIKELY(!prepared)) {
@@ -590,7 +590,7 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
 
 Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
                                           const AnalyzedQuery&,
-                                          execution::CacheValue&,
+                                          execution::PreparedQuery&,
                                           QueryResponse&) {
   return Status(StatusCode::ERR_NOT_SUPPORTED,
                 "COPY FROM in an explicit transaction is supported only "
@@ -599,7 +599,7 @@ Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
 
 Status ExecutionSlot::executeExplicitCopy(
     CurrentCowWriteTransaction& transaction, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
   const bool copy_temp = prepared_query.flags.create_temp_table();
   auto storage = transaction.OpenBulkStorage();
   if (!copy_temp) {

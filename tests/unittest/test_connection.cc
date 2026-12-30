@@ -37,6 +37,7 @@
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/main/metadata_registry.h"
+#include "neug/compiler/planner/graph_planner.h"
 #include "neug/main/connection.h"
 #include "neug/main/file_lock.h"
 #include "neug/main/neug_db.h"

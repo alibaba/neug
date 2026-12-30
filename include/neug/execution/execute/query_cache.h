@@ -15,45 +15,22 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
 
-#include "neug/compiler/planner/graph_planner.h"
-#include "neug/execution/common/params_map.h"
-#include "neug/execution/execute/pipeline.h"
-#include "neug/execution/execute/plan_parser.h"
-#include "neug/generated/proto/response/response.pb.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/storages/graph/graph_stats.h"
-#include "neug/utils/access_mode.h"
 
 namespace neug {
 namespace execution {
 
-struct CacheValue {
-  Pipeline pipeline;
-  ParamsMetaMap params_type;
-  neug::MetaDatas result_schema;
-  physical::ExecutionFlag flags;
+using CacheValue = PreparedQuery;
 
-  CacheValue(Pipeline pipeline, ParamsMetaMap params_type,
-             const neug::MetaDatas& result_schema,
-             physical::ExecutionFlag flags)
-      : pipeline(std::move(pipeline)),
-        params_type(std::move(params_type)),
-        result_schema(result_schema),
-        flags(flags) {}
-};
-
-/**
- * @brief A global query cache to store compiled physical plans for queries for
- * a NeugDB instance. It can be shared across multiple ExecutionSlot instances,
- * is not exactly global, since there could be multiple NeugDB instances in a
- * single process.
- *
- * The methods are all thread-safe.
- */
+// L2 belongs to one database. Compile misses without holding the cache lock.
+// Only results from the newest observed generation may populate this map.
 class GlobalQueryCache {
  public:
   GlobalQueryCache(std::shared_ptr<IGraphPlanner> planner)
@@ -72,7 +49,7 @@ class GlobalQueryCache {
       }
     }
 
-    GS_AUTO(cache_value, CompileUncached(stats, query));
+    GS_AUTO(cache_value, CompileQuery(*planner_, stats, query));
 
     std::unique_lock<std::shared_mutex> write_lock(mutex_);
     if (planning_generation < planning_generation_) {
@@ -89,33 +66,6 @@ class GlobalQueryCache {
     return cache_.emplace(query, cache_value).first->second;
   }
 
-  // Compile against a private graph view without reading or populating the
-  // shared cache. Explicit write transactions use this after a successful
-  // schema, bulk, or transient mutation changes their planning inputs.
-  result<std::shared_ptr<CacheValue>> CompileUncached(
-      const GraphStats& stats, const std::string& query) {
-    const auto& schema = stats.schema();
-    GS_AUTO(plan_result, planner_->compilePlan(query, &schema, stats));
-    ContextMeta ctx_meta;
-    GS_AUTO(pipeline_result_pair, PlanParser::get().parse_execute_pipeline(
-                                      schema, ctx_meta, plan_result.first));
-    auto pipeline_result = std::move(pipeline_result_pair.first);
-
-    const auto& rt_names = parse_result_schema_column_names(plan_result.second);
-
-    neug::MetaDatas sch;
-    for (size_t i = 0; i < rt_names.size(); ++i) {
-      const auto& rt_name = rt_names[i];
-      sch.add_name(rt_name);
-    }
-
-    auto params_type =
-        execution::PlanParser::parse_params_type(plan_result.first);
-    return std::make_shared<CacheValue>(std::move(pipeline_result),
-                                        std::move(params_type), sch,
-                                        plan_result.first.flag());
-  }
-
  private:
   std::shared_ptr<IGraphPlanner> planner_;
   uint64_t planning_generation_;
@@ -123,9 +73,8 @@ class GlobalQueryCache {
   mutable std::shared_mutex mutex_;
 };
 
-/**
- * One local query cache for each ExecutionSlot.
- */
+// L1 belongs to an exclusively leased execution slot. It follows the current
+// reader, which may still hold a snapshot older than the database cache.
 class LocalQueryCache {
  public:
   LocalQueryCache(std::shared_ptr<GlobalQueryCache> global_cache)
@@ -148,11 +97,6 @@ class LocalQueryCache {
     GS_AUTO(cache_value_res, global_cache_->Get(stats, query));
     cache_.emplace(query, cache_value_res);
     return cache_value_res;
-  }
-
-  result<std::shared_ptr<CacheValue>> CompileUncached(
-      const GraphStats& stats, const std::string& query) {
-    return global_cache_->CompileUncached(stats, query);
   }
 
  private:

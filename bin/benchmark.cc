@@ -21,6 +21,7 @@
 #include <glog/logging.h>
 
 #include "neug/common/types/value.h"
+#include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/common/context.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/plan_parser.h"
