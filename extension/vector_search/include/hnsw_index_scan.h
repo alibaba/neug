@@ -78,7 +78,7 @@ class HNSWIndexScanOptimizer final : public optimizer::LogicalRule {
       std::shared_ptr<planner::LogicalOperator> op) override;
 
  private:
-  function::TableFunction* GetIndexScanFunction(
+  const function::TableFunction* GetIndexScanFunction(
       catalog::Catalog& catalog) const;
 
   main::ClientContext* context_{nullptr};

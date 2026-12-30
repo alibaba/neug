@@ -25,7 +25,7 @@ namespace {
 class IndexScanOpr final : public IOperator {
  public:
   IndexScanOpr(std::unique_ptr<function::CallFuncInputBase> input,
-               function::NeugCallFunction* function)
+               const function::NeugCallFunction* function)
       : input{std::move(input)}, function{function} {}
 
   neug::result<Context> Eval(IStorageInterface& graph, const ParamsMap& params,
@@ -54,7 +54,7 @@ class IndexScanOpr final : public IOperator {
 
  private:
   std::unique_ptr<function::CallFuncInputBase> input;
-  function::NeugCallFunction* function;
+  const function::NeugCallFunction* function;
 };
 
 }  // namespace
@@ -73,7 +73,8 @@ neug::result<OpBuildResultT> IndexScanOprBuilder::Build(
     THROW_RUNTIME_ERROR("IndexScanOprBuilder: function not found: " +
                         indexScan.index_scan_function());
   }
-  auto* function = dynamic_cast<function::NeugCallFunction*>(baseFunction);
+  auto* function =
+      dynamic_cast<const function::NeugCallFunction*>(baseFunction);
   if (function == nullptr) {
     THROW_RUNTIME_ERROR(
         "IndexScanOprBuilder: function is not a NeugCallFunction: " +

@@ -65,7 +65,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindSubqueryExpression(
   auto entry = context->getCatalog()->getFunctionEntry(CountStarFunction::name);
   auto function = BuiltInFunctionsUtils::matchAggregateFunction(
       CountStarFunction::name, std::vector<DataType>{}, false,
-      entry->ptrCast<catalog::FunctionCatalogEntry>());
+      entry->constPtrCast<catalog::FunctionCatalogEntry>());
   auto bindData =
       std::make_unique<FunctionBindData>(DataType(function->returnTypeID));
   auto countStarExpr = std::make_shared<AggregateFunctionExpression>(

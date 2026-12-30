@@ -116,11 +116,11 @@ std::shared_ptr<Expression> ExpressionBinder::bindScalarFunctionExpression(
 
   auto entry = catalog->getFunctionEntry(functionName);
 
-  auto function =
-      BuiltInFunctionsUtils::matchFunction(
-          functionName, childrenTypes, entry->ptrCast<FunctionCatalogEntry>())
-          ->ptrCast<ScalarFunction>()
-          ->copy();
+  auto function = BuiltInFunctionsUtils::matchFunction(
+                      functionName, childrenTypes,
+                      entry->constPtrCast<FunctionCatalogEntry>())
+                      ->constPtrCast<ScalarFunction>()
+                      ->copy();
   if (children.size() == 2 &&
       children[1]->expressionType == ExpressionType::LAMBDA) {
     if (!function->isListLambda) {
@@ -202,7 +202,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindRewriteFunctionExpression(
   auto functionName = funcExpr.getNormalizedFunctionName();
   auto entry = context->getCatalog()->getFunctionEntry(functionName);
   auto match = BuiltInFunctionsUtils::matchFunction(
-      functionName, childrenTypes, entry->ptrCast<FunctionCatalogEntry>());
+      functionName, childrenTypes, entry->constPtrCast<FunctionCatalogEntry>());
   auto function = match->constPtrCast<RewriteFunction>();
   NEUG_ASSERT(function->rewriteFunc != nullptr);
   auto input = RewriteFunctionBindInput(context, this, children);
@@ -222,7 +222,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindAggregateFunctionExpression(
   auto entry = context->getCatalog()->getFunctionEntry(functionName);
   auto function = BuiltInFunctionsUtils::matchAggregateFunction(
                       functionName, childrenTypes, isDistinct,
-                      entry->ptrCast<FunctionCatalogEntry>())
+                      entry->constPtrCast<FunctionCatalogEntry>())
                       ->copy();
   if (functionName == CollectFunction::name && parsedExpression.hasAlias() &&
       children[0]->getDataType().id() == DataTypeId::kVertex) {

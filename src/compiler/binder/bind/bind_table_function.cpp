@@ -76,7 +76,7 @@ BoundTableScanInfo Binder::bindTableFunc(
   std::vector<DataType> positionalParamTypes;
   optional_params_t optionalParams;
   expression_vector optionalParamsLegacy;
-  auto* functionEntry = entry->ptrCast<catalog::FunctionCatalogEntry>();
+  auto* functionEntry = entry->constPtrCast<catalog::FunctionCatalogEntry>();
   const auto& functions = functionEntry->getFunctionSet();
   // Supply the omitted graph before overload resolution so both forms use
   // the same GDS signature and physical operator.

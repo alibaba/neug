@@ -52,7 +52,7 @@ function::ExportFunction Binder::getExportFunction(
   auto name = stringFormat("COPY_{}", fileTypeStr);
   auto entry = clientContext->getCatalog()->getFunctionEntry(name);
   return *function::BuiltInFunctionsUtils::matchFunction(
-              name, entry->ptrCast<catalog::FunctionCatalogEntry>())
+              name, entry->constPtrCast<catalog::FunctionCatalogEntry>())
               ->constPtrCast<function::ExportFunction>();
 }
 

@@ -29,8 +29,8 @@ class NEUG_API GCatalog : public Catalog {
                                 function::function_set functionSet,
                                 bool isInternal = false);
 
-  function::Function* getFunctionWithSignature(
-      const std::string& signatureName);
+  const function::Function* getFunctionWithSignature(
+      const std::string& signatureName) const;
 
   std::unique_ptr<Catalog> clone(const Schema* schema) const override;
 

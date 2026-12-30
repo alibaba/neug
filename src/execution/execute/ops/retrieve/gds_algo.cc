@@ -25,7 +25,7 @@ namespace execution {
 namespace ops {
 
 GDSAlgoOpr::GDSAlgoOpr(std::unique_ptr<function::CallFuncInputBase> algo_input,
-                       function::GDSAlgoFunction* algo_func)
+                       const function::GDSAlgoFunction* algo_func)
     : algo_input_(std::move(algo_input)), algo_func_(algo_func) {}
 
 neug::result<neug::execution::Context> GDSAlgoOpr::Eval(
@@ -59,7 +59,7 @@ neug::result<OpBuildResultT> GDSAlgoOprBuilder::Build(
     THROW_RUNTIME_ERROR("GDSAlgoOprBuilder: GDS function not found: " +
                         algo_name);
   }
-  auto* algo_func = dynamic_cast<function::GDSAlgoFunction*>(func);
+  auto* algo_func = dynamic_cast<const function::GDSAlgoFunction*>(func);
   if (algo_func == nullptr) {
     THROW_RUNTIME_ERROR("GDSAlgoOprBuilder: function is not GDSAlgoFunction: " +
                         algo_name);

@@ -70,6 +70,9 @@ struct NEUG_API FunctionBindData {
 
 struct Function;
 using function_set = std::vector<std::unique_ptr<Function>>;
+// Const ownership of a unique_ptr alone still allows mutation of its pointee.
+// Only the registration path receives mutable definitions.
+using registered_function_set = std::vector<std::unique_ptr<const Function>>;
 
 struct ScalarBindFuncInput {
   const binder::expression_vector& arguments;

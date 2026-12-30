@@ -25,11 +25,11 @@ class ProcedureCallOpr : public IOperator {
  private:
   // Unbound template from bindFunc (shared across concurrent Evals).
   std::unique_ptr<neug::function::CallFuncInputBase> unboundInput_;
-  function::NeugCallFunction* callFunction_;
+  const function::NeugCallFunction* callFunction_;
 
  public:
   ProcedureCallOpr(std::unique_ptr<neug::function::CallFuncInputBase> input,
-                   function::NeugCallFunction* callFunction)
+                   const function::NeugCallFunction* callFunction)
       : unboundInput_(std::move(input)), callFunction_(callFunction) {}
 
   ~ProcedureCallOpr() override = default;
@@ -67,7 +67,7 @@ neug::result<OpBuildResultT> ProcedureCallOprBuilder::Build(
   auto procedurePB = plan.plan(op_idx).opr().procedure_call();
   auto signatureName = procedurePB.query().query_name().name();
   auto func = gCatalog->getFunctionWithSignature(signatureName);
-  auto callFunc = func->ptrCast<function::NeugCallFunction>();
+  auto callFunc = func->constPtrCast<function::NeugCallFunction>();
   ContextMeta ret_meta = ctx_meta;
 
   // Publish the procedure's output columns into the context meta so that

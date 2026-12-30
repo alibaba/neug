@@ -559,7 +559,7 @@ HNSWIndexScanOptimizer::visitOrderByReplace(
   return op;
 }
 
-function::TableFunction* HNSWIndexScanOptimizer::GetIndexScanFunction(
+const function::TableFunction* HNSWIndexScanOptimizer::GetIndexScanFunction(
     catalog::Catalog& catalog) const {
   if (!catalog.containsFunction(HNSWIndexScanFunction::name)) {
     return nullptr;
@@ -571,8 +571,8 @@ function::TableFunction* HNSWIndexScanOptimizer::GetIndexScanFunction(
   }
   auto* function = function::BuiltInFunctionsUtils::matchFunction(
       HNSWIndexScanFunction::name, {},
-      entry->ptrCast<catalog::FunctionCatalogEntry>());
-  return dynamic_cast<function::TableFunction*>(function);
+      entry->constPtrCast<catalog::FunctionCatalogEntry>());
+  return dynamic_cast<const function::TableFunction*>(function);
 }
 
 }  // namespace neug::vector_search_ext

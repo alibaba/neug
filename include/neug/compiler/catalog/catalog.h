@@ -133,10 +133,10 @@ class NEUG_API Catalog {
   // Get function entry by name.
   // Note we cannot cast to FunctionEntry here because result could also be a
   // MacroEntry.
-  CatalogEntry* getFunctionEntry(const std::string& name,
-                                 bool useInternal = false) const;
+  const CatalogEntry* getFunctionEntry(const std::string& name,
+                                       bool useInternal = false) const;
   // Get all function entries.
-  std::vector<FunctionCatalogEntry*> getFunctionEntries() const;
+  std::vector<const FunctionCatalogEntry*> getFunctionEntries() const;
 
   bool containsRule(const std::string& name) const;
   void addRule(

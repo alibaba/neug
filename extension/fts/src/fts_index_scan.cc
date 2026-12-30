@@ -726,7 +726,7 @@ void FTSIndexScanOptimizer::RewriteProjection(
   projection->computeFlatSchema();
 }
 
-function::TableFunction* FTSIndexScanOptimizer::GetIndexScanFunction(
+const function::TableFunction* FTSIndexScanOptimizer::GetIndexScanFunction(
     catalog::Catalog& catalog) const {
   if (!catalog.containsFunction(FTSIndexScanFunction::name)) {
     return nullptr;
@@ -738,8 +738,8 @@ function::TableFunction* FTSIndexScanOptimizer::GetIndexScanFunction(
   }
   auto* function = function::BuiltInFunctionsUtils::matchFunction(
       FTSIndexScanFunction::name, {},
-      entry->ptrCast<catalog::FunctionCatalogEntry>());
-  return dynamic_cast<function::TableFunction*>(function);
+      entry->constPtrCast<catalog::FunctionCatalogEntry>());
+  return dynamic_cast<const function::TableFunction*>(function);
 }
 
 }  // namespace neug::fts_ext

@@ -4,6 +4,8 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
@@ -282,6 +284,18 @@ TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
   C_OK(neug_connection_destroy(&other, &error));
 }
 
+// The lookup and the overload list must both protect shared definitions.
+// A const vector of unique_ptr<Function> would still expose a writable pointer.
+using Lookup = decltype(
+    std::declval<neug::catalog::GCatalog&>().getFunctionWithSignature(""));
+using Overload =
+    decltype(std::declval<const neug::catalog::FunctionCatalogEntry&>()
+                 .getFunctionSet()
+                 .front()
+                 .get());
+static_assert(std::is_same_v<Lookup, const neug::function::Function*>);
+static_assert(std::is_same_v<Overload, const neug::function::Function*>);
+
 void InstallCacheFilter(neug::DataTypeId type) {
   auto* catalog = neug::main::MetadataRegistry::getCatalog();
   const std::string name = "cache_test_filter";
@@ -341,10 +355,15 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
   ASSERT_EQ(Integer(Cell()), 2);
   const auto original = db->impl->graph().metadata();
   EXPECT_ANY_THROW(original->getCatalog()->dropFunction("cache_test_filter"));
+  EXPECT_ANY_THROW(original->getCatalog()->createType(
+      "sealed_probe", neug::common::DataType::Varchar()));
+  ASSERT_FALSE(original->getCatalog()->containsType("sealed_probe"));
   const auto version = generation();
   auto* entry = original->getCatalog()->getFunctionEntry("cache_test_filter");
   extensions.RegisterTestExtension("retry_filter", [] {
     InstallCacheFilter(neug::DataTypeId::kDouble);
+    neug::main::MetadataRegistry::getCatalog()->createType(
+        "retry_type", neug::common::DataType::Varchar());
     neug::extension::ExtensionAPI::registerExtension(
         {"retry_filter", "registration before failure"});
     throw std::runtime_error("injected Init failure");
@@ -354,6 +373,7 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
   ASSERT_EQ(db->impl->graph().metadata(), original);
   EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
             entry);
+  EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
   EXPECT_FALSE(original->loaded("retry_filter"));
   EXPECT_FALSE(original->extensions().contains("retry_filter"));
   Query(query);
@@ -361,6 +381,8 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
 
   extensions.RegisterTestExtension("retry_filter", [] {
     InstallCacheFilter(neug::DataTypeId::kDouble);
+    neug::main::MetadataRegistry::getCatalog()->createType(
+        "retry_type", neug::common::DataType::Varchar());
     neug::extension::ExtensionAPI::registerExtension(
         {"retry_filter", "successful retry"});
   });
@@ -368,6 +390,10 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
   const auto current = db->impl->graph().metadata();
   ASSERT_NE(current, original);
   ASSERT_TRUE(current->loaded("retry_filter"));
+  EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
+  ASSERT_TRUE(current->getCatalog()->containsType("retry_type"));
+  EXPECT_EQ(current->getCatalog()->getType("retry_type").id(),
+            neug::DataTypeId::kVarchar);
   EXPECT_EQ(current->extensions().at("retry_filter").description,
             "successful retry");
   EXPECT_NE(current->getCatalog()->getFunctionEntry("cache_test_filter"),

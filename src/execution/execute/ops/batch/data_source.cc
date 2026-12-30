@@ -111,7 +111,7 @@ ReadSource build_read_source(const ::physical::DataSource& data_source) {
   auto state = ReadStateBuilder().build(data_source);
   auto gCatalog = neug::main::MetadataRegistry::getCatalog();
   auto func = gCatalog->getFunctionWithSignature(data_source.extension_name());
-  return {std::move(state), func->ptrCast<function::ReadFunction>()};
+  return {std::move(state), func->constPtrCast<function::ReadFunction>()};
 }
 
 std::shared_ptr<IDataChunkSupplier> ReadSource::create_supplier() const {

@@ -308,6 +308,7 @@ std::vector<EdgeSchema*> Catalog::getRelGroupEntry(
 }
 
 void Catalog::createType(std::string name, DataType type) {
+  checkRegistrationAllowed();
   if (types->containsEntry(name)) {
     return;
   }
@@ -359,6 +360,7 @@ std::unique_ptr<Catalog> Catalog::forkForLoad() const {
   copy->functions = functions->fork();
   copy->internalFunctions = internalFunctions->fork();
   copy->rules = rules->fork();
+  copy->types = types->fork();
   copy->sealed_ = false;
   return copy;
 }
@@ -366,7 +368,7 @@ std::unique_ptr<Catalog> Catalog::forkForLoad() const {
 void Catalog::checkRegistrationAllowed() const {
   if (sealed_) {
     THROW_CATALOG_EXCEPTION(
-        "Register functions and rules during extension initialization");
+        "Register functions, types and rules during extension initialization");
   }
 }
 
@@ -395,8 +397,8 @@ void Catalog::dropFunction(const std::string& name) {
   functions->dropEntry(name, entry->getOID());
 }
 
-CatalogEntry* Catalog::getFunctionEntry(const std::string& name,
-                                        bool useInternal) const {
+const CatalogEntry* Catalog::getFunctionEntry(const std::string& name,
+                                              bool useInternal) const {
   CatalogEntry* result = nullptr;
   if (!functions->containsEntry(name)) {
     if (!useInternal) {
@@ -409,10 +411,10 @@ CatalogEntry* Catalog::getFunctionEntry(const std::string& name,
   return result;
 }
 
-std::vector<FunctionCatalogEntry*> Catalog::getFunctionEntries() const {
-  std::vector<FunctionCatalogEntry*> result;
+std::vector<const FunctionCatalogEntry*> Catalog::getFunctionEntries() const {
+  std::vector<const FunctionCatalogEntry*> result;
   for (auto& [_, entry] : functions->getEntries()) {
-    result.push_back(entry->ptrCast<FunctionCatalogEntry>());
+    result.push_back(entry->constPtrCast<FunctionCatalogEntry>());
   }
   return result;
 }

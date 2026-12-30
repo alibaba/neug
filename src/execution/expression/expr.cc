@@ -208,10 +208,11 @@ static std::unique_ptr<ExprBase> build_expr(
                             signature);
       }
 
-      auto* scalarFunc = dynamic_cast<function::NeugScalarFunction*>(func);
+      auto* scalarFunc =
+          dynamic_cast<const function::NeugScalarFunction*>(func);
       fn = scalarFunc->neugExecFunc;
       auto* contextFunc =
-          dynamic_cast<function::NeugContextScalarFunction*>(scalarFunc);
+          dynamic_cast<const function::NeugContextScalarFunction*>(scalarFunc);
       auto context_fn =
           contextFunc ? contextFunc->neugContextExecFunc : nullptr;
       if (!fn && !context_fn) {
