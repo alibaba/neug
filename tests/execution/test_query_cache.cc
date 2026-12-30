@@ -94,6 +94,31 @@ class QueryCacheTest : public ::testing::Test {
   GraphStats new_stats_;
 };
 
+TEST_F(QueryCacheTest, PrivateCompilationBypassesBothCacheLevels) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache first(global), other(global);
+  const std::string query = "RETURN 1";
+  auto shared = first.Get(old_stats_, query);
+  ASSERT_TRUE(shared);
+
+  // A writer's private schema still has the base generation and query key.
+  PropertyGraph private_graph;
+  GraphView private_view(private_graph);
+  GraphStats stats(private_view, old_stats_.planning_generation());
+  auto private_plan = CompileQuery(*planner, stats, query);
+  ASSERT_TRUE(private_plan);
+  EXPECT_NE(*private_plan, *shared);
+  EXPECT_EQ(first.Get(old_stats_, query).value(), *shared);
+  EXPECT_EQ(other.Get(old_stats_, query).value(), *shared);
+  EXPECT_EQ(planner->total_compile_count(), 2);
+
+  // A new private query must leave both caches cold.
+  ASSERT_TRUE(CompileQuery(*planner, stats, "private"));
+  ASSERT_TRUE(first.Get(old_stats_, "private"));
+  EXPECT_EQ(planner->total_compile_count(), 4);
+}
+
 TEST_F(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
   auto planner = std::make_shared<BlockingPlanner>();
   auto cache = std::make_shared<GlobalQueryCache>(planner);
