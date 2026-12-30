@@ -326,6 +326,9 @@ result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
                         "Number of threads must be greater than 0"));
   }
 
+  // Admission and capacity retries can yield before we build the pipeline.
+  // Bind at the point of use, including retries on another worker.
+  ExtensionScope scope(planner_->metadata());
   if (cache_mode == QueryCacheMode::kBypassShared) {
     return pipeline_cache_.CompileUncached(stats, query);
   }
@@ -482,6 +485,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
     execution::CacheValue& prepared_query, QueryResponse& response) {
+  ExtensionScope scope(planner_->metadata());
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
