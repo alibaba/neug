@@ -14,23 +14,17 @@
  */
 
 #include "neug/compiler/extension/extension_api.h"
-#include <iostream>
 
 namespace neug {
 namespace extension {
 
-std::unordered_map<std::string, ExtensionInfo> ExtensionAPI::loaded_extensions_;
-std::mutex ExtensionAPI::extensions_mutex_;
-
 void ExtensionAPI::registerExtension(const ExtensionInfo& info) {
-  std::lock_guard<std::mutex> lock(extensions_mutex_);
-  loaded_extensions_[info.name] = info;
+  main::MetadataRegistry::getMetadata()->registerExtension(info);
 }
 
 const std::unordered_map<std::string, ExtensionInfo>&
 ExtensionAPI::getLoadedExtensions() {
-  std::lock_guard<std::mutex> lock(extensions_mutex_);
-  return loaded_extensions_;
+  return main::MetadataRegistry::getMetadata()->extensions();
 }
 
 }  // namespace extension

@@ -38,7 +38,9 @@ result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
   if (!entry) {
     RETURN_ERROR(entry.error());
   }
-  auto query_database = database->clone(&schema, stats);
+  const auto& metadata = stats.metadata() ? stats.metadata() : database;
+  main::MetadataScope scope(metadata.get());
+  auto query_database = metadata->clone(&schema, stats);
   main::ClientContext context(query_database.get());
   auto bound = graph::GDSFunction::bindGraphEntry(
       context, **entry, [](const EdgeSchema& edge) {
@@ -63,7 +65,9 @@ result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
     RETURN_ERROR(Status(StatusCode::ERR_INVALID_SCHEMA, "Schema is null"));
   }
 
-  auto queryDatabase = database->clone(schema, stats);
+  const auto& metadata = stats.metadata() ? stats.metadata() : database;
+  main::MetadataScope scope(metadata.get());
+  auto queryDatabase = metadata->clone(schema, stats);
   main::ClientContext queryContext(queryDatabase.get());
 
   if (queryDatabase->getCatalog() == nullptr) {

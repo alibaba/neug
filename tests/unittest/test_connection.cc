@@ -35,6 +35,7 @@
 
 #include "../storage/test_index_common.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/main/metadata_registry.h"
 #include "neug/main/connection.h"
@@ -70,8 +71,8 @@ struct PrepareForServingTestFunctionSet {
   }
 };
 
-bool HasPrepareForServingTestFunction() {
-  return main::MetadataRegistry::getCatalog()->containsFunction(
+bool HasPrepareForServingTestFunction(const NeugDB& db) {
+  return db.graph().metadata()->getCatalog()->containsFunction(
       PrepareForServingTestFunctionSet::name, false);
 }
 
@@ -2239,13 +2240,24 @@ TEST(ConnectionStandaloneTest, PrepareForServingPreservesLoadedExtensions) {
 
   auto planner = db.GetPlanner();
 
-  extension::ExtensionAPI::registerFunction<PrepareForServingTestFunctionSet>(
-      catalog::CatalogEntryType::TABLE_FUNCTION_ENTRY);
-  ASSERT_TRUE(HasPrepareForServingTestFunction());
+  db.extension_manager().RegisterTestExtension("serving_test", [] {
+    extension::ExtensionAPI::registerFunction<PrepareForServingTestFunctionSet>(
+        catalog::CatalogEntryType::TABLE_FUNCTION_ENTRY);
+  });
+  auto conn = db.Connect();
+  ASSERT_TRUE(conn->Query("LOAD serving_test"));
+  conn->Close();
+  ASSERT_TRUE(HasPrepareForServingTestFunction(db));
+  {
+    NeugDB other;
+    ASSERT_TRUE(other.Open(NeugDBConfig(":memory:", 1)));
+    EXPECT_FALSE(HasPrepareForServingTestFunction(other));
+    EXPECT_TRUE(HasPrepareForServingTestFunction(db));
+  }
 
   db.PrepareForServing();
   EXPECT_EQ(planner, db.GetPlanner());
-  EXPECT_TRUE(HasPrepareForServingTestFunction());
+  EXPECT_TRUE(HasPrepareForServingTestFunction(db));
 
   db.Close();
   std::filesystem::remove_all(db_dir);

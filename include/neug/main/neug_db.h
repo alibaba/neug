@@ -57,6 +57,9 @@ class WalWriterSet;
 class Schema;
 class ExecutionSlot;
 class ExtensionManager;
+namespace main {
+class MetadataManager;
+}
 class TpServiceRuntime;
 
 /**
@@ -377,11 +380,12 @@ class NEUG_API NeugDB {
   void preprocessConfig();
   void initAllocators(const std::string& allocator_dir);
   void reopenAllocators(const std::string& allocator_dir);
-  timestamp_t openGraphAndIngestWals();
+  timestamp_t openGraphAndIngestWals(
+      const std::shared_ptr<main::MetadataManager>& metadata);
   timestamp_t ingestWals(IWalParser& parser,
                          std::shared_ptr<PropertyGraph>& graph,
                          timestamp_t base_timestamp);
-  void initPlanner();
+  void initPlanner(const std::shared_ptr<main::MetadataManager>& metadata);
   void initQueryRuntime();
   void clearQueryRuntime() noexcept;
   void closeAllConnections();

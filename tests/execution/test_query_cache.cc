@@ -25,6 +25,7 @@
 #include <thread>
 #include <utility>
 
+#include "neug/compiler/main/metadata_manager.h"
 #include "neug/execution/execute/query_cache.h"
 #include "neug/storages/graph/property_graph.h"
 
@@ -46,11 +47,6 @@ class BlockingPlanner final : public IGraphPlanner {
     return graph;
   }
 
-  uint64_t functionCatalogVersion() const override {
-    return function_version.load();
-  }
-
-  std::atomic<uint64_t> function_version{0};
   mutable std::atomic<int> projection_compiles{0};
 
   result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
@@ -175,29 +171,28 @@ TEST_F(QueryCacheTest, BothCachesOwnKeysFromBorrowedProjectionNames) {
   EXPECT_EQ(planner->projection_compiles.load(), 1);
 }
 
-TEST_F(QueryCacheTest, LateCompileCannotRollBackFunctionVersion) {
+TEST_F(QueryCacheTest, BothPlanKindsOwnCatalogAfterEvictionAndGraphRetirement) {
   auto planner = std::make_shared<BlockingPlanner>();
   auto global = std::make_shared<GlobalQueryCache>(planner);
-  LocalQueryCache first(global), second(global);
-  constexpr auto graph = PlanKind::kGraphRead;
-  auto old = first.Get(old_stats_, "roads", graph);
-  ASSERT_TRUE(old);
-  std::thread reader([&] {
-    EXPECT_TRUE(first.Get(old_stats_, BlockingPlanner::kBlockedQuery, graph));
-  });
-  const bool started = planner->WaitUntilBlockedCompileStarts();
-  ++planner->function_version;
-  auto fresh = second.Get(old_stats_, "roads", graph);
-  planner->ReleaseBlockedCompile();
-  reader.join();
-
-  ASSERT_TRUE(started);
-  ASSERT_TRUE(fresh);
-  EXPECT_NE(*old, *fresh);
-  EXPECT_EQ(first.Get(old_stats_, "roads", graph).value(), *fresh);
-  LocalQueryCache cold(global);
-  EXPECT_EQ(cold.Get(old_stats_, "roads", graph).value(), *fresh);
-  EXPECT_EQ(planner->projection_compiles.load(), 3);
+  std::weak_ptr<main::MetadataManager> retired;
+  std::shared_ptr<CacheValue> query, projection;
+  {
+    PropertyGraph old_graph;
+    old_graph.set_metadata(std::make_shared<main::MetadataManager>());
+    retired = old_graph.metadata();
+    GraphView old_view(old_graph);
+    GraphStats stats(old_view, 0);
+    query = global->Get(stats, "RETURN 1").value();
+    projection = global->Get(stats, "roads", PlanKind::kGraphRead).value();
+    EXPECT_EQ(query->metadata, old_graph.metadata());
+    EXPECT_EQ(projection->metadata, old_graph.metadata());
+  }
+  ASSERT_TRUE(global->Get(new_stats_, "RETURN 1"));
+  EXPECT_FALSE(retired.expired());
+  query.reset();
+  EXPECT_FALSE(retired.expired());
+  projection.reset();
+  EXPECT_TRUE(retired.expired());
 }
 
 TEST_F(QueryCacheTest, LateProjectionCannotReplaceNewProjectionOrQuery) {

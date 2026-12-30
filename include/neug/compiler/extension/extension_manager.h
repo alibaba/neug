@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -32,6 +33,9 @@
 namespace neug {
 
 struct NeugDBConfig;
+namespace main {
+class MetadataManager;
+}
 
 struct ExtensionEntry {
   const char* name;
@@ -39,37 +43,37 @@ struct ExtensionEntry {
 };
 
 class ExtensionManager {
- private:
-  struct LoadedExtension;
-
  public:
   using InitFunc = void (*)();
+  using Metadata = std::shared_ptr<main::MetadataManager>;
 
-  struct LoadResult {
-    std::string canonical_name;
-    bool newly_loaded;
-  };
+#ifdef NEUG_BUILD_TEST
+  void RegisterTestExtension(const std::string& name,
+                             std::function<void()> init) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    test_initializers_[name] = std::move(init);
+  }
+#endif
 
   /// Load installed extensions when enabled, logging failures without throwing.
-  void Open(const NeugDBConfig& config);
+  void Open(const NeugDBConfig& config, Metadata& bootstrap);
 
   Status InstallExtension(const std::string& name,
                           const std::string& repository = {});
-  result<LoadResult> LoadExtension(const std::string& name);
+  // Returns a sealed candidate. The caller publishes it with the graph.
+  result<Metadata> LoadExtension(const std::string& name, const Metadata& base);
   Status UninstallExtension(const std::string& name);
-  bool IsLoaded(const std::string& name) const;
 
  private:
-  struct LoadedExtension {
-    std::string library_path;
-    void* handle = nullptr;
-    InitFunc init = nullptr;
-  };
+  Status Initialize(const std::string& canonical_name,
+                    main::MetadataManager& staged);
 
   static std::string NormalizeExtensionName(std::string name);
 
-  mutable std::mutex mutex_;
-  std::unordered_map<std::string, LoadedExtension> loaded_extensions_;
+  std::mutex mutex_;
+#ifdef NEUG_BUILD_TEST
+  std::unordered_map<std::string, std::function<void()>> test_initializers_;
+#endif
 };
 
 }  // namespace neug

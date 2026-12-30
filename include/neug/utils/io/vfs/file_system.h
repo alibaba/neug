@@ -112,6 +112,8 @@ class NEUG_API FileSystemRegistry {
  public:
   FileSystemRegistry();
   ~FileSystemRegistry() = default;
+  std::shared_ptr<FileSystemRegistry> fork();
+  void seal() { sealed_ = true; }
 
   // shared_mutex is neither copyable nor movable, so the implicit copy/move
   // special members would be deleted anyway. Declare that explicitly: MSVC
@@ -127,6 +129,7 @@ class NEUG_API FileSystemRegistry {
   std::unique_ptr<FileSystem> Provide(const reader::FileSchema& schema);
 
  private:
+  bool sealed_ = false;
   std::shared_mutex mtx;
   std::unordered_map<std::string, FileSystemFactory> factories_;
 };

@@ -32,6 +32,7 @@
 #endif
 
 #include "neug/storages/graph/graph_stats.h"
+#include "neug/storages/module/module_factory.h"
 
 using namespace neug::catalog;
 using namespace neug::common;
@@ -42,9 +43,10 @@ namespace neug {
 namespace main {
 
 MetadataManager::MetadataManager() {
+  registrations_ = std::make_shared<Registrations>();
+  registrations_->modules = ModuleFactory::builtins();
   this->vfs = std::make_shared<neug::fsys::FileSystemRegistry>();
   this->memoryManager = std::make_shared<neug::storage::MemoryManager>();
-  // the catalog is initialized only once and is empty before data loading
   this->catalog = std::make_unique<neug::catalog::GCatalog>();
   this->statsManager = neug::GraphStats();
 }
@@ -54,8 +56,10 @@ MetadataManager::~MetadataManager() = default;
 MetadataManager::MetadataManager(
     std::unique_ptr<catalog::Catalog> catalog, GraphStats statsManager,
     std::shared_ptr<storage::MemoryManager> memoryManager,
-    std::shared_ptr<neug::fsys::FileSystemRegistry> vfs)
-    : catalog{std::move(catalog)},
+    std::shared_ptr<neug::fsys::FileSystemRegistry> vfs,
+    std::shared_ptr<Registrations> registrations)
+    : registrations_(std::move(registrations)),
+      catalog{std::move(catalog)},
       statsManager{std::move(statsManager)},
       memoryManager{std::move(memoryManager)},
       vfs{std::move(vfs)} {}
@@ -65,8 +69,37 @@ std::unique_ptr<MetadataManager> MetadataManager::clone(
   if (!catalog) {
     THROW_CATALOG_EXCEPTION("Catalog is not set");
   }
-  return std::unique_ptr<MetadataManager>(
-      new MetadataManager(catalog->clone(schema), stats, memoryManager, vfs));
+  return std::unique_ptr<MetadataManager>(new MetadataManager(
+      catalog->clone(schema), stats, memoryManager, vfs, registrations_));
+}
+
+std::shared_ptr<MetadataManager> MetadataManager::forkForLoad() const {
+  auto registrations = std::make_shared<Registrations>(*registrations_);
+  registrations->modules = modules().fork();
+  return std::shared_ptr<MetadataManager>(
+      new MetadataManager(catalog->forkForLoad(), {}, memoryManager,
+                          vfs->fork(), std::move(registrations)));
+}
+
+void MetadataManager::seal() {
+  catalog->seal();
+  vfs->seal();
+  modules().seal();
+}
+
+void MetadataManager::retainLibrary(std::shared_ptr<void> library) {
+  catalog->checkRegistrationAllowed();
+  registrations_->libraries.emplace_back(std::move(library));
+}
+
+void MetadataManager::markLoaded(const std::string& name) {
+  catalog->checkRegistrationAllowed();
+  registrations_->names.emplace(name);
+}
+
+void MetadataManager::registerExtension(const extension::ExtensionInfo& info) {
+  catalog->checkRegistrationAllowed();
+  registrations_->info[info.name] = info;
 }
 
 std::shared_ptr<GraphStats> MetadataManager::getGraphStats() const {

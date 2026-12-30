@@ -133,6 +133,8 @@ static inline int dlclose(void* handle) {
 #endif
 
 #include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/main/metadata_scope.h"
 #include "neug/config.h"
 #include "neug/execution/extension/extension.h"
 
@@ -639,7 +641,7 @@ Status uninstall_extension(const std::string& extension_name) {
 
 }  // namespace extension
 
-void ExtensionManager::Open(const NeugDBConfig& config) {
+void ExtensionManager::Open(const NeugDBConfig& config, Metadata& bootstrap) {
   if (!config.auto_load_extension) {
     return;
   }
@@ -707,8 +709,10 @@ void ExtensionManager::Open(const NeugDBConfig& config) {
     names.erase(std::unique(names.begin(), names.end()), names.end());
     for (const auto& name : names) {
       try {
-        auto loaded = LoadExtension(name);
-        if (!loaded) {
+        auto loaded = LoadExtension(name, bootstrap);
+        if (loaded) {
+          bootstrap = std::move(*loaded);
+        } else {
           LOG(ERROR) << "[AutoLoadExtension] stage=load extension=" << name
                      << " root=" << root
                      << " error=" << loaded.error().ToString()
@@ -733,16 +737,8 @@ void ExtensionManager::Open(const NeugDBConfig& config) {
   }
 }
 
-result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
-    const std::string& extension_name) {
-  const auto canonical_name = NormalizeExtensionName(extension_name);
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (loaded_extensions_.contains(canonical_name)) {
-    LOG(WARNING) << "[Admin] Extension " << canonical_name
-                 << " is already loaded; skipping library initialization";
-    return LoadResult{canonical_name, false};
-  }
-
+Status ExtensionManager::Initialize(const std::string& canonical_name,
+                                    main::MetadataManager& staged) {
   LOG(INFO) << "[Admin] LOAD extension: " << canonical_name;
   extension::ensureNeugSymbolsGlobal();
   auto fileName =
@@ -758,59 +754,44 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
     // has already promoted libneug.so to RTLD_GLOBAL.
     void* handle = dlopen(userLibPath.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
-      RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
-                          "Failed to load extension library: " + userLibPath +
-                              ". Error: " + std::string(dlerror())));
+      return Status(StatusCode::ERR_IO_ERROR,
+                    "Failed to load extension library: " + userLibPath +
+                        ". Error: " + std::string(dlerror()));
     }
+    staged.retainLibrary(
+        std::shared_ptr<void>(handle, [](void* library) { dlclose(library); }));
     dlerror();
     auto init_func = reinterpret_cast<InitFunc>(dlsym(handle, "Init"));
     const char* dlsym_error = dlerror();
     if (dlsym_error) {
-      dlclose(handle);
-      RETURN_ERROR(Status(
+      return Status(
           StatusCode::ERR_IO_ERROR,
           "Failed to find 'Init' function in extension: " + canonical_name +
-              ". Error: " + std::string(dlsym_error)));
+              ". Error: " + std::string(dlsym_error));
     }
-    try {
-      (*init_func)();
-    } catch (const std::exception& e) {
-      dlclose(handle);
-      RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
-                          "Extension initialization failed: " + canonical_name +
-                              ". Error: " + e.what()));
-    } catch (...) {
-      dlclose(handle);
-      RETURN_ERROR(
-          Status(StatusCode::ERR_IO_ERROR,
-                 "Extension initialization failed with unknown error: " +
-                     canonical_name));
-    }
-    loaded_extensions_.emplace(canonical_name,
-                               LoadedExtension{userLibPath, handle, init_func});
-    LOG(INFO) << "[Admin] Extension " << canonical_name
-              << " loaded and initialized successfully";
-    return LoadResult{canonical_name, true};
+    (*init_func)();
+    return Status::OK();
   }
 
   // Not found
   LOG(ERROR) << "[Admin] Extension " << userLibPath
              << " not found in user install or wheel package";
-  RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
-                      "Extension " + userLibPath +
-                          " not found in user install or wheel package"));
+  return Status(StatusCode::ERR_IO_ERROR,
+                "Extension " + userLibPath +
+                    " not found in user install or wheel package");
 }
 
 #else
 
-void ExtensionManager::Open(const NeugDBConfig& config) {
+void ExtensionManager::Open(const NeugDBConfig& config, Metadata& bootstrap) {
+  main::MetadataScope scope(bootstrap.get());
 #ifdef NEUG_BUILTIN_FTS
   fts_ext::RegisterExtension();
-  loaded_extensions_.emplace(fts_ext::kExtensionCatalogName, LoadedExtension{});
+  bootstrap->markLoaded(fts_ext::kExtensionCatalogName);
 #endif
 #ifdef NEUG_BUILTIN_GDS
   gds::RegisterExtension();
-  loaded_extensions_.emplace("gds", LoadedExtension{});
+  bootstrap->markLoaded("gds");
 #endif
   if (config.auto_load_extension) {
     LOG(ERROR) << "[AutoLoadExtension] stage=load error=LOAD is unavailable in "
@@ -833,17 +814,54 @@ Status uninstall_extension(const std::string&) {
 
 }  // namespace extension
 
-result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
-    const std::string& name) {
-#if defined(NEUG_BUILTIN_GDS) || defined(NEUG_BUILTIN_FTS)
-  if (IsLoaded(name)) {
-    return LoadResult{NormalizeExtensionName(name), false};
-  }
-#endif
-  RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
-                      "LOAD is unavailable in lite mode."));
+Status ExtensionManager::Initialize(const std::string&,
+                                    main::MetadataManager&) {
+  return Status(StatusCode::ERR_NOT_SUPPORTED,
+                "LOAD is unavailable in lite mode.");
 }
 
 #endif  // !NEUG_LITE
+
+result<ExtensionManager::Metadata> ExtensionManager::LoadExtension(
+    const std::string& name, const Metadata& base) {
+  const auto canonical = NormalizeExtensionName(name);
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!base) {
+    RETURN_ERROR(Status::InternalError("Missing extension catalog"));
+  }
+  if (base->loaded(canonical)) {
+    return base;
+  }
+
+  // Keep the candidate alive through exception handling. Even a failed Init
+  // can leave callbacks and exception destructors in the loaded library.
+  auto staged = base->forkForLoad();
+  main::MetadataScope scope(staged.get());
+  try {
+#ifdef NEUG_BUILD_TEST
+    if (auto it = test_initializers_.find(canonical);
+        it != test_initializers_.end()) {
+      it->second();
+    } else
+#endif
+    {
+      auto status = Initialize(canonical, *staged);
+      if (!status.ok()) {
+        RETURN_ERROR(status);
+      }
+    }
+    staged->markLoaded(canonical);
+    staged->seal();
+    return staged;
+  } catch (const std::exception& e) {
+    RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
+                        "Extension initialization failed: " + canonical +
+                            ". Error: " + e.what()));
+  } catch (...) {
+    RETURN_ERROR(Status(
+        StatusCode::ERR_IO_ERROR,
+        "Extension initialization failed with unknown error: " + canonical));
+  }
+}
 
 }  // namespace neug

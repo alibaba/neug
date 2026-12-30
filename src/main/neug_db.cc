@@ -200,12 +200,15 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     checkpoint_mgr_.Open(config_.data_dir, recover_workspace);
     VLOG(1) << "Opening NeuGDB at " << checkpoint_mgr_.database_dir();
     neug::execution::PlanParser::get().init();
-    // Extensions register functions through the planner metadata registry.
-    initPlanner();
+    // Bootstrap this database before publishing its first graph snapshot.
+    auto metadata = std::make_shared<main::MetadataManager>();
     extension_manager_ = std::make_unique<ExtensionManager>();
     // Register extension modules before openGraphAndIngestWals opens the graph.
-    extension_manager_->Open(config_);
-    timestamp_t initial_visibility_ts = openGraphAndIngestWals();
+    extension_manager_->Open(config_, metadata);
+    metadata->seal();
+    main::MetadataScope scope(metadata.get());
+    initPlanner(metadata);
+    timestamp_t initial_visibility_ts = openGraphAndIngestWals(metadata);
     checkpoint_coordinator_ = std::make_unique<CheckpointCoordinator>(
         checkpoint_mgr_, *snapshot_store_, config_.memory_level,
         [this](const std::string& allocator_dir) {
@@ -536,7 +539,8 @@ void NeugDB::reopenAllocators(const std::string& allocator_dir) {
   }
 }
 
-timestamp_t NeugDB::openGraphAndIngestWals() {
+timestamp_t NeugDB::openGraphAndIngestWals(
+    const std::shared_ptr<main::MetadataManager>& metadata) {
   max_thread_num_ = config_.max_thread_num;
   try {
     auto ckp = checkpoint_mgr_.Current();
@@ -557,6 +561,7 @@ timestamp_t NeugDB::openGraphAndIngestWals() {
     }
     LOG(INFO) << "Opening graph from checkpoint " << ckp->manifest_path();
     auto graph = std::make_shared<PropertyGraph>();
+    graph->set_metadata(metadata);
     graph->Open(ckp, config_.memory_level);
 
     // Init allocators before ingesting wals
@@ -616,9 +621,10 @@ timestamp_t NeugDB::ingestWals(IWalParser& parser,
   return std::max(base_timestamp, parser.last_ts());
 }
 
-void NeugDB::initPlanner() {
+void NeugDB::initPlanner(
+    const std::shared_ptr<main::MetadataManager>& metadata) {
   if (config_.planner_kind == "gopt") {
-    planner_ = std::make_shared<GOptPlanner>();
+    planner_ = std::make_shared<GOptPlanner>(metadata);
   } else {
     THROW_INVALID_ARGUMENT_EXCEPTION("Invalid planner kind: " +
                                      config_.planner_kind);

@@ -354,15 +354,31 @@ bool Catalog::containsFunction(const std::string& name,
   return hasEntry;
 }
 
+std::unique_ptr<Catalog> Catalog::forkForLoad() const {
+  auto copy = clone(nullptr);
+  copy->functions = functions->fork();
+  copy->internalFunctions = internalFunctions->fork();
+  copy->rules = rules->fork();
+  copy->sealed_ = false;
+  return copy;
+}
+
+void Catalog::checkRegistrationAllowed() const {
+  if (sealed_) {
+    THROW_CATALOG_EXCEPTION(
+        "Register functions and rules during extension initialization");
+  }
+}
+
 void Catalog::addFunction(CatalogEntryType entryType, std::string name,
                           function::function_set functionSet, bool isInternal) {
+  checkRegistrationAllowed();
   auto& catalogSet = isInternal ? internalFunctions : functions;
   if (catalogSet->containsEntry(name)) {
     THROW_CATALOG_EXCEPTION(stringFormat("function {} already exists.", name));
   }
   catalogSet->createEntry(std::make_unique<FunctionCatalogEntry>(
       entryType, std::move(name), std::move(functionSet)));
-  functionVersion->fetch_add(1, std::memory_order_release);
 }
 
 static std::string getFunctionDoesNotExistMessage(std::string_view entryName) {
@@ -371,12 +387,12 @@ static std::string getFunctionDoesNotExistMessage(std::string_view entryName) {
 }
 
 void Catalog::dropFunction(const std::string& name) {
+  checkRegistrationAllowed();
   if (!containsFunction(name)) {
     THROW_CATALOG_EXCEPTION(stringFormat("function {} doesn't exist.", name));
   }
   auto entry = getFunctionEntry(name);
   functions->dropEntry(name, entry->getOID());
-  functionVersion->fetch_add(1, std::memory_order_release);
 }
 
 CatalogEntry* Catalog::getFunctionEntry(const std::string& name,
@@ -407,6 +423,7 @@ bool Catalog::containsRule(const std::string& name) const {
 
 void Catalog::addRule(std::string name,
                       RuleCatalogEntry::RuleFactory ruleFactory) {
+  checkRegistrationAllowed();
   rules->createEntry(std::make_unique<RuleCatalogEntry>(
       std::move(name), std::move(ruleFactory)));
 }

@@ -36,14 +36,17 @@ class NEUG_API ModuleFactory {
   /// Creator function: returns a default-constructed Module instance.
   using Creator = std::function<std::unique_ptr<Module>()>;
 
-  // Non-copyable, non-movable singleton.
+  // Only fork() can copy registrations for a new snapshot.
   ModuleFactory(const ModuleFactory&) = delete;
   ModuleFactory& operator=(const ModuleFactory&) = delete;
 
   /**
-   * @brief Access the singleton ModuleFactory instance.
+   * @brief Access the active snapshot or process defaults during startup.
    */
   static ModuleFactory& instance();
+  static std::shared_ptr<ModuleFactory> builtins();
+  std::shared_ptr<ModuleFactory> fork() const;
+  void seal() { sealed_ = true; }
 
   /**
    * @brief Register creator for module_type.
@@ -61,7 +64,9 @@ class NEUG_API ModuleFactory {
   std::unique_ptr<Module> Create(const std::string& module_type) const;
 
  private:
+  static ModuleFactory& defaults();
   ModuleFactory() = default;
+  bool sealed_ = false;
   std::unordered_map<std::string, Creator> creators_;
 };
 

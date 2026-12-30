@@ -26,6 +26,7 @@
 #include <tl/expected.hpp>
 #include <utility>
 
+#include "neug/compiler/main/metadata_scope.h"
 #include "neug/storages/checkpoint_manager.h"
 #include "neug/storages/checkpoint_manifest.h"
 #include "neug/storages/graph/cow_detach_state.h"
@@ -97,6 +98,7 @@ StorageIndexManager& PropertyGraph::mutable_index_manager() {
 }
 
 result<size_t> PropertyGraph::ActivateIndexes() {
+  main::MetadataScope scope(metadata_.get());
   StorageIndexManager::IndexColumns columns;
   StorageIndexManager::IndexVertexSets vertex_sets;
   for (label_t label = 0; label < vertex_tables_.size(); ++label) {
@@ -816,6 +818,7 @@ Status PropertyGraph::BatchDeleteEdges(
 
 void PropertyGraph::Open(std::shared_ptr<Checkpoint> ckp,
                          MemoryLevel memory_level) {
+  main::MetadataScope scope(metadata_.get());
   Clear();
   memory_level_ = memory_level;
 
@@ -1164,6 +1167,7 @@ void PropertyGraph::DumpAndClear(std::shared_ptr<Checkpoint> ckp) {
 
 bool PropertyGraph::DumpDirtyAndReopen(std::shared_ptr<Checkpoint> ckp,
                                        timestamp_t base_timestamp) {
+  main::MetadataScope scope(metadata_.get());
   CHECK(ckp_ != nullptr);
   CHECK(ckp != nullptr);
   CHECK_GT(ckp->id(), ckp_->id());
@@ -1628,8 +1632,10 @@ Status PropertyGraph::edge_triplet_check(label_t src_label, label_t dst_label,
 }
 
 std::shared_ptr<PropertyGraph> PropertyGraph::Clone() const {
+  main::MetadataScope scope(metadata_.get());
   auto cow_clone = std::make_shared<PropertyGraph>();
 
+  cow_clone->set_metadata(metadata_);
   cow_clone->schema_ = schema_.Clone();
 
   cow_clone->vertex_tables_.reserve(vertex_tables_.size());

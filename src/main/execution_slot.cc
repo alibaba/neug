@@ -396,29 +396,31 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
     response.set_row_count(0);
     return Status::OK();
   }
-  auto load_result = extension_manager_.LoadExtension(info.name);
-  if (!load_result) {
-    return load_result.error();
-  }
+  // Serialize LOAD with other writers. The extension name, functions and
+  // activated indexes become visible together at transaction publication.
+  auto stage = [&](auto& txn) -> Status {
+    auto base = txn.statistic().metadata();
+    auto loaded = extension_manager_.LoadExtension(info.name, base);
+    if (!loaded) {
+      return loaded.error();
+    }
+    main::MetadataScope scope(loaded->get());
+    auto storage = txn.OpenStorage();
+    if (*loaded != base) {
+      storage.StageMetadata(*loaded);
+    }
+    auto activated = storage.ActivateIndexes();
+    return activated ? Status::OK() : activated.error();
+  };
   if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
     auto txn = CurrentCowWriteTransaction::Begin(
         CurrentGraphWriteGuard::Acquire(version_manager_, snapshot_store_),
         alloc_, snapshot_store_, *wal_writer_);
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
+    RETURN_IF_NOT_OK(stage(txn));
     RETURN_IF_NOT_OK(txn.Commit());
   } else {
     auto txn = BeginSnapshotCowWriteTransaction();
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
+    RETURN_IF_NOT_OK(stage(txn));
     if (!txn.Commit()) {
       return Status(StatusCode::ERR_WAL_WRITE_FAIL,
                     "Failed to commit extension index activation");
@@ -479,6 +481,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
     execution::CacheValue& prepared_query, QueryResponse& response) {
+  main::MetadataScope scope(prepared_query.metadata.get());
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,

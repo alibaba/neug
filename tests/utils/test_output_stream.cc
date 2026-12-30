@@ -247,9 +247,8 @@ class OutputTestFileSystem : public fsys::RemoteFileSystem {
 };
 
 TEST_F(OutputStreamTest, RemoteAbortExceptionsNeverEscapeDestructionOrRetry) {
-  // The registry owns the factory beyond this test. Keep its state alive too.
-  static main::MetadataManager metadata;
-  main::MetadataRegistry::registerMetadata(&metadata);
+  main::MetadataManager metadata;
+  main::MetadataScope scope(&metadata);
   auto remote = std::make_shared<OutputTestFileSystem>();
   class FileSystemHandle : public fsys::FileSystem {
    public:

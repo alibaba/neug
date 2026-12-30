@@ -584,6 +584,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     auto tx = read.Begin();
     const auto& schema = tx.schema();
     const auto plan = read.Prepare(tx, name);
+    neug::main::MetadataScope scope(plan->metadata.get());
     const auto& subgraph = std::get<physical::Subgraph>(plan->plan);
     auto params = execution::parseJsonParameters(plan->params_type, json);
     if (!params)

@@ -50,6 +50,10 @@ class GraphStats {
     view_ = &view;
     planning_generation_ = planning_generation;
   }
+  const std::shared_ptr<main::MetadataManager>& metadata() const {
+    static const std::shared_ptr<main::MetadataManager> empty;
+    return view_ ? view_->metadata() : empty;
+  }
   const Schema& schema() const { return view_->schema(); }
   uint64_t planning_generation() const { return planning_generation_; }
   result<std::vector<StorageIndex*>> GetIndex(

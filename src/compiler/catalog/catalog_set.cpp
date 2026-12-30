@@ -38,6 +38,14 @@ CatalogSet::CatalogSet(bool isInternal) {
   }
 }
 
+std::shared_ptr<CatalogSet> CatalogSet::fork() {
+  std::shared_lock lock{mtx};
+  auto copy = std::make_shared<CatalogSet>();
+  copy->entries = entries;
+  copy->nextOID = nextOID;
+  return copy;
+}
+
 bool CatalogSet::containsEntry(const std::string& name) {
   std::shared_lock lck{mtx};
   return containsEntryNoLock(name);

@@ -2,10 +2,13 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
+#include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/main/metadata_registry.h"
 #include "neug/storages/graph/property_graph.h"
@@ -279,25 +282,34 @@ TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
   C_OK(neug_connection_destroy(&other, &error));
 }
 
+void InstallCacheFilter(neug::DataTypeId type) {
+  auto* catalog = neug::main::MetadataRegistry::getCatalog();
+  const std::string name = "cache_test_filter";
+  if (catalog->containsFunction(name, false)) {
+    catalog->dropFunction(name);
+  }
+  neug::function::function_set functions;
+  functions.push_back(std::make_unique<neug::function::NeugScalarFunction>(
+      name, std::vector<neug::DataTypeId>{type}, neug::DataTypeId::kBoolean,
+      [](const std::vector<neug::Value>& args) {
+        return neug::Value::BOOLEAN(args.at(0).type().id() ==
+                                    neug::DataTypeId::kInt64);
+      }));
+  catalog->addFunctionWithSignature(
+      neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
+      std::move(functions));
+}
+
 TEST_F(CApiTest, GraphReadRebindsReplacedScalarFunctionWithoutGraphDDL) {
   Contacts();
   Query("MATCH (n:Person {id:1}) RETURN id(n)");
   const auto root = Integer(Cell());
-  auto* catalog = neug::main::MetadataRegistry::getCatalog();
-  const std::string name = "cache_test_filter";
-  auto install = [&](neug::DataTypeId type) {
-    neug::function::function_set functions;
-    functions.push_back(std::make_unique<neug::function::NeugScalarFunction>(
-        name, std::vector<neug::DataTypeId>{type}, neug::DataTypeId::kBoolean,
-        [](const std::vector<neug::Value>& args) {
-          return neug::Value::BOOLEAN(args.at(0).type().id() ==
-                                      neug::DataTypeId::kInt64);
-        }));
-    catalog->addFunctionWithSignature(
-        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
-        std::move(functions));
-  };
-  install(neug::DataTypeId::kInt64);
+  auto& extensions = db->impl->extension_manager();
+  extensions.RegisterTestExtension(
+      "filter_v1", [] { InstallCacheFilter(neug::DataTypeId::kInt64); });
+  extensions.RegisterTestExtension(
+      "filter_v2", [] { InstallCacheFilter(neug::DataTypeId::kDouble); });
+  Query("LOAD filter_v1");
   Query(
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':'cache_test_filter(r.since)'})");
@@ -306,14 +318,68 @@ TEST_F(CApiTest, GraphReadRebindsReplacedScalarFunctionWithoutGraphDDL) {
                                   &before, &error));
   ASSERT_EQ(before.edges.size(), 1u);
 
-  // An extension can replace a signature without activating any indexes.
-  catalog->dropFunction(name);
-  install(neug::DataTypeId::kDouble);
+  Query("LOAD filter_v2");
   Walk after(root, NEUG_OUTGOING);
   C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
                                   &after, &error));
   EXPECT_TRUE(after.edges.empty());
-  catalog->dropFunction(name);
+}
+
+TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
+  Contacts();
+  auto& extensions = db->impl->extension_manager();
+  extensions.RegisterTestExtension(
+      "filter_v1", [] { InstallCacheFilter(neug::DataTypeId::kInt64); });
+  Query("LOAD filter_v1");
+  auto generation = [&] {
+    neug::SnapshotGuard pin(db->impl->graph_snapshot_store());
+    return pin.get().planning_generation();
+  };
+  const char* query =
+      "MATCH (n:Person) WHERE cache_test_filter(n.age) RETURN count(n)";
+  Query(query);
+  ASSERT_EQ(Integer(Cell()), 2);
+  const auto original = db->impl->graph().metadata();
+  EXPECT_ANY_THROW(original->getCatalog()->dropFunction("cache_test_filter"));
+  const auto version = generation();
+  auto* entry = original->getCatalog()->getFunctionEntry("cache_test_filter");
+  extensions.RegisterTestExtension("retry_filter", [] {
+    InstallCacheFilter(neug::DataTypeId::kDouble);
+    neug::extension::ExtensionAPI::registerExtension(
+        {"retry_filter", "registration before failure"});
+    throw std::runtime_error("injected Init failure");
+  });
+  QueryError(S("LOAD retry_filter"));
+  EXPECT_EQ(generation(), version);
+  ASSERT_EQ(db->impl->graph().metadata(), original);
+  EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
+            entry);
+  EXPECT_FALSE(original->loaded("retry_filter"));
+  EXPECT_FALSE(original->extensions().contains("retry_filter"));
+  Query(query);
+  EXPECT_EQ(Integer(Cell()), 2);
+
+  extensions.RegisterTestExtension("retry_filter", [] {
+    InstallCacheFilter(neug::DataTypeId::kDouble);
+    neug::extension::ExtensionAPI::registerExtension(
+        {"retry_filter", "successful retry"});
+  });
+  Query("LOAD retry_filter");
+  const auto current = db->impl->graph().metadata();
+  ASSERT_NE(current, original);
+  ASSERT_TRUE(current->loaded("retry_filter"));
+  EXPECT_EQ(current->extensions().at("retry_filter").description,
+            "successful retry");
+  EXPECT_NE(current->getCatalog()->getFunctionEntry("cache_test_filter"),
+            entry);
+  EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
+            entry);
+  EXPECT_EQ(generation(), version + 1);
+  Query(query);
+  EXPECT_EQ(Integer(Cell()), 0);
+  Query("LOAD RETRY_FILTER");
+  EXPECT_EQ(db->impl->graph().metadata(), current);
+  EXPECT_EQ(generation(), version + 1);
 }
 
 TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {

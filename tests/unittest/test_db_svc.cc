@@ -38,6 +38,9 @@
 #include "../../src/server/brpc_transport.h"
 #include "bthread/bthread.h"
 #include "neug/common/types/value.h"
+#include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/connection_manager.h"
 #include "neug/main/neug_db.h"
@@ -1337,6 +1340,109 @@ TEST_F(NeugDBServiceTest,
   EXPECT_EQ(ReadPlanningGeneration(db_->graph_snapshot_store()),
             initial_generation + 1);
   connection->Close();
+}
+
+namespace {
+template <int Version>
+void InstallVersionFunction() {
+  auto* catalog = main::MetadataRegistry::getCatalog();
+  const std::string name = "snapshot_version";
+  if (catalog->containsFunction(name, false)) {
+    catalog->dropFunction(name);
+  }
+  function::function_set functions;
+  functions.emplace_back(std::make_unique<function::NeugScalarFunction>(
+      name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kInt64,
+      [](const std::vector<Value>&) {
+        // Resolve extension metadata at execution time as well as the
+        // function pointer bound while the pipeline was built.
+        const auto& info = extension::ExtensionAPI::getLoadedExtensions();
+        return Value::INT64(info.at("snapshot_probe").description ==
+                                    std::to_string(Version)
+                                ? Version
+                                : -1);
+      }));
+  catalog->addFunctionWithSignature(
+      catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
+      std::move(functions));
+  extension::ExtensionAPI::registerExtension(
+      {"snapshot_probe", std::to_string(Version)});
+}
+}  // namespace
+
+TEST_F(NeugDBServiceTest, ConcurrentLoadKeepsPinnedFunctionAndRuntimeCatalog) {
+  auto& extensions = db_->extension_manager();
+  extensions.RegisterTestExtension("probe_v1", InstallVersionFunction<1>);
+  auto registered = std::make_shared<std::promise<void>>();
+  auto ready = registered->get_future();
+  std::promise<void> publish;
+  extensions.RegisterTestExtension(
+      "probe_v2", [registered, resume = publish.get_future().share()] {
+        InstallVersionFunction<2>();
+        registered->set_value();
+        resume.wait_for(std::chrono::seconds(10));
+      });
+  TransportProbe probe;
+  auto service =
+      NeugDBServiceTestPeer::Create(*db_, config_, [&](ITpOperations& runtime) {
+        probe.service = &runtime;
+        return std::make_unique<ProbeTransport>(probe);
+      });
+  service->Start();
+  auto load = [&](const std::string& name) {
+    QueryRequest request;
+    request.query = "LOAD " + name;
+    request.access_mode = AccessMode::kUpdate;
+    return probe.service->ExecuteQuery(request);
+  };
+  ASSERT_TRUE(load("probe_v1"));
+  auto old = probe.service->BeginTransaction(TransactionMode::kReadOnly);
+  ASSERT_TRUE(old);
+  QueryRequest query;
+  query.query = "MATCH (n:person) RETURN snapshot_version(n.id) AS v LIMIT 1";
+  query.access_mode = AccessMode::kRead;
+  auto read_old = [&] {
+    return probe.service->ExecuteInTransaction(old->transaction_id, query);
+  };
+  auto first = read_old();
+  ASSERT_TRUE(first) << first.error().ToString();
+  ASSERT_EQ(first->GetInt64("v"), 1);
+  const auto generation = ReadPlanningGeneration(db_->graph_snapshot_store());
+  auto writer =
+      std::async(std::launch::async, [&] { return load("probe_v2"); });
+  // Stop Init between registering the replacement and returning to LOAD.
+  // Readers must see the complete old catalog during this interval.
+  const auto state = ready.wait_for(std::chrono::seconds(10));
+  auto during = read_old();
+  publish.set_value();
+  if (writer.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+    probe.service->RollbackTransaction(old->transaction_id);
+    FAIL() << "LOAD blocked on a pinned read transaction";
+  }
+  auto replaced = writer.get();
+  ASSERT_EQ(state, std::future_status::ready);
+  ASSERT_TRUE(during) << during.error().ToString();
+  EXPECT_EQ(during->GetInt64("v"), 1);
+
+  ASSERT_TRUE(replaced) << replaced.error().ToString();
+  EXPECT_EQ(ReadPlanningGeneration(db_->graph_snapshot_store()),
+            generation + 1);
+  auto current = probe.service->ExecuteQuery(query);
+  ASSERT_TRUE(current) << current.error().ToString();
+  EXPECT_EQ(current->GetInt64("v"), 2);
+  auto pinned = read_old();
+  ASSERT_TRUE(pinned) << pinned.error().ToString();
+  EXPECT_EQ(pinned->GetInt64("v"), 1);
+  // Force a cache miss on the retired snapshot after publication.
+  query.query = "MATCH (n:person) RETURN snapshot_version(n.id) AS v LIMIT 2";
+  auto late = read_old();
+  ASSERT_TRUE(late) << late.error().ToString();
+  EXPECT_EQ(late->GetInt64("v"), 1);
+  ASSERT_TRUE(probe.service->CommitTransaction(old->transaction_id).ok());
+  auto fresh = probe.service->ExecuteQuery(query);
+  ASSERT_TRUE(fresh) << fresh.error().ToString();
+  EXPECT_EQ(fresh->GetInt64("v"), 2);
+  service->Stop();
 }
 
 TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {

@@ -17,21 +17,15 @@
 
 #include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/main/metadata_scope.h"
 #include "neug/utils/api.h"
 
 namespace neug {
 namespace main {
 
 class NEUG_API MetadataRegistry {
- private:
-  // MetadataManger is a single instance, there will be only one instance of
-  // MetadataManager in the lifetime of the database.
-  static MetadataManager* metadataManager;
-
  public:
   MetadataRegistry() = delete;
-
-  static void registerMetadata(main::MetadataManager* metadataManager);
 
   static MetadataManager* getMetadata();
 

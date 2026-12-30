@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <variant>
 
+#include "neug/compiler/main/metadata_scope.h"
 #include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/common/params_map.h"
 #include "neug/execution/execute/pipeline.h"
@@ -65,33 +66,32 @@ struct CacheKey {
 };
 
 struct CacheValue {
+  // Operators may borrow function pointers. Destroy the plan before releasing
+  // its catalog, even after cache eviction or retirement of the graph.
+  const std::shared_ptr<main::MetadataManager> metadata;
   std::variant<Pipeline, physical::Subgraph> plan;
   ParamsMetaMap params_type;
   neug::MetaDatas result_schema;
   physical::ExecutionFlag flags;
 
-  CacheValue(Pipeline pipeline, ParamsMetaMap params_type,
-             const neug::MetaDatas& result_schema,
+  CacheValue(std::shared_ptr<main::MetadataManager> owner, Pipeline pipeline,
+             ParamsMetaMap params_type, const neug::MetaDatas& result_schema,
              physical::ExecutionFlag flags)
-      : plan(std::move(pipeline)),
+      : metadata(std::move(owner)),
+        plan(std::move(pipeline)),
         params_type(std::move(params_type)),
         result_schema(result_schema),
         flags(flags) {}
 
-  CacheValue(physical::Subgraph projection, ParamsMetaMap params_type)
-      : plan(std::move(projection)), params_type(std::move(params_type)) {}
+  CacheValue(std::shared_ptr<main::MetadataManager> owner,
+             physical::Subgraph projection, ParamsMetaMap params_type)
+      : metadata(std::move(owner)),
+        plan(std::move(projection)),
+        params_type(std::move(params_type)) {}
 };
 
 using PlanCacheMap = std::unordered_map<CacheKey, std::shared_ptr<CacheValue>,
                                         CacheKey::Hash, CacheKey::Equal>;
-
-// Both plan kinds can bind functions. Keep the two independent versions on
-// each cache, not on every key.
-struct PlanCacheGeneration {
-  uint64_t snapshot = 0;
-  uint64_t functions = 0;
-  bool operator==(const PlanCacheGeneration&) const = default;
-};
 
 /**
  * @brief A global query cache to store compiled physical plans for queries for
@@ -106,14 +106,10 @@ class GlobalQueryCache {
   GlobalQueryCache(std::shared_ptr<IGraphPlanner> planner)
       : planner_(planner) {}
 
-  PlanCacheGeneration generation(const GraphStats& stats) const {
-    return {stats.planning_generation(), planner_->functionCatalogVersion()};
-  }
-
   result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
                                           std::string_view text,
                                           PlanKind kind = PlanKind::kQuery) {
-    const auto current = generation(stats);
+    const auto current = stats.planning_generation();
     {
       std::shared_lock<std::shared_mutex> read_lock(mutex_);
       if (current == generation_) {
@@ -131,10 +127,8 @@ class GlobalQueryCache {
     }
 
     std::unique_lock<std::shared_mutex> write_lock(mutex_);
-    // Late compiles must never roll back either generation, even if the
-    // other one advanced while compiling.
-    if (current.snapshot < generation_.snapshot ||
-        current.functions < generation_.functions) {
+    // An older transaction can finish compiling after a new snapshot wins.
+    if (current < generation_) {
       return compiled;
     }
     if (current != generation_) {
@@ -150,14 +144,15 @@ class GlobalQueryCache {
   result<std::shared_ptr<CacheValue>> CompileUncached(
       const GraphStats& stats, const std::string& query,
       PlanKind kind = PlanKind::kQuery) {
+    main::MetadataScope scope(stats.metadata().get());
     if (kind == PlanKind::kGraphRead) {
       auto projection = planner_->compileProjectedGraph(query, stats);
       if (!projection) {
         RETURN_ERROR(projection.error());
       }
       auto params_type = PlanParser::parse_params_type(*projection);
-      return std::make_shared<CacheValue>(std::move(*projection),
-                                          std::move(params_type));
+      return std::make_shared<CacheValue>(
+          stats.metadata(), std::move(*projection), std::move(params_type));
     }
     const auto& schema = stats.schema();
     GS_AUTO(plan_result, planner_->compilePlan(query, &schema, stats));
@@ -176,14 +171,14 @@ class GlobalQueryCache {
 
     auto params_type =
         execution::PlanParser::parse_params_type(plan_result.first);
-    return std::make_shared<CacheValue>(std::move(pipeline_result),
-                                        std::move(params_type), sch,
-                                        plan_result.first.flag());
+    return std::make_shared<CacheValue>(
+        stats.metadata(), std::move(pipeline_result), std::move(params_type),
+        sch, plan_result.first.flag());
   }
 
  private:
   std::shared_ptr<IGraphPlanner> planner_;
-  PlanCacheGeneration generation_;
+  uint64_t generation_ = 0;
   PlanCacheMap cache_;
   mutable std::shared_mutex mutex_;
 };
@@ -199,7 +194,7 @@ class LocalQueryCache {
   result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
                                           std::string_view text,
                                           PlanKind kind = PlanKind::kQuery) {
-    const auto current = global_cache_->generation(stats);
+    const auto current = stats.planning_generation();
     // An ExecutionSlot is leased exclusively.
     if (current != generation_) {
       cache_.clear();
@@ -223,7 +218,7 @@ class LocalQueryCache {
 
  private:
   std::shared_ptr<GlobalQueryCache> global_cache_;
-  PlanCacheGeneration generation_;
+  uint64_t generation_ = 0;
   PlanCacheMap cache_;
 };
 }  // namespace execution

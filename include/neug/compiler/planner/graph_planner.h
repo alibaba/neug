@@ -92,9 +92,6 @@ class IGraphPlanner {
       const std::string& query, const Schema* schema,
       const GraphStats& stats) = 0;
 
-  // Function bindings can change independently of the pinned graph snapshot.
-  virtual uint64_t functionCatalogVersion() const { return 0; }
-
   // Compile a named projection against the same pinned snapshot as the cache
   // lookup. Planners without graph traversal support can still handle Cypher.
   virtual result<physical::Subgraph> compileProjectedGraph(

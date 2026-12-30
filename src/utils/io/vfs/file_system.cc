@@ -54,9 +54,20 @@ FileSystemRegistry::FileSystemRegistry() {
   });
 }
 
+std::shared_ptr<FileSystemRegistry> FileSystemRegistry::fork() {
+  std::shared_lock lock(mtx);
+  auto copy = std::make_shared<FileSystemRegistry>();
+  copy->factories_ = factories_;
+  return copy;
+}
+
 bool FileSystemRegistry::Register(const std::string& protocol,
                                   FileSystemFactory factory) {
   std::unique_lock<std::shared_mutex> lck(mtx);
+  if (sealed_) {
+    THROW_INVALID_ARGUMENT_EXCEPTION(
+        "Register file systems during extension initialization");
+  }
   return factories_.try_emplace(protocol, std::move(factory)).second;
 }
 
