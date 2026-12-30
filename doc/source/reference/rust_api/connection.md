@@ -72,4 +72,4 @@ fn main() -> Result<()> {
 
 Use `projected_graph_names` to list namespaces and `projected_graph_info` to inspect a namespace's labels and predicates. Dropping the namespace removes its definition and retains the underlying data. For named projection operations, keep one database active in the process because opening another can replace the catalog used by those operations.
 
-See the [Cypher namespace guide](../../cypher_manual/namespace.md) for supported queries and predicate syntax.
+See the [Cypher namespace guide](../../cypher_manual/namespace.md) for supported queries and predicate syntax. To [visit nodes and edges in Rust](graph_read.md), call `conn.graph("selected_people").read(...)` before dropping the projection.

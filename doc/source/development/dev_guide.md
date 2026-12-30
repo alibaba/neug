@@ -93,11 +93,8 @@ sudo dnf -y install git python3 python3-pip cmake gcc-c++ make
 
 With the environment ready, you can proceed to build NeuG with Python and use Python client.
 
-**Build model**: NeuG uses a single root build tree at `<repo>/build/`. The
-core engine is compiled once into a shared library `libneug.{dylib,so}`, and
-each language binding (currently Python; future Node/Rust) builds its own `.so`
-that dynamically links against the same core library. There is no separate
-per-binding build of the core.
+NeuG builds the core engine once in `<repo>/build/`. The Python extension
+links dynamically against `libneug.{dylib,so}` in that tree.
 
 NeuG-specific version, protocol, allocator and test definitions are scoped to
 the core and its consumers, rather than bundled third-party libraries. Changing
@@ -239,6 +236,10 @@ Use Python 3, CMake, and a native toolchain. Use GCC and binutils on Linux, Xcod
 ```sh
 python3 scripts/package_c_api.py verify /path/to/package.tar.gz
 ```
+
+#### Rust binding development
+
+For building the Rust bindings against a local NeuG build, follow the [crate development instructions](https://github.com/neug-ai/neug-rust#development). For application installation and usage, see the [Rust API guide](../reference/rust_api/index.md).
 
 #### Debugging
 
