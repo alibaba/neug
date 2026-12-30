@@ -61,7 +61,7 @@ struct ExtraTypeInfo {
   ExtraTypeInfo& operator=(const ExtraTypeInfo& other);
 
  public:
-  bool Equals(ExtraTypeInfo* other_p) const;
+  bool Equals(const ExtraTypeInfo* other_p) const;
 
   template <class TARGET>
   TARGET& Cast() {
@@ -75,7 +75,7 @@ struct ExtraTypeInfo {
   }
 
  protected:
-  virtual bool EqualsInternal(ExtraTypeInfo* other_p) const;
+  virtual bool EqualsInternal(const ExtraTypeInfo* other_p) const;
 };
 
 struct StructTypeInfo : public ExtraTypeInfo {
@@ -93,7 +93,7 @@ struct StructTypeInfo : public ExtraTypeInfo {
 
  protected:
   StructTypeInfo();
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 
  private:
   void buildFieldNameIndex();
@@ -105,7 +105,7 @@ struct NEUG_API ListTypeInfo : public ExtraTypeInfo {
 
  protected:
   ListTypeInfo(ExtraTypeInfoType info_type, DataType child_type_p);
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 };
 
 struct ArrayTypeInfo : public ListTypeInfo {
@@ -113,7 +113,7 @@ struct ArrayTypeInfo : public ListTypeInfo {
   explicit ArrayTypeInfo(DataType child_type_p, uint64_t num_elements_p);
 
  protected:
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 };
 
 struct MapTypeInfo : public ExtraTypeInfo {
@@ -122,7 +122,7 @@ struct MapTypeInfo : public ExtraTypeInfo {
   explicit MapTypeInfo(DataType key_type_p, DataType value_type_p);
 
  protected:
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 };
 
 struct StringTypeInfo : public ExtraTypeInfo {
@@ -132,7 +132,7 @@ struct StringTypeInfo : public ExtraTypeInfo {
         max_length(length) {}
 
  protected:
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 };
 
 struct NEUG_API GNodeTypeInfo : public StructTypeInfo {
@@ -141,13 +141,13 @@ struct NEUG_API GNodeTypeInfo : public StructTypeInfo {
                          std::shared_ptr<gopt::GNodeType> node_type_p);
   ~GNodeTypeInfo() override;
 
-  gopt::GNodeType* getNodeType() const { return node_type.get(); }
-  const std::shared_ptr<gopt::GNodeType>& getNodeTypeSPtr() const {
+  const gopt::GNodeType* getNodeType() const { return node_type.get(); }
+  std::shared_ptr<const gopt::GNodeType> getNodeTypeSPtr() const {
     return node_type;
   }
 
  protected:
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 
  private:
   std::shared_ptr<gopt::GNodeType> node_type;
@@ -159,13 +159,13 @@ struct GRelTypeInfo : public StructTypeInfo {
                         std::shared_ptr<gopt::GRelType> rel_type_p);
   ~GRelTypeInfo() override;
 
-  gopt::GRelType* getRelType() const { return rel_type.get(); }
-  const std::shared_ptr<gopt::GRelType>& getRelTypeSPtr() const {
+  const gopt::GRelType* getRelType() const { return rel_type.get(); }
+  std::shared_ptr<const gopt::GRelType> getRelTypeSPtr() const {
     return rel_type;
   }
 
  protected:
-  bool EqualsInternal(ExtraTypeInfo* other_p) const override;
+  bool EqualsInternal(const ExtraTypeInfo* other_p) const override;
 
  private:
   std::shared_ptr<gopt::GRelType> rel_type;

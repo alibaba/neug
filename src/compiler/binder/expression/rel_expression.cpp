@@ -97,8 +97,8 @@ std::vector<common::ExtendDirection> RelExpression::getExtendDirections()
 void RelExpression::setEntries(std::vector<SchemaEntry*> entries_) {
   entries = std::move(entries_);
   auto extraTypeInfo = getDataType().getExtraTypeInfoRef();
-  auto relTypeInfo = dynamic_cast<common::GRelTypeInfo*>(extraTypeInfo);
-  if (!relTypeInfo) {
+  auto relTypeInfo = dynamic_cast<const common::GRelTypeInfo*>(extraTypeInfo);
+  if (!relTypeInfo || !relTypeInfo->getRelType()) {
     return;
   }
   // update rel labels using new entries
@@ -106,10 +106,10 @@ void RelExpression::setEntries(std::vector<SchemaEntry*> entries_) {
   for (auto& entry : entries) {
     relEntries.emplace_back(dynamic_cast<EdgeSchema*>(entry));
   }
-  auto relType = relTypeInfo->getRelType();
-  if (relType) {
-    relType->setRelTables(std::move(relEntries));
-  }
+  // Other expressions can still reference the previous type.
+  setExtraTypeInfo(std::make_shared<common::GRelTypeInfo>(
+      relTypeInfo->field_names, relTypeInfo->child_types,
+      std::make_shared<gopt::GRelType>(relEntries)));
 }
 
 }  // namespace binder

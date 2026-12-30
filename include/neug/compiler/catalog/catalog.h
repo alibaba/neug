@@ -142,7 +142,7 @@ class NEUG_API Catalog {
   void addRule(
       std::string name,
       std::function<std::unique_ptr<optimizer::LogicalRule>()> ruleFactory);
-  std::vector<RuleCatalogEntry*> getRuleEntries() const;
+  std::vector<const RuleCatalogEntry*> getRuleEntries() const;
 
   // Add function with name.
   void addFunction(CatalogEntryType entryType, std::string name,

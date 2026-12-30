@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
+#include "neug/common/extra_type_info.h"
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/neug_scalar_function.h"
@@ -337,6 +338,76 @@ TEST_F(CApiTest, GraphReadRebindsReplacedScalarFunctionWithoutGraphDDL) {
   C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
                                   &after, &error));
   EXPECT_TRUE(after.edges.empty());
+}
+
+static_assert(std::is_same_v<decltype(std::declval<const neug::DataType&>()
+                                          .getExtraTypeInfoRef()),
+                             const neug::ExtraTypeInfo*>);
+static_assert(std::is_same_v<decltype(std::declval<const neug::DataType&>()
+                                          .getExtraTypeInfoSPtr()),
+                             std::shared_ptr<const neug::ExtraTypeInfo>>);
+static_assert(
+    std::is_same_v<decltype(std::declval<const neug::catalog::Catalog&>()
+                                .getRuleEntries())::value_type,
+                   const neug::catalog::RuleCatalogEntry*>);
+
+TEST_F(CApiTest, FailedLoadCannotMutateAnExistingNestedType) {
+  auto& extensions = db->impl->extension_manager();
+  auto retained = std::make_shared<neug::ListTypeInfo>(neug::DataType::INT64);
+  extensions.RegisterTestExtension("install_nested", [retained] {
+    auto list = neug::DataType(neug::DataTypeId::kList, retained);
+    auto* catalog = neug::main::MetadataRegistry::getCatalog();
+    auto nested = neug::DataType::List(list);
+    catalog->createType("nested", nested);
+    neug::function::function_set functions;
+    auto filter = std::make_unique<neug::function::NeugScalarFunction>(
+        "nested_filter", std::vector<neug::DataTypeId>{neug::DataType::LIST},
+        neug::DataType::BOOLEAN, [](const std::vector<neug::Value>&) {
+          return neug::Value::BOOLEAN(true);
+        });
+    filter->parameterTypes.front() = nested;
+    functions.push_back(std::move(filter));
+    catalog->addFunctionWithSignature(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, "nested_filter",
+        std::move(functions));
+  });
+  Query("LOAD install_nested");
+  const auto expected =
+      neug::DataType::List(neug::DataType::List(neug::DataType::INT64));
+  auto generation = [&] {
+    neug::SnapshotGuard pin(db->impl->graph_snapshot_store());
+    return pin.get().planning_generation();
+  };
+  const auto before_generation = generation();
+  const auto original = std::dynamic_pointer_cast<neug::main::MetadataManager>(
+      db->impl->graph().extensions());
+  ASSERT_NE(original, nullptr);
+  auto before = original->getCatalog()->getType("nested");
+  ASSERT_EQ(before, expected);
+
+  extensions.RegisterTestExtension("fail_nested", [retained, expected] {
+    // Even the original author may have retained a writable child pointer.
+    // Mutate it during a later Init and also replace the local lookup result.
+    auto* catalog = neug::main::MetadataRegistry::getCatalog();
+    auto local = catalog->getType("nested");
+    retained->child_type = neug::DataType::DOUBLE;
+    local.setExtraTypeInfo(std::make_shared<neug::ListTypeInfo>(
+        neug::DataType::List(neug::DataType::DOUBLE)));
+    EXPECT_NE(local, expected);
+    EXPECT_EQ(catalog->getType("nested"), expected);
+    throw std::runtime_error("injected failure after editing nested type");
+  });
+  QueryError(S("LOAD fail_nested"));
+  EXPECT_EQ(retained->child_type.id(), neug::DataTypeId::kDouble);
+  EXPECT_EQ(before, expected);
+  EXPECT_EQ(original->getCatalog()->getType("nested"), expected);
+  const auto* entry = original->getCatalog()
+                          ->getFunctionEntry("nested_filter")
+                          ->constPtrCast<neug::catalog::FunctionCatalogEntry>();
+  EXPECT_EQ(entry->getFunctionSet().front()->parameterTypes.front(), expected);
+  EXPECT_EQ(db->impl->graph().extensions(), original);
+  EXPECT_EQ(generation(), before_generation);
+  EXPECT_FALSE(original->loaded("fail_nested"));
 }
 
 TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {

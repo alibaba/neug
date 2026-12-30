@@ -24,6 +24,7 @@
 
 #include <limits>
 
+#include "neug/common/extra_type_info.h"
 #include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
 #include "neug/compiler/catalog/catalog_entry/rule_catalog_entry.h"
 #include "neug/compiler/catalog/catalog_entry/type_catalog_entry.h"
@@ -36,6 +37,7 @@
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/function_collection.h"
 #include "neug/compiler/function/scalar_function.h"
+#include "neug/compiler/gopt/g_graph_type.h"
 #include "neug/compiler/main/option_config.h"
 #include "neug/utils/exception/exception.h"
 
@@ -307,13 +309,72 @@ std::vector<EdgeSchema*> Catalog::getRelGroupEntry(
   return result;
 }
 
+// The registering extension may keep writable aliases to any part of the
+// input. Detach once on registration so lookups and forks can share the tree.
+static DataType copyRegisteredType(const DataType& type) {
+  const auto* info = type.getExtraTypeInfo();
+  if (!info) {
+    return type;
+  }
+  switch (info->type) {
+  case ExtraTypeInfoType::INVALID_TYPE_INFO:
+  case ExtraTypeInfoType::GENERIC_TYPE_INFO:
+    return DataType(type.id(), std::make_shared<ExtraTypeInfo>(info->type));
+  case ExtraTypeInfoType::STRING_TYPE_INFO:
+    return DataType::Varchar(info->Cast<StringTypeInfo>().max_length);
+  case ExtraTypeInfoType::LIST_TYPE_INFO:
+    return DataType::List(
+        copyRegisteredType(info->Cast<ListTypeInfo>().child_type));
+  case ExtraTypeInfoType::ARRAY_TYPE_INFO: {
+    const auto& array = info->Cast<ArrayTypeInfo>();
+    return DataType::Array(copyRegisteredType(array.child_type),
+                           array.num_elements);
+  }
+  case ExtraTypeInfoType::MAP_TYPE_INFO: {
+    const auto& map = info->Cast<MapTypeInfo>();
+    return DataType::Map(copyRegisteredType(map.key_type),
+                         copyRegisteredType(map.value_type));
+  }
+  case ExtraTypeInfoType::GNODE_TYPE_INFO:
+  case ExtraTypeInfoType::GREL_TYPE_INFO:
+  case ExtraTypeInfoType::STRUCT_TYPE_INFO: {
+    const auto& fields = info->Cast<StructTypeInfo>();
+    std::vector<DataType> children;
+    children.reserve(fields.child_types.size());
+    for (const auto& child : fields.child_types) {
+      children.emplace_back(copyRegisteredType(child));
+    }
+    if (info->type == ExtraTypeInfoType::GNODE_TYPE_INFO) {
+      auto* node = info->Cast<GNodeTypeInfo>().getNodeType();
+      return DataType(
+          type.id(),
+          std::make_shared<GNodeTypeInfo>(
+              fields.field_names, std::move(children),
+              node ? std::make_shared<gopt::GNodeType>(*node) : nullptr));
+    }
+    if (info->type == ExtraTypeInfoType::GREL_TYPE_INFO) {
+      auto* rel = info->Cast<GRelTypeInfo>().getRelType();
+      return DataType(
+          type.id(),
+          std::make_shared<GRelTypeInfo>(
+              fields.field_names, std::move(children),
+              rel ? std::make_shared<gopt::GRelType>(*rel) : nullptr));
+    }
+    return DataType(type.id(), std::make_shared<StructTypeInfo>(
+                                   fields.field_names, std::move(children)));
+  }
+  default:
+    THROW_CATALOG_EXCEPTION("Cannot register unsupported type metadata");
+  }
+}
+
 void Catalog::createType(std::string name, DataType type) {
   checkRegistrationAllowed();
   if (types->containsEntry(name)) {
     return;
   }
-  auto entry =
-      std::make_unique<TypeCatalogEntry>(std::move(name), std::move(type));
+  auto entry = std::make_unique<TypeCatalogEntry>(std::move(name),
+                                                  copyRegisteredType(type));
   types->createEntry(std::move(entry));
 }
 
@@ -379,6 +440,14 @@ void Catalog::addFunction(CatalogEntryType entryType, std::string name,
   if (catalogSet->containsEntry(name)) {
     THROW_CATALOG_EXCEPTION(stringFormat("function {} already exists.", name));
   }
+  // Function parameters may share the same caller-owned metadata as types.
+  for (auto& function : functionSet) {
+    for (auto& parameter : function->parameterTypes) {
+      if (parameter.getExtraTypeInfo()) {
+        parameter = copyRegisteredType(parameter);
+      }
+    }
+  }
   catalogSet->createEntry(std::make_unique<FunctionCatalogEntry>(
       entryType, std::move(name), std::move(functionSet)));
 }
@@ -430,10 +499,10 @@ void Catalog::addRule(std::string name,
       std::move(name), std::move(ruleFactory)));
 }
 
-std::vector<RuleCatalogEntry*> Catalog::getRuleEntries() const {
-  std::vector<RuleCatalogEntry*> result;
+std::vector<const RuleCatalogEntry*> Catalog::getRuleEntries() const {
+  std::vector<const RuleCatalogEntry*> result;
   for (auto& [_, entry] : rules->getEntries()) {
-    result.push_back(entry->ptrCast<RuleCatalogEntry>());
+    result.push_back(entry->constPtrCast<RuleCatalogEntry>());
   }
   return result;
 }

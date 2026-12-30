@@ -196,7 +196,7 @@ std::unique_ptr<::common::IrDataType> GPhysicalTypeConverter::convertListType(
   return result;
 }
 
-GNodeType* convertGNodeType(const neug::DataType& type) {
+const GNodeType* convertGNodeType(const neug::DataType& type) {
   auto extraTypeInfo = type.getExtraTypeInfo();
   if (!extraTypeInfo) {
     return nullptr;
@@ -209,7 +209,7 @@ GNodeType* convertGNodeType(const neug::DataType& type) {
   return nodeTypeInfo->getNodeType();
 }
 
-GRelType* convertGRelType(const neug::DataType& type) {
+const GRelType* convertGRelType(const neug::DataType& type) {
   auto extraTypeInfo = type.getExtraTypeInfo();
   if (!extraTypeInfo) {
     return nullptr;

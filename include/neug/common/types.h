@@ -148,8 +148,10 @@ struct NEUG_API DataType {
   const ExtraTypeInfo* getExtraTypeInfo() const {
     return type_info_ ? type_info_.get() : nullptr;
   }
-  ExtraTypeInfo* getExtraTypeInfoRef() const {
-    return type_info_ ? type_info_.get() : nullptr;
+  // A DataType copy shares its metadata, including nested field types.
+  // Replace metadata on the local value instead of editing it through a copy.
+  const ExtraTypeInfo* getExtraTypeInfoRef() const {
+    return getExtraTypeInfo();
   }
   bool isInternalType() const { return true; }  // all engine types are internal
 
@@ -184,7 +186,7 @@ struct NEUG_API DataType {
 
  private:
   DataTypeId id_;
-  std::shared_ptr<ExtraTypeInfo> type_info_;
+  std::shared_ptr<const ExtraTypeInfo> type_info_;
 
  public:
   static constexpr const DataTypeId SQLNULL = DataTypeId::kNull;
@@ -214,7 +216,7 @@ struct NEUG_API DataType {
   static constexpr const DataTypeId PATH = DataTypeId::kPath;
   static constexpr const DataTypeId EMPTY = DataTypeId::kEmpty;
 
-  std::shared_ptr<ExtraTypeInfo> getExtraTypeInfoSPtr() const {
+  std::shared_ptr<const ExtraTypeInfo> getExtraTypeInfoSPtr() const {
     return type_info_;
   }
 };
