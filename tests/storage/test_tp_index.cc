@@ -144,7 +144,8 @@ struct IndexCallbacks {
   int clones = 0;
   int rebinds = 0;
   int destroyed = 0;
-  bool fail_rebind = false;
+  enum class RebindFailure { kNone, kThrow, kReturnStatus };
+  RebindFailure rebind_failure = RebindFailure::kNone;
 };
 
 class ScopedIndex final : public ExampleIndex {
@@ -159,8 +160,12 @@ class ScopedIndex final : public ExampleIndex {
   Status Rebind(const IndexBindContext& context) override {
     EXPECT_EQ(ExtensionScope::current(), calls_->owner.lock().get());
     ++calls_->rebinds;
-    if (calls_->fail_rebind) {
+    if (calls_->rebind_failure == IndexCallbacks::RebindFailure::kThrow) {
       throw std::runtime_error("injected extension rebind failure");
+    }
+    if (calls_->rebind_failure ==
+        IndexCallbacks::RebindFailure::kReturnStatus) {
+      return Status::RuntimeError("injected rebind status");
     }
     return ExampleIndex::Rebind(context);
   }
@@ -765,7 +770,7 @@ TEST_F(TPIndexTest, CloneUsesSourceExtensionsAndRestoresCaller) {
     EXPECT_EQ(calls->rebinds, 2);
     txn.Abort();
   }
-  calls->fail_rebind = true;
+  calls->rebind_failure = IndexCallbacks::RebindFailure::kThrow;
   EXPECT_THROW(snapshot_store_->CurrentSnapshot().Clone(), std::runtime_error);
   EXPECT_EQ(ExtensionScope::current(), &other);
   EXPECT_EQ(calls->clones, 2);
@@ -775,7 +780,7 @@ TEST_F(TPIndexTest, CloneUsesSourceExtensionsAndRestoresCaller) {
 TEST_F(TPIndexTest, PrivateGraphPinsCandidateEvenWhenActivationThrows) {
   ASSERT_NO_FATAL_FAILURE(PreparePendingIndex());
   auto calls = std::make_shared<IndexCallbacks>();
-  calls->fail_rebind = true;
+  calls->rebind_failure = IndexCallbacks::RebindFailure::kThrow;
   auto txn = NewSnapshotCowWriteTransaction();
   EXPECT_THROW(txn.OpenStorage().ActivateExtensions(IndexCandidate(calls)),
                std::runtime_error);
@@ -785,6 +790,35 @@ TEST_F(TPIndexTest, PrivateGraphPinsCandidateEvenWhenActivationThrows) {
   EXPECT_EQ(GetIndexByName("idx_person_age"), nullptr);
   txn.Abort();
   EXPECT_TRUE(calls->owner.expired());
+}
+
+TEST_F(TPIndexTest, RebindErrorPreservesPendingIndexForRetry) {
+  ASSERT_NO_FATAL_FAILURE(PreparePendingIndex());
+  auto calls = std::make_shared<IndexCallbacks>();
+  calls->rebind_failure = IndexCallbacks::RebindFailure::kReturnStatus;
+  {
+    auto txn = NewSnapshotCowWriteTransaction();
+    auto result = txn.OpenStorage().ActivateExtensions(IndexCandidate(calls));
+    // A failed Status must not convert to a successful activation count of 0.
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().error_code(), StatusCode::ERR_QUERY_EXECUTION);
+    EXPECT_EQ(result.error().error_message(), "injected rebind status");
+    txn.Abort();
+  }
+  EXPECT_TRUE(calls->owner.expired());
+  EXPECT_TRUE(wal_writer_.records.empty());
+  EXPECT_EQ(snapshot_store_->CurrentSnapshot().extensions(), nullptr);
+  EXPECT_TRUE(snapshot_store_->CurrentSnapshot().HasPendingIndexes());
+  EXPECT_EQ(GetIndexByName("idx_person_age"), nullptr);
+
+  calls->rebind_failure = IndexCallbacks::RebindFailure::kNone;
+  auto retry = NewSnapshotCowWriteTransaction();
+  auto result = retry.OpenStorage().ActivateExtensions(IndexCandidate(calls));
+  ASSERT_TRUE(result) << result.error().ToString();
+  EXPECT_EQ(*result, 1u);
+  ASSERT_TRUE(retry.Commit());
+  EXPECT_NE(GetIndexByName("idx_person_age"), nullptr);
+  EXPECT_FALSE(snapshot_store_->CurrentSnapshot().HasPendingIndexes());
 }
 
 TEST_F(TPIndexTest, FailedWalAppendDestroysIndexBeforeCandidate) {
