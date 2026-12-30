@@ -406,7 +406,6 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
     if (!loaded) {
       return loaded.error();
     }
-    ExtensionScope scope(loaded->get());
     auto storage = txn.OpenStorage();
     auto activated = storage.ActivateExtensions(*loaded);
     return activated ? Status::OK() : activated.error();

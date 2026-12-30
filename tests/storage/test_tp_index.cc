@@ -24,9 +24,11 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "neug/common/columns/value_columns.h"
+#include "neug/common/extension_state.h"
 #include "neug/common/types/data_chunk.h"
 #include "neug/common/types/value.h"
 #include "neug/compiler/planner/graph_planner.h"
@@ -135,6 +137,53 @@ class StubPlanner : public IGraphPlanner {
   QueryAnalysis analyzeQuery(const std::string&) const override { return {}; }
 };
 
+// A weak observer cannot extend the lifetime it checks. The extension owns
+// the module factory just as it would own the dynamic library in production.
+struct IndexCallbacks {
+  std::weak_ptr<ExtensionState> owner;
+  int clones = 0;
+  int rebinds = 0;
+  int destroyed = 0;
+  bool fail_rebind = false;
+};
+
+class ScopedIndex final : public ExampleIndex {
+ public:
+  explicit ScopedIndex(std::shared_ptr<IndexCallbacks> calls)
+      : calls_(std::move(calls)) {}
+  ~ScopedIndex() override {
+    EXPECT_FALSE(calls_->owner.expired());
+    ++calls_->destroyed;
+  }
+
+  Status Rebind(const IndexBindContext& context) override {
+    EXPECT_EQ(ExtensionScope::current(), calls_->owner.lock().get());
+    ++calls_->rebinds;
+    if (calls_->fail_rebind) {
+      throw std::runtime_error("injected extension rebind failure");
+    }
+    return ExampleIndex::Rebind(context);
+  }
+
+ protected:
+  std::unique_ptr<ExampleIndex> CreateClone() const override {
+    EXPECT_EQ(ExtensionScope::current(), calls_->owner.lock().get());
+    ++calls_->clones;
+    return std::make_unique<ScopedIndex>(calls_);
+  }
+
+ private:
+  std::shared_ptr<IndexCallbacks> calls_;
+};
+
+class IndexExtensions final : public ExtensionState {
+ public:
+  ModuleFactory& modules() const override { return *factory_; }
+
+ private:
+  std::shared_ptr<ModuleFactory> factory_ = ModuleFactory::builtins();
+};
+
 class TPIndexTest : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -220,6 +269,29 @@ class TPIndexTest : public ::testing::Test {
                                   .AddPrimaryKeyName("id")
                                   .Build());
     ASSERT_TRUE(status.ok()) << status.ToString();
+  }
+
+  void PreparePendingIndex() {
+    ASSERT_NO_FATAL_FAILURE(CreatePersonTableAP());
+    view_->Rebuild(*graph_);
+    auto meta = PersonAgeIndexMeta(*ap_);
+    meta->type = "scoped";
+    auto created = CreateStorageIndex(*graph_, *view_, 0, std::move(meta), {},
+                                      /*required=*/false);
+    ASSERT_TRUE(created) << created.error().ToString();
+    ASSERT_TRUE(std::holds_alternative<PendingIndex*>(*created));
+    StartSnapshotStore();
+  }
+
+  std::shared_ptr<ExtensionState> IndexCandidate(
+      const std::shared_ptr<IndexCallbacks>& calls) {
+    auto state = std::make_shared<IndexExtensions>();
+    calls->owner = state;
+    state->modules().Register("scoped_index", [calls] {
+      return std::make_unique<ScopedIndex>(calls);
+    });
+    state->modules().seal();
+    return state;
   }
 
   void CreateReplacementTableAP() {
@@ -669,6 +741,70 @@ TEST_F(TPIndexTest, UncertainWalFailureMustFailStop) {
   EXPECT_DEATH_IF_SUPPORTED(txn.Commit(),
                             "TP WAL append failed after commit append began: "
                             "injected WAL append failure");
+}
+
+TEST_F(TPIndexTest, CloneUsesSourceExtensionsAndRestoresCaller) {
+  ASSERT_NO_FATAL_FAILURE(PreparePendingIndex());
+  auto calls = std::make_shared<IndexCallbacks>();
+  {
+    auto txn = NewSnapshotCowWriteTransaction();
+    auto result = txn.OpenStorage().ActivateExtensions(IndexCandidate(calls));
+    ASSERT_TRUE(result) << result.error().ToString();
+    ASSERT_EQ(*result, 1u);
+    ASSERT_TRUE(txn.Commit());
+  }
+  ASSERT_EQ(calls->rebinds, 1);
+  ASSERT_EQ(snapshot_store_->CurrentSnapshot().extensions(),
+            calls->owner.lock());
+  IndexExtensions other;
+  ExtensionScope caller(&other);
+  {
+    auto txn = NewSnapshotCowWriteTransaction();
+    EXPECT_EQ(ExtensionScope::current(), &other);
+    EXPECT_EQ(calls->clones, 1);
+    EXPECT_EQ(calls->rebinds, 2);
+    txn.Abort();
+  }
+  calls->fail_rebind = true;
+  EXPECT_THROW(snapshot_store_->CurrentSnapshot().Clone(), std::runtime_error);
+  EXPECT_EQ(ExtensionScope::current(), &other);
+  EXPECT_EQ(calls->clones, 2);
+  EXPECT_EQ(calls->rebinds, 3);
+}
+
+TEST_F(TPIndexTest, PrivateGraphPinsCandidateEvenWhenActivationThrows) {
+  ASSERT_NO_FATAL_FAILURE(PreparePendingIndex());
+  auto calls = std::make_shared<IndexCallbacks>();
+  calls->fail_rebind = true;
+  auto txn = NewSnapshotCowWriteTransaction();
+  EXPECT_THROW(txn.OpenStorage().ActivateExtensions(IndexCandidate(calls)),
+               std::runtime_error);
+  EXPECT_EQ(calls->destroyed, 1);
+  EXPECT_FALSE(calls->owner.expired());
+  EXPECT_EQ(snapshot_store_->CurrentSnapshot().extensions(), nullptr);
+  EXPECT_EQ(GetIndexByName("idx_person_age"), nullptr);
+  txn.Abort();
+  EXPECT_TRUE(calls->owner.expired());
+}
+
+TEST_F(TPIndexTest, FailedWalAppendDestroysIndexBeforeCandidate) {
+  ASSERT_NO_FATAL_FAILURE(PreparePendingIndex());
+  auto calls = std::make_shared<IndexCallbacks>();
+  auto txn = NewSnapshotCowWriteTransaction();
+  auto result = txn.OpenStorage().ActivateExtensions(IndexCandidate(calls));
+  ASSERT_TRUE(result) << result.error().ToString();
+  ASSERT_EQ(*result, 1u);
+  EXPECT_FALSE(calls->owner.expired());
+  EXPECT_EQ(calls->destroyed, 0);
+  EXPECT_EQ(txn.view().extensions(), calls->owner.lock());
+  EXPECT_EQ(snapshot_store_->CurrentSnapshot().extensions(), nullptr);
+  EXPECT_EQ(GetIndexByName("idx_person_age"), nullptr);
+  wal_writer_.failure = CapturingWalWriter::Failure::kPreWrite;
+  EXPECT_FALSE(txn.Commit());
+  EXPECT_EQ(calls->destroyed, 1);
+  EXPECT_TRUE(calls->owner.expired());
+  EXPECT_EQ(snapshot_store_->CurrentSnapshot().extensions(), nullptr);
+  EXPECT_EQ(GetIndexByName("idx_person_age"), nullptr);
 }
 
 TEST_F(TPIndexTest, ActivateIndexesWithoutPendingIndexIsNoOp) {

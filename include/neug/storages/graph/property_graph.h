@@ -701,6 +701,7 @@ class NEUG_API PropertyGraph {
   void erase_edge_table(uint32_t index);
 
   std::shared_ptr<Checkpoint> ckp_;
+  // Keep this before index_manager_: plugin destructors need their library.
   std::shared_ptr<ExtensionState> extensions_;
   Schema schema_;
   std::vector<std::shared_ptr<std::mutex>> v_mutex_;
