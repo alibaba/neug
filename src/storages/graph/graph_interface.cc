@@ -519,7 +519,7 @@ result<size_t> ActivateStorageIndexes(
     IndexPlanningChangedCallback on_planning_changed) {
   auto activated = graph.ActivateIndexes();
   if (!activated) {
-    return activated.error();
+    RETURN_ERROR(activated.error());
   }
   if (activated.value() == 0) {
     return size_t{0};

@@ -451,7 +451,8 @@ static result<bool> ReplayPendingMutations(
   const auto& meta = index.GetMeta();
   if (IsHNSWIndex(meta)) {
     if (!vector_column || meta.schema.columns.size() != 1) {
-      return Status::InternalError("Invalid VecColumn for pending HNSW index");
+      RETURN_ERROR(
+          Status::InternalError("Invalid VecColumn for pending HNSW index"));
     }
     // WAL has already restored the column and its final VID-to-slot mapping.
     // Historical upserts would repeatedly append the same final slot.
@@ -474,13 +475,13 @@ static result<bool> ReplayPendingMutations(
     }
     for (const auto& [vid, deleted] : affected) {
       if (deleted) {
-        RETURN_IF_NOT_OK(index.Delete(vid));
+        RETURN_STATUS_ERROR_IF_NOT_OK(index.Delete(vid));
         continue;
       }
       if (vector_column->get_offset_accessor()->GetIndexIDByVID(vid) ==
           INVALID_INDEX_ID)
         continue;
-      RETURN_IF_NOT_OK(
+      RETURN_STATUS_ERROR_IF_NOT_OK(
           index.Upsert(vid, IndexValue{0, vector_column->get_any(vid)}));
     }
     return !affected.empty();
@@ -492,7 +493,7 @@ static result<bool> ReplayPendingMutations(
     }
     if (mutation.type ==
         StorageIndexManager::PendingIndexMutation::Type::kDelete) {
-      RETURN_IF_NOT_OK(index.Delete(mutation.vid));
+      RETURN_STATUS_ERROR_IF_NOT_OK(index.Delete(mutation.vid));
       replayed = true;
       continue;
     }
@@ -515,14 +516,14 @@ static result<bool> ReplayPendingMutations(
                        << "'";
         }
       }
-      RETURN_IF_NOT_OK(index.Upsert(mutation.vid, values));
+      RETURN_STATUS_ERROR_IF_NOT_OK(index.Upsert(mutation.vid, values));
       replayed = true;
       continue;
     }
     for (const auto& [property_name, value] : mutation.properties) {
       auto column_id = meta.schema.FindProperty(property_name);
       if (column_id) {
-        RETURN_IF_NOT_OK(
+        RETURN_STATUS_ERROR_IF_NOT_OK(
             index.Upsert(mutation.vid, IndexValue{*column_id, value}));
         replayed = true;
       }
@@ -607,24 +608,25 @@ result<size_t> StorageIndexManager::ActivateIndexes(
       continue;
     }
     if (!dynamic_cast<StorageIndex*>(module.get())) {
-      return Status(
+      RETURN_ERROR(Status(
           StatusCode::ERR_SCHEMA_MISMATCH,
-          "Module is not an index type: " + pending.descriptor.module_type);
+          "Module is not an index type: " + pending.descriptor.module_type));
     }
     std::unique_ptr<StorageIndex> index(
         static_cast<StorageIndex*>(module.release()));
     const auto& meta = pending.meta;
     auto label_it = columns.find(meta.schema.label_id);
     if (label_it == columns.end()) {
-      return Status::InternalError("Invalid label for pending index: " + name);
+      RETURN_ERROR(
+          Status::InternalError("Invalid label for pending index: " + name));
     }
     std::vector<const ColumnBase*> bound_columns;
     bound_columns.reserve(meta.schema.columns.size());
     for (const auto& column : meta.schema.columns) {
       auto property_it = label_it->second.find(column.property_name);
       if (property_it == label_it->second.end() || !property_it->second) {
-        return Status::InternalError("Invalid property for pending index: " +
-                                     name);
+        RETURN_ERROR(Status::InternalError(
+            "Invalid property for pending index: " + name));
       }
       bound_columns.push_back(property_it->second);
     }
@@ -634,27 +636,27 @@ result<size_t> StorageIndexManager::ActivateIndexes(
       if (IsHNSWIndex(meta)) {
         auto* vec = dynamic_cast<const VecColumn*>(bound_columns.front());
         if (!vec) {
-          return Status::InternalError("Invalid VecColumn for pending index: " +
-                                       name);
+          RETURN_ERROR(Status::InternalError(
+              "Invalid VecColumn for pending index: " + name));
         }
         accessor = std::make_unique<VecColumnBackedIndexIDAccessor>(
             *vec->get_offset_accessor());
       } else {
         accessor = std::make_unique<DefaultIndexIDAccessor>();
       }
-      RETURN_IF_NOT_OK(
+      RETURN_STATUS_ERROR_IF_NOT_OK(
           index->Init(std::make_unique<IndexMeta>(meta), std::move(accessor)));
       ModuleDescriptor desc;
       desc.module_type = pending.descriptor.module_type;
       index->Open(*ckp_, desc, memory_level_);
-      RETURN_IF_NOT_OK(
+      RETURN_STATUS_ERROR_IF_NOT_OK(
           index->Rebind(IndexBindContext{std::move(bound_columns)}));
       auto vertices_it = vertex_sets.find(meta.schema.label_id);
       if (vertices_it == vertex_sets.end()) {
-        return Status::InternalError("Invalid vertex set for pending index: " +
-                                     name);
+        RETURN_ERROR(Status::InternalError(
+            "Invalid vertex set for pending index: " + name));
       }
-      RETURN_IF_NOT_OK(index->BulkBuild(vertices_it->second));
+      RETURN_STATUS_ERROR_IF_NOT_OK(index->BulkBuild(vertices_it->second));
       // BulkBuild reads the current graph after WAL replay, so it already
       // includes mutations recorded after CREATE INDEX. Replaying them again
       // would apply the same insert/update/delete twice.
@@ -664,12 +666,12 @@ result<size_t> StorageIndexManager::ActivateIndexes(
           dynamic_cast<const VecColumn*>(bound_columns.front());
       static_cast<Module*>(index.get())
           ->Open(*ckp_, ckp_->manifest(), pending.descriptor, memory_level_);
-      RETURN_IF_NOT_OK(
+      RETURN_STATUS_ERROR_IF_NOT_OK(
           index->Rebind(IndexBindContext{std::move(bound_columns)}));
       auto replayed =
           ReplayPendingMutations(*index, pending_mutations_, vector_column);
       if (!replayed) {
-        return replayed.error();
+        RETURN_ERROR(replayed.error());
       }
       dirty = replayed.value();
     }
