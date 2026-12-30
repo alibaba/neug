@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <mutex>
 #include <random>
@@ -2899,7 +2900,7 @@ TEST_F(NeugDBACIDTest, UpdateQueryPlansAfterPreviousUpdateCommits) {
 
 // Validates the design: a long-running SnapshotReadTransaction runs lock-free
 // (no mutex held during execution). A concurrent Update::Commit must therefore
-// complete promptly even while the reader is still pinned. This is the
+// complete while the reader is still pinned. This is the
 // snapshot-isolation property of the COW design: long readers never starve
 // writers.
 TEST_F(NeugDBACIDTest, LongRunningReadDoesNotBlockUpdateCommit) {
@@ -2910,57 +2911,42 @@ TEST_F(NeugDBACIDTest, LongRunningReadDoesNotBlockUpdateCommit) {
   auto sess_r = svc->AcquireExecutionSlot();
   auto sess_u = svc->AcquireExecutionSlot();
 
-  std::atomic<bool> reader_acquired{false};
-  std::atomic<bool> commit_finished{false};
-  std::atomic<bool> reader_released{false};
-
-  std::thread t_reader([&] {
+  // Keep the future outside the reader's scope so a failed completion check
+  // releases the read transaction before waiting for the updater to finish.
+  std::future<bool> commit_result;
+  {
     auto txn = sess_r->BeginSnapshotReadTransaction();
-    reader_acquired.store(true);
     StorageReadInterface gi(txn.view(), txn.timestamp());
     auto person_label = txn.schema().get_vertex_label_id("person");
     vid_t vid;
     ASSERT_TRUE(gi.GetVertexIndex(person_label, neug::Value::INT64(1), vid));
-    // Hold the read for 300ms — well beyond Update::Commit's typical
-    // microsecond-scale publish window.
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    // Read should still see the pre-commit value because the slot is pinned.
     EXPECT_EQ(gi.GetVertexProperty(person_label, vid, 1).GetValue<int64_t>(),
               21);
-    reader_released.store(true);
-  });
 
-  std::thread t_updater([&] {
-    while (!reader_acquired.load()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    auto txn = sess_u->BeginSnapshotCowWriteTransaction();
-    auto gui = txn.OpenStorage();
-    auto person_label = db.schema().get_vertex_label_id("person");
-    vid_t vid;
-    ASSERT_TRUE(gui.GetVertexIndex(person_label, neug::Value::INT64(1), vid));
-    gui.UpdateVertexProperty(person_label, vid, 1, neug::Value::INT64(999));
-    auto t0 = std::chrono::steady_clock::now();
-    EXPECT_TRUE(txn.Commit());
-    auto elapsed = std::chrono::steady_clock::now() - t0;
-    commit_finished.store(true);
+    commit_result = std::async(std::launch::async, [&, person_label] {
+      auto update = sess_u->BeginSnapshotCowWriteTransaction();
+      auto gui = update.OpenStorage();
+      vid_t update_vid;
+      if (!gui.GetVertexIndex(person_label, neug::Value::INT64(1),
+                              update_vid)) {
+        ADD_FAILURE() << "Updater could not find the seed vertex";
+        return false;
+      }
+      gui.UpdateVertexProperty(person_label, update_vid, 1,
+                               neug::Value::INT64(999));
+      return update.Commit();
+    });
 
-    // The whole commit must take far less than the reader's 300ms hold
-    // window — i.e., the reader did not block the commit.
-    EXPECT_LT(elapsed, std::chrono::milliseconds(100))
-        << "Update::Commit took "
-        << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed)
-               .count()
-        << "ms; should not have waited for the long-running Read";
-    EXPECT_FALSE(reader_released.load())
-        << "Update::Commit returned only after the Read finished — that "
-           "indicates Update is blocked on long readers (snapshot isolation "
-           "broken)";
-  });
-
-  t_reader.join();
-  t_updater.join();
-  EXPECT_TRUE(commit_finished.load());
+    // Test ordering, not storage or scheduler latency: the read stays pinned
+    // until after this check. The timeout only bounds a blocked-commit failure.
+    EXPECT_EQ(commit_result.wait_for(std::chrono::seconds(30)),
+              std::future_status::ready)
+        << "Update::Commit did not finish while the Read was pinned";
+    // The pinned reader must still see its pre-commit snapshot.
+    EXPECT_EQ(gi.GetVertexProperty(person_label, vid, 1).GetValue<int64_t>(),
+              21);
+  }
+  EXPECT_TRUE(commit_result.get());
 
   // Post-commit, fresh SnapshotReadTransactions see the new value.
   EXPECT_EQ(cc_read_age(*svc, 1), 999);
