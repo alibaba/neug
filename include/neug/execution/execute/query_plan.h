@@ -46,8 +46,8 @@ struct PreparedQuery {
         flags(flags) {}
 };
 
-// Build against one pinned view. Both a cache miss and a private transaction
-// use this path. Only the caches decide whether the result may be shared.
+// Build against the caller's pinned view. ExecutionSlot decides whether
+// to submit the resulting plan to the cache.
 NEUG_API result<std::shared_ptr<PreparedQuery>> CompileQuery(
     IGraphPlanner& planner, const GraphStats& stats, const std::string& query);
 

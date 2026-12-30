@@ -20,89 +20,92 @@
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
-#include "neug/execution/execute/query_plan.h"
-#include "neug/storages/graph/graph_stats.h"
+namespace neug::execution {
 
-namespace neug {
-namespace execution {
-
+struct PreparedQuery;
 using CacheValue = PreparedQuery;
 
-// L2 belongs to one database. Compile misses without holding the cache lock.
-// Only results from the newest observed generation may populate this map.
+// L2 is shared by the slots of one database. A miss never changes its
+// generation: compilation can fail or finish after a newer plan is published.
 class GlobalQueryCache {
  public:
-  GlobalQueryCache(std::shared_ptr<IGraphPlanner> planner)
-      : planner_(planner), planning_generation_(0) {}
-
-  result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
-                                          const std::string& query) {
-    const auto planning_generation = stats.planning_generation();
-    {
-      std::shared_lock<std::shared_mutex> read_lock(mutex_);
-      if (planning_generation == planning_generation_) {
-        auto iter = cache_.find(query);
-        if (iter != cache_.end()) {
-          return iter->second;
-        }
-      }
+  std::shared_ptr<CacheValue> Lookup(uint64_t generation,
+                                     const std::string& query) const {
+    std::shared_lock lock(mutex_);
+    if (generation != planning_generation_) {
+      return nullptr;
     }
+    auto it = cache_.find(query);
+    return it == cache_.end() ? nullptr : it->second;
+  }
 
-    GS_AUTO(cache_value, CompileQuery(*planner_, stats, query));
-
-    std::unique_lock<std::shared_mutex> write_lock(mutex_);
-    if (planning_generation < planning_generation_) {
-      return cache_value;
+  // Return the plan the caller should use. Concurrent misses for the same
+  // generation and query must all adopt the first plan inserted into L2.
+  std::shared_ptr<CacheValue> InsertOrGet(
+      uint64_t generation, const std::string& query,
+      std::shared_ptr<CacheValue> candidate) {
+    std::unique_lock lock(mutex_);
+    if (generation < planning_generation_) {
+      // A pinned reader may keep this plan in its L1 only.
+      return candidate;
     }
-    // The request's GraphStats carries the planning generation of its pinned
-    // snapshot.
-    // Advance monotonically so an older pinned snapshot can never roll the
-    // global cache back after a newer generation has been observed.
-    if (planning_generation > planning_generation_) {
-      planning_generation_ = planning_generation;
+    if (generation > planning_generation_) {
+      planning_generation_ = generation;
       cache_.clear();
     }
-    return cache_.emplace(query, cache_value).first->second;
+    return cache_.try_emplace(query, std::move(candidate)).first->second;
   }
 
  private:
-  std::shared_ptr<IGraphPlanner> planner_;
-  uint64_t planning_generation_;
+  uint64_t planning_generation_{0};
   std::unordered_map<std::string, std::shared_ptr<CacheValue>> cache_;
   mutable std::shared_mutex mutex_;
 };
 
-// L1 belongs to an exclusively leased execution slot. It follows the current
-// reader, which may still hold a snapshot older than the database cache.
+// L1 belongs to an exclusively leased slot and follows its current view.
+// Both L2 hits and successful write-backs populate L1 with the returned plan.
 class LocalQueryCache {
  public:
-  LocalQueryCache(std::shared_ptr<GlobalQueryCache> global_cache)
-      : global_cache_(global_cache) {}
-  ~LocalQueryCache() = default;
-  result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
-                                          const std::string& query) {
-    const auto planning_generation = stats.planning_generation();
-    // An ExecutionSlot is leased exclusively, so its local cache only needs
-    // plans for one planning generation. Keeping the generation outside the
-    // map avoids adding it to every query key.
-    if (planning_generation_ != planning_generation) {
-      cache_.clear();
-      planning_generation_ = planning_generation;
+  explicit LocalQueryCache(std::shared_ptr<GlobalQueryCache> global_cache)
+      : global_cache_(std::move(global_cache)) {}
+
+  std::shared_ptr<CacheValue> Lookup(uint64_t generation,
+                                     const std::string& query) {
+    SetGeneration(generation);
+    auto it = cache_.find(query);
+    if (it != cache_.end()) {
+      return it->second;
     }
-    auto iter = cache_.find(query);
-    if (iter != cache_.end()) {
-      return iter->second;
+    auto plan = global_cache_->Lookup(generation, query);
+    if (plan) {
+      cache_.emplace(query, plan);
     }
-    GS_AUTO(cache_value_res, global_cache_->Get(stats, query));
-    cache_.emplace(query, cache_value_res);
-    return cache_value_res;
+    return plan;
+  }
+
+  std::shared_ptr<CacheValue> InsertOrGet(
+      uint64_t generation, const std::string& query,
+      std::shared_ptr<CacheValue> candidate) {
+    SetGeneration(generation);
+    auto plan =
+        global_cache_->InsertOrGet(generation, query, std::move(candidate));
+    cache_.insert_or_assign(query, plan);
+    return plan;
   }
 
  private:
+  void SetGeneration(uint64_t generation) {
+    if (planning_generation_ != generation) {
+      cache_.clear();
+      planning_generation_ = generation;
+    }
+  }
+
   std::shared_ptr<GlobalQueryCache> global_cache_;
   uint64_t planning_generation_{0};
   std::unordered_map<std::string, std::shared_ptr<CacheValue>> cache_;
 };
-}  // namespace execution
-}  // namespace neug
+
+}  // namespace neug::execution

@@ -1344,12 +1344,18 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
   auto slot = service.AcquireExecutionSlot();
   ASSERT_TRUE(slot);
 
+  const auto cache = db_->GetQueryCache();
+  const std::string query = "MATCH (n:person) RETURN count(n);";
+  const auto request = RequestSerializer::SerializeRequest(query, "read", {});
+  const auto old_generation =
+      ReadPlanningGeneration(db_->graph_snapshot_store());
+  ASSERT_TRUE(slot->ExecuteTransactionalRequest(request));
+  auto old_plan = cache->Lookup(old_generation, query);
+  ASSERT_NE(old_plan, nullptr);
+
   // Keep the old snapshot pinned while a DDL publishes a new schema.
   auto old_txn = slot->BeginSnapshotReadTransaction();
   ASSERT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
-  const auto old_generation =
-      ReadPlanningGeneration(db_->graph_snapshot_store());
-
   auto ddl_slot = service.AcquireExecutionSlot();
   ASSERT_TRUE(ddl_slot);
   auto ddl =
@@ -1358,39 +1364,29 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
           "schema", {}));
   ASSERT_TRUE(ddl) << ddl.error().ToString();
 
-  const auto query_cache = db_->GetQueryCache();
-  execution::LocalQueryCache local_cache(query_cache);
-  const std::string query = "MATCH (n:person) RETURN count(n);";
-
-  // Cache generation advances lazily when a newer published snapshot first
-  // requests a plan. Until then, an old pinned snapshot may still use the old
-  // generation cache without affecting queries on the new generation.
-  auto old_plan = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan) << old_plan.error().ToString();
-  auto old_plan_again = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan_again) << old_plan_again.error().ToString();
-  EXPECT_EQ(old_plan.value().get(), old_plan_again.value().get());
-
   auto new_txn = slot->BeginSnapshotReadTransaction();
   ASSERT_TRUE(new_txn.schema().is_vertex_label_valid("cache_gen_probe"));
   const auto new_generation =
       ReadPlanningGeneration(db_->graph_snapshot_store());
   ASSERT_EQ(new_generation, old_generation + 1);
-  auto new_plan = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan) << new_plan.error().ToString();
-  EXPECT_NE(old_plan.value().get(), new_plan.value().get());
-  auto new_plan_again = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan_again) << new_plan_again.error().ToString();
-  EXPECT_EQ(new_plan.value().get(), new_plan_again.value().get());
 
-  // Old snapshots continue to compile without global write-back. The local
-  // cache may retain that result until its generation changes.
-  auto old_plan_after_new = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan_after_new) << old_plan_after_new.error().ToString();
-  EXPECT_NE(old_plan.value().get(), old_plan_after_new.value().get());
-  auto new_plan_after_old = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan_after_old) << new_plan_after_old.error().ToString();
-  EXPECT_EQ(new_plan.value().get(), new_plan_after_old.value().get());
+  // A failed compile on the new snapshot must not advance L2.
+  const std::string invalid = "MATCH (n:cache_missing_label) RETURN count(n);";
+  EXPECT_FALSE(ddl_slot->ExecuteTransactionalRequest(
+      RequestSerializer::SerializeRequest(invalid, "read", {})));
+  EXPECT_EQ(cache->Lookup(new_generation, invalid), nullptr);
+  EXPECT_EQ(cache->Lookup(old_generation, query), old_plan);
+  EXPECT_EQ(cache->Lookup(new_generation, query), nullptr);
+
+  // The same slot must discard its warm L1 and write a new plan through L2.
+  ASSERT_TRUE(slot->ExecuteTransactionalRequest(request));
+  auto new_plan = cache->Lookup(new_generation, query);
+  ASSERT_NE(new_plan, nullptr);
+  EXPECT_NE(new_plan, old_plan);
+  EXPECT_EQ(cache->Lookup(old_generation, query), nullptr);
+  ASSERT_TRUE(ddl_slot->ExecuteTransactionalRequest(request));
+  EXPECT_EQ(cache->Lookup(new_generation, query), new_plan);
+  EXPECT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
 }
 
 TEST_F(NeugDBServiceTest, TransactionalRequestBindsBooleanParameters) {

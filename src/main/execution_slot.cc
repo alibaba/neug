@@ -28,6 +28,7 @@
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/execution/utils/opr_timer.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/checkpoint_coordinator.h"
@@ -323,10 +324,20 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
                         "Number of threads must be greater than 0"));
   }
 
-  if (cache_mode == QueryCacheMode::kBypassShared) {
-    return execution::CompileQuery(*planner_, stats, query);
+  const bool shared = cache_mode == QueryCacheMode::kShared;
+  const auto generation = stats.planning_generation();
+  if (shared) {
+    if (auto plan = pipeline_cache_.Lookup(generation, query)) {
+      return plan;
+    }
   }
-  return pipeline_cache_.Get(stats, query);
+
+  auto compiled = execution::CompileQuery(*planner_, stats, query);
+  if (!compiled || !shared) {
+    return compiled;
+  }
+  // Another slot may have published a plan while this slot was compiling.
+  return pipeline_cache_.InsertOrGet(generation, query, std::move(*compiled));
 }
 
 Status ExecutionSlot::validateAdminRequest(const AdminRequest& request,

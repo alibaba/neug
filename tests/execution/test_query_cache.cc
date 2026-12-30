@@ -15,174 +15,123 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
+#include <barrier>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <thread>
-#include <utility>
 
-#include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/execute/query_cache.h"
-#include "neug/storages/graph/property_graph.h"
+#include "neug/execution/execute/query_plan.h"
+#include "neug/main/neug_db.h"
 
 namespace neug::execution {
 namespace {
 
-class BlockingPlanner final : public IGraphPlanner {
- public:
-  std::string type() const override { return "blocking"; }
+std::shared_ptr<PreparedQuery> MakePlan() {
+  return std::make_shared<PreparedQuery>(
+      Pipeline{}, ParamsMetaMap{}, MetaDatas{}, physical::ExecutionFlag{});
+}
 
-  result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
-      const std::string& query, const Schema*, const GraphStats&) override {
-    total_compile_count_.fetch_add(1);
-    if (query == kBlockedQuery) {
-      blocked_compile_count_.fetch_add(1);
-      std::unique_lock<std::mutex> lock(mutex_);
-      blocked_compile_started_ = true;
-      cv_.notify_all();
-      cv_.wait(lock, [this]() { return release_blocked_compile_; });
-    }
-    physical::PhysicalPlan plan;
-    plan.mutable_flag()->set_read(true);
-    return std::make_pair(std::move(plan), std::string{});
-  }
+TEST(QueryCacheTest, PrivateCompilationBypassesBothCacheLevels) {
+  NeugDB db;
+  ASSERT_TRUE(db.Open(NeugDBConfig(":memory:", 1)));
+  auto conn = db.Connect();
+  ASSERT_TRUE(conn->Query(
+      "CREATE NODE TABLE Person(id INT64, age INT64, PRIMARY KEY(id));"));
+  const auto cache = db.GetQueryCache();
+  const auto generation =
+      SnapshotGuard(db.graph_snapshot_store()).get().planning_generation();
+  const std::string original = "MATCH (p:Person) RETURN p.age;";
+  const std::string renamed = "MATCH (p:Person) RETURN p.years;";
+  ASSERT_TRUE(conn->Query(original));
+  auto shared = cache->Lookup(generation, original);
+  ASSERT_NE(shared, nullptr);
 
-  QueryAnalysis analyzeQuery(const std::string&) const override {
-    return QueryAnalysis{AccessMode::kRead, ExplainMode::kNone,
-                         QueryKind::kRegular};
-  }
+  ASSERT_TRUE(conn->BeginTransaction(TransactionMode::kReadWrite).ok());
+  ASSERT_TRUE(conn->Query("ALTER TABLE Person RENAME age TO years;"));
+  ASSERT_TRUE(conn->Query(renamed));
+  EXPECT_EQ(cache->Lookup(generation, renamed), nullptr);
+  // The writer must ignore the plan already warm in both caches.
+  EXPECT_FALSE(conn->Query(original));
+  ASSERT_TRUE(conn->Rollback().ok());
 
-  bool WaitUntilBlockedCompileStarts() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    return cv_.wait_for(lock, std::chrono::seconds(5),
-                        [this]() { return blocked_compile_started_; });
-  }
+  // A leaked local plan would incorrectly accept the uncommitted name.
+  EXPECT_FALSE(conn->Query(renamed));
+  EXPECT_EQ(cache->Lookup(generation, renamed), nullptr);
+  EXPECT_TRUE(conn->Query(original));
+  EXPECT_EQ(cache->Lookup(generation, original), shared);
+}
 
-  void ReleaseBlockedCompile() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      release_blocked_compile_ = true;
-    }
-    cv_.notify_all();
-  }
-
-  int total_compile_count() const { return total_compile_count_.load(); }
-  int blocked_compile_count() const { return blocked_compile_count_.load(); }
-
-  static constexpr const char* kBlockedQuery = "blocked-query";
-
- private:
-  std::atomic<int> total_compile_count_{0};
-  std::atomic<int> blocked_compile_count_{0};
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  bool blocked_compile_started_{false};
-  bool release_blocked_compile_{false};
-};
-
-class QueryCacheTest : public ::testing::Test {
- protected:
-  QueryCacheTest()
-      : view_(graph_), old_stats_(view_, 0), new_stats_(view_, 1) {}
-
-  PropertyGraph graph_;
-  GraphView view_;
-  GraphStats old_stats_;
-  GraphStats new_stats_;
-};
-
-TEST_F(QueryCacheTest, PrivateCompilationBypassesBothCacheLevels) {
-  auto planner = std::make_shared<BlockingPlanner>();
-  auto global = std::make_shared<GlobalQueryCache>(planner);
-  LocalQueryCache first(global), other(global);
+TEST(QueryCacheTest, ConcurrentWriteBacksAdoptTheSamePlanInBothSlots) {
+  auto global = std::make_shared<GlobalQueryCache>();
+  LocalQueryCache first(global), second(global);
   const std::string query = "RETURN 1";
-  auto shared = first.Get(old_stats_, query);
-  ASSERT_TRUE(shared);
-
-  // A writer's private schema still has the base generation and query key.
-  PropertyGraph private_graph;
-  GraphView private_view(private_graph);
-  GraphStats stats(private_view, old_stats_.planning_generation());
-  auto private_plan = CompileQuery(*planner, stats, query);
-  ASSERT_TRUE(private_plan);
-  EXPECT_NE(*private_plan, *shared);
-  EXPECT_EQ(first.Get(old_stats_, query).value(), *shared);
-  EXPECT_EQ(other.Get(old_stats_, query).value(), *shared);
-  EXPECT_EQ(planner->total_compile_count(), 2);
-
-  // A new private query must leave both caches cold.
-  ASSERT_TRUE(CompileQuery(*planner, stats, "private"));
-  ASSERT_TRUE(first.Get(old_stats_, "private"));
-  EXPECT_EQ(planner->total_compile_count(), 4);
-}
-
-TEST_F(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
-  auto planner = std::make_shared<BlockingPlanner>();
-  auto cache = std::make_shared<GlobalQueryCache>(planner);
-
-  std::shared_ptr<CacheValue> blocked_value;
-  std::thread blocked_compile([&]() {
-    auto result = cache->Get(old_stats_, BlockingPlanner::kBlockedQuery);
-    if (result) {
-      blocked_value = result.value();
-    }
+  auto left = MakePlan();
+  auto right = MakePlan();
+  std::shared_ptr<PreparedQuery> first_result;
+  std::barrier both_missed(2);
+  std::thread worker([&] {
+    EXPECT_EQ(first.Lookup(7, query), nullptr);
+    both_missed.arrive_and_wait();
+    first_result = first.InsertOrGet(7, query, left);
   });
+  EXPECT_EQ(second.Lookup(7, query), nullptr);
+  both_missed.arrive_and_wait();
+  auto second_result = second.InsertOrGet(7, query, right);
+  worker.join();
 
-  const bool compile_started = planner->WaitUntilBlockedCompileStarts();
-  auto current_value = cache->Get(new_stats_, "current-query");
-  planner->ReleaseBlockedCompile();
-  blocked_compile.join();
+  ASSERT_TRUE(first_result == left || first_result == right);
+  EXPECT_EQ(first_result, second_result);
+  EXPECT_EQ(global->Lookup(7, query), first_result);
 
-  ASSERT_TRUE(compile_started);
-  ASSERT_TRUE(current_value) << current_value.error().ToString();
-  ASSERT_NE(blocked_value, nullptr);
-  EXPECT_EQ(planner->total_compile_count(), 2);
-
-  auto current_value_again = cache->Get(new_stats_, "current-query");
-  ASSERT_TRUE(current_value_again) << current_value_again.error().ToString();
-  EXPECT_EQ(current_value.value().get(), current_value_again.value().get());
-  EXPECT_EQ(planner->total_compile_count(), 2);
-
-  auto old_value_again = cache->Get(old_stats_, BlockingPlanner::kBlockedQuery);
-  ASSERT_TRUE(old_value_again) << old_value_again.error().ToString();
-  EXPECT_NE(blocked_value.get(), old_value_again.value().get());
-  EXPECT_EQ(planner->blocked_compile_count(), 2);
+  // Evict the winner from L2 so these reads can only hit the two L1s.
+  global->InsertOrGet(8, query, MakePlan());
+  EXPECT_EQ(first.Lookup(7, query), first_result);
+  EXPECT_EQ(second.Lookup(7, query), first_result);
 }
 
-TEST_F(QueryCacheTest,
-       PlanningGenerationSeparatesLocalCachesWithoutInvalidatingPinnedReaders) {
-  auto planner = std::make_shared<BlockingPlanner>();
-  auto global_cache = std::make_shared<GlobalQueryCache>(planner);
-  LocalQueryCache first_local(global_cache);
-  LocalQueryCache second_local(global_cache);
+TEST(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
+  auto global = std::make_shared<GlobalQueryCache>();
+  LocalQueryCache pinned(global), current(global);
+  const std::string query = "RETURN 1";
+  auto older = MakePlan();
+  auto newer = MakePlan();
+  std::barrier phase(2);
+  std::thread worker([&] {
+    EXPECT_EQ(pinned.Lookup(7, query), nullptr);
+    phase.arrive_and_wait();  // The old reader has missed.
+    phase.arrive_and_wait();  // The new reader has published.
+    EXPECT_EQ(pinned.InsertOrGet(7, query, older), older);
+  });
+  phase.arrive_and_wait();
+  EXPECT_EQ(current.InsertOrGet(8, query, newer), newer);
+  phase.arrive_and_wait();
+  worker.join();
 
-  auto first_value = first_local.Get(old_stats_, "stable-query");
-  ASSERT_TRUE(first_value) << first_value.error().ToString();
-  auto shared_value = second_local.Get(old_stats_, "stable-query");
-  ASSERT_TRUE(shared_value) << shared_value.error().ToString();
-  EXPECT_EQ(first_value.value().get(), shared_value.value().get());
-  EXPECT_EQ(planner->total_compile_count(), 1);
+  EXPECT_EQ(pinned.Lookup(7, query), older);
+  EXPECT_EQ(global->Lookup(7, query), nullptr);
+  EXPECT_EQ(global->Lookup(8, query), newer);
+  EXPECT_EQ(pinned.Lookup(8, query), newer);
+}
 
-  auto refreshed_value = second_local.Get(new_stats_, "stable-query");
-  ASSERT_TRUE(refreshed_value) << refreshed_value.error().ToString();
-  EXPECT_NE(shared_value.value().get(), refreshed_value.value().get());
-  EXPECT_EQ(planner->total_compile_count(), 2);
+TEST(QueryCacheTest,
+     PlanningGenerationSeparatesLocalCachesWithoutInvalidatingPinnedReaders) {
+  auto global = std::make_shared<GlobalQueryCache>();
+  LocalQueryCache pinned(global), current(global);
+  const std::string query = "RETURN 1";
+  auto original = MakePlan();
+  auto refreshed = MakePlan();
+  EXPECT_EQ(current.InsertOrGet(7, query, original), original);
+  EXPECT_EQ(pinned.Lookup(7, query), original);
 
-  auto refreshed_value_again = second_local.Get(new_stats_, "stable-query");
-  ASSERT_TRUE(refreshed_value_again)
-      << refreshed_value_again.error().ToString();
-  EXPECT_EQ(refreshed_value.value().get(), refreshed_value_again.value().get());
-  EXPECT_EQ(planner->total_compile_count(), 2);
-
-  // The first slot may still execute against its pinned old snapshot. A
-  // planning-generation advance must not evict that slot's valid local plan.
-  auto old_snapshot_value = first_local.Get(old_stats_, "stable-query");
-  ASSERT_TRUE(old_snapshot_value) << old_snapshot_value.error().ToString();
-  EXPECT_EQ(first_value.value().get(), old_snapshot_value.value().get());
-  EXPECT_EQ(planner->total_compile_count(), 2);
+  // A lookup alone must not evict the old generation if compilation fails.
+  EXPECT_EQ(current.Lookup(8, query), nullptr);
+  EXPECT_EQ(global->Lookup(7, query), original);
+  EXPECT_EQ(current.InsertOrGet(8, query, refreshed), refreshed);
+  EXPECT_EQ(current.Lookup(8, query), refreshed);
+  EXPECT_EQ(global->Lookup(7, query), nullptr);
+  EXPECT_EQ(pinned.Lookup(7, query), original);
+  EXPECT_EQ(pinned.Lookup(8, query), refreshed);
 }
 
 }  // namespace
