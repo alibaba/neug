@@ -25,12 +25,16 @@
 #include <yaml-cpp/node/node.h>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 
 #include "kuzu_fwd.h"
 #include "neug/compiler/main/option_config.h"
 #include "neug/compiler/storage/buffer_manager/memory_manager.h"
 #include "neug/storages/graph/graph_entry.h"
 #include "neug/storages/graph/graph_stats.h"
+#include "neug/storages/module/module_factory.h"
 #include "neug/utils/api.h"
 #include "neug/utils/io/vfs/file_system.h"
 
@@ -51,6 +55,10 @@ struct Function;
 }
 
 namespace extension {
+struct ExtensionInfo {
+  std::string name;
+  std::string description;
+};
 struct ExtensionUtils;
 }  // namespace extension
 
@@ -78,6 +86,10 @@ class NEUG_API MetadataManager {
   friend struct extension::ExtensionUtils;
 
  public:
+  ModuleFactory modules;
+  std::mutex extensions_mutex;
+  std::unordered_map<std::string, extension::ExtensionInfo> extensions;
+
   MetadataManager(const MetadataManager&) = delete;
   MetadataManager& operator=(const MetadataManager&) = delete;
   MetadataManager();

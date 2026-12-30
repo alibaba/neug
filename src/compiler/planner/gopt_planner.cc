@@ -34,6 +34,7 @@ namespace neug {
 physical::Subgraph GOptPlanner::compileProjectedGraph(
     const ProjectedGraphEntry& entry, const Schema& schema,
     const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
+  ExtensionScope scope(metadata());
   auto query_database = database->clone(&schema, stats);
   main::ClientContext context(query_database.get());
   auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
@@ -52,6 +53,7 @@ result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
     RETURN_ERROR(Status(StatusCode::ERR_INVALID_SCHEMA, "Schema is null"));
   }
 
+  ExtensionScope scope(metadata());
   auto queryDatabase = database->clone(schema, stats);
   main::ClientContext queryContext(queryDatabase.get());
 

@@ -17,11 +17,14 @@
 #include "fts_extension.h"
 
 #include "fts_function.h"
+#include "fts_index.h"
 #include "fts_index_scan.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/storages/module/module_factory.h"
 #include "neug/utils/api.h"
 
 void neug::fts_ext::RegisterExtension() {
+  ModuleFactory::instance().Register<FTSIndex>();
   neug::extension::ExtensionAPI::registerFunction<
       neug::fts_ext::FTSBM25Function>(
       neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);

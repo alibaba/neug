@@ -20,23 +20,18 @@
 #include "neug/utils/exception/exception.h"
 
 namespace neug {
-namespace main {
-
-MetadataManager* MetadataRegistry::metadataManager = nullptr;
-
-void MetadataRegistry::registerMetadata(
-    main::MetadataManager* metadataManager) {
-  if (!metadataManager) {
-    THROW_INVALID_ARGUMENT_EXCEPTION("Metadata manager is not set");
-  }
-  MetadataRegistry::metadataManager = metadataManager;
+ExtensionScope::ExtensionScope(main::MetadataManager& owner)
+    : metadata(owner), modules(owner.modules), previous_(current()) {
+  set(this);
 }
 
+namespace main {
 MetadataManager* MetadataRegistry::getMetadata() {
-  if (!metadataManager) {
-    THROW_INVALID_ARGUMENT_EXCEPTION("Metadata manager is not set");
+  auto* scope = ExtensionScope::current();
+  if (!scope) {
+    THROW_INVALID_ARGUMENT_EXCEPTION("No database extension scope");
   }
-  return metadataManager;
+  return &scope->metadata;
 }
 
 catalog::GCatalog* MetadataRegistry::getCatalog() {

@@ -19,7 +19,10 @@ import subprocess
 import sys
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
+from unittest.mock import patch
 
 import pytest
 from conftest import cypher_path
@@ -51,6 +54,24 @@ def _run_cold_process(script, *args):
         check=True,
         env=env,
     )
+
+
+def _recover(path, extension=None):
+    """Restrict startup discovery to the extension selected for WAL replay."""
+    if extension is None:
+        return Database(
+            path, mode="w", checkpoint_on_close=False, auto_load_extension=False
+        )
+
+    installed = Path(os.environ["NEUG_EXTENSION_HOME_PYENV"]).resolve() / "extension"
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp) / "extension"
+        root.mkdir()
+        (root / extension).symlink_to(installed / extension, target_is_directory=True)
+        with patch.dict(os.environ, NEUG_EXTENSION_HOME_PYENV=tmp):
+            return Database(
+                path, mode="w", checkpoint_on_close=False, auto_load_extension=True
+            )
 
 
 def test_local_buffer_tp_concurrent_writes_and_wal_replay(tmp_path, unused_tcp_port):
@@ -236,19 +257,14 @@ def test_index_optimize_tp_snapshot_and_wal(
     _run_cold_process(
         r"""
         import sys
-        from pathlib import Path
-        from neug import Database
-        path = Path(sys.argv[1])
+        from test_hnsw_index_tp import _recover
         preload = sys.argv[2] == "True"
-        if preload:
-            bootstrap = Database(str(path.parent / "bootstrap"), mode="w", checkpoint_on_close=False)
-            c = bootstrap.connect()
-            c.execute("LOAD vector_search;")
-            c.close()
-            bootstrap.close()
-        db = Database(str(path), mode="w", checkpoint_on_close=False)
+        db = _recover(sys.argv[1], "vector_search" if preload else None)
         conn = db.connect()
-        conn.execute("LOAD vector_search;")
+        states = dict(conn.execute("CALL show_indexes() RETURN name, state;"))
+        assert states == {"item_hnsw": "active" if preload else "pending"}, states
+        if not preload:
+            conn.execute("LOAD vector_search;")
         assert list(conn.execute("MATCH (n:Item) RETURN count(n);")) == [[3]]
         result = conn.execute(
             "PROFILE MATCH (n:Item) RETURN n.id, vector_distance_l2(n.v, [2.0,0.0,0.0,0.0]) "
@@ -925,7 +941,7 @@ def test_indexed_insert_snapshots_growth_and_reopen(
         reopened.close()
 
 
-@pytest.mark.parametrize("preload", ["none", "vector_search", "fts"])
+@pytest.mark.parametrize("preload", ["none", "vector_search", "fts", "other_db"])
 def test_indexed_insert_cold_recovery_with_pending_indexes(
     tmp_path, unused_tcp_port, preload
 ):
@@ -971,15 +987,16 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
         import sys
         from neug import Database
 
+        from test_hnsw_index_tp import _recover
         preload = sys.argv[2]
-        if preload != "none":
+        if preload == "other_db":
+            # Keep a second database open with both libraries already resident.
             loader = Database(sys.argv[1] + '-loader', mode='w')
             c = loader.connect()
-            c.execute('LOAD ' + preload + ';')
+            c.execute('LOAD vector_search;')
+            c.execute('LOAD fts;')
             c.close()
-            loader.close()
-        db = Database(sys.argv[1], mode='w', checkpoint_on_close=False,
-                      auto_load_extension=False)
+        db = _recover(sys.argv[1], preload if preload in ('fts', 'vector_search') else None)
         conn = db.connect()
         states = dict(conn.execute("CALL show_indexes() RETURN name, state;"))
         assert states == {'vec': 'active' if preload == 'vector_search' else 'pending',
@@ -993,10 +1010,8 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
         def check_text():
             rows = list(conn.execute("MATCH(n:Item) RETURN n.id, bm25(n.text,'common') AS score ORDER BY score LIMIT 10;"))
             assert {r[0] for r in rows} == {0,1,2}, rows
-        # Function registration is database-local even when the module factory
-        # is already registered process-wide. Load only the active extension.
-        if preload != 'none':
-            conn.execute('LOAD ' + preload + ';')
+        if preload == "other_db":
+            loader.close()
         # Check the already-active index before loading the other extension.
         if preload == 'vector_search':
             check_vector()

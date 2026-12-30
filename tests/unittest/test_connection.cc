@@ -36,7 +36,9 @@
 #include "../storage/test_index_common.h"
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/compiler/function/neug_call_function.h"
+#include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/main/metadata_registry.h"
+#include "neug/compiler/planner/graph_planner.h"
 #include "neug/main/connection.h"
 #include "neug/main/file_lock.h"
 #include "neug/main/neug_db.h"
@@ -70,12 +72,78 @@ struct PrepareForServingTestFunctionSet {
   }
 };
 
+template <int Version>
+void RegisterDatabaseProbe(NeugDB& db) {
+  ExtensionScope scope(db.GetPlanner()->metadata());
+  extension::ExtensionAPI::registerExtension(
+      {"db_probe", std::to_string(Version)});
+  function::function_set overloads;
+  overloads.emplace_back(std::make_unique<function::NeugScalarFunction>(
+      "db_probe", std::vector<DataTypeId>{DataTypeId::kInt64},
+      DataTypeId::kInt64, [](const std::vector<Value>&) {
+        // Test both the bound implementation and the callback's runtime lookup.
+        auto info = extension::ExtensionAPI::getLoadedExtensions();
+        return Value::INT64(
+            info.at("db_probe").description == std::to_string(Version) ? Version
+                                                                       : -1);
+      }));
+  main::MetadataRegistry::getCatalog()->addFunctionWithSignature(
+      catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, "db_probe",
+      std::move(overloads));
+}
+
 bool HasPrepareForServingTestFunction() {
   return main::MetadataRegistry::getCatalog()->containsFunction(
       PrepareForServingTestFunctionSet::name, false);
 }
 
 }  // namespace
+
+TEST(DatabaseExtensions, IdenticalQueriesStayWithTheirDatabase) {
+  NeugDB first;
+  ASSERT_TRUE(first.Open(NeugDBConfig(":memory:", 1)));
+  auto a = first.Connect();
+  load_modern_graph(a);
+  RegisterDatabaseProbe<1>(first);
+  auto check = [](auto& conn, int limit, int expected) {
+    auto result =
+        conn->Query("MATCH (n:person) RETURN db_probe(n.id) AS v LIMIT " +
+                    std::to_string(limit));
+    ASSERT_TRUE(result) << result.error().ToString();
+    EXPECT_EQ(result->GetInt64("v"), expected);
+  };
+  check(a, 1, 1);
+  {
+    NeugDB second;
+    ASSERT_TRUE(second.Open(NeugDBConfig(":memory:", 1)));
+    auto b = second.Connect();
+    load_modern_graph(b);
+    RegisterDatabaseProbe<2>(second);
+    check(b, 1, 2);
+    check(a, 1, 1);  // Cached pipeline.
+    check(a, 2, 1);  // Fresh compilation while the second database is open.
+    check(b, 2, 2);
+    b->Close();
+    second.Close();
+  }
+  check(a, 1, 1);
+  check(a, 3, 1);
+  a->Close();
+}
+
+TEST(DatabaseExtensions, NestedScopesRestoreModuleFactories) {
+  main::MetadataManager outer, inner;
+  ExtensionScope scope(outer);
+  ModuleFactory::instance().Register(
+      "outer_only", [] { return std::make_unique<ExampleIndex>(); });
+  {
+    ExtensionScope nested(inner);
+    EXPECT_EQ(ModuleFactory::instance().Create("outer_only"), nullptr);
+    EXPECT_EQ(main::MetadataRegistry::getMetadata(), &inner);
+  }
+  EXPECT_NE(ModuleFactory::instance().Create("outer_only"), nullptr);
+  EXPECT_EQ(main::MetadataRegistry::getMetadata(), &outer);
+}
 
 class ConnectionTest : public ::testing::Test {
  protected:
@@ -2238,7 +2306,7 @@ TEST(ConnectionStandaloneTest, PrepareForServingPreservesLoadedExtensions) {
   db.Open(config);
 
   auto planner = db.GetPlanner();
-
+  ExtensionScope scope(planner->metadata());
   extension::ExtensionAPI::registerFunction<PrepareForServingTestFunctionSet>(
       catalog::CatalogEntryType::TABLE_FUNCTION_ENTRY);
   ASSERT_TRUE(HasPrepareForServingTestFunction());

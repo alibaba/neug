@@ -202,6 +202,7 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     neug::execution::PlanParser::get().init();
     // Extensions register functions through the planner metadata registry.
     initPlanner();
+    ExtensionScope scope(planner_->metadata());
     extension_manager_ = std::make_unique<ExtensionManager>();
     // Register extension modules before openGraphAndIngestWals opens the graph.
     extension_manager_->Open(config_);
@@ -276,6 +277,7 @@ void NeugDB::Close() {
     // Release every ExecutionSlot before a shutdown checkpoint consumes the
     // live graph. The manager stays reusable only if preparation fails before
     // that destructive phase and the caller retries Close().
+    ExtensionScope scope(planner_->metadata());
     closeAllConnections();
     if (config_.mode == DBMode::READ_WRITE && config_.checkpoint_on_close) {
       VLOG(1) << "Creating checkpoint on close...";

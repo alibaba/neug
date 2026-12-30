@@ -845,5 +845,4 @@ Status HNSWIndex::Upsert(vid_t vid, const IndexValue& new_value) {
   return AppendImpl(index_id, IndexValues{new_value.value});
 }
 
-NEUG_REGISTER_MODULE(HNSWIndex);
 }  // namespace neug::vector_search_ext

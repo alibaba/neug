@@ -48,6 +48,12 @@ INSTALL PARQUET;
 
 ### Load Extension
 
+Each open database has its own functions and index factories. If two databases use
+the same extension, load it in both. When reopening a database, set
+`auto_load_extension=True` to discover installed extensions before recovery.
+Otherwise, indexes that require an unloaded extension stay pending until you run
+`LOAD` in that database.
+
 The `LOAD` command loads the dynamic library from `$EXTENSION_HOME/extension/<extension_name>` (or `<python_wheel_install_home>/extension/<extension_name>` if `EXTENSION_HOME` is not set) into the current database for use in subsequent queries.
 
 ```cypher
