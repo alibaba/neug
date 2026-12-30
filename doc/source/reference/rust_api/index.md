@@ -2,6 +2,8 @@
 
 The `neug` crate runs Cypher against an embedded NeuG database in your Rust process. It links to the prebuilt NeuG Lite C SDK and requires Rust 1.85 or later.
 
+You can query named projections through Cypher or [traverse nodes and edges directly in Rust](graph_read.md). Direct traversal is built in. The optional `petgraph` feature adds support for petgraph algorithms.
+
 ## Install
 
 From your application's Cargo project, add the crate and build.
@@ -89,7 +91,7 @@ The result owns its data, so the example can read it after closing the database.
 | Cargo rejects the SDK version or C API | Use the same release as the resolved crate version and keep the archive's header and library together. |
 | An executable reports a missing NeuG shared library | Check the runtime search path or, on Windows, the DLL next to the executable. |
 
-`neug::version()` returns the version reported by the loaded library. For a repository checkout before its matching SDK release is available, see the [crate development instructions](https://github.com/neug-ai/neug-rust#development).
+`neug::version()` returns the version reported by the loaded library.
 
 ## API reference
 
@@ -97,6 +99,7 @@ The result owns its data, so the example can read it after closing the database.
 | --- | --- |
 | [Database](database.md) | Open, configure, and close an embedded database. |
 | [Connection](connection.md) | Parameterized queries, transactions, and named Cypher projections. |
+| [Graph traversal](graph_read.md) | Read nodes and edges with `conn.graph(name).read(...)` or run BFS and Dijkstra with petgraph. |
 | [Query results](query_result.md) | Typed and nullable values, borrowed data, result formatting, and errors. |
 
 The [crate API documentation](https://docs.rs/neug) lists the public types and method signatures for published versions.
