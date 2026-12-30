@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -151,6 +152,10 @@ class NEUG_API Catalog {
   // Drop function with name.
   void dropFunction(const std::string& name);
 
+  uint64_t getFunctionVersion() const {
+    return functionVersion->load(std::memory_order_acquire);
+  }
+
   void incrementVersion() { version++; }
   uint64_t getVersion() const { return version; }
 
@@ -179,6 +184,9 @@ class NEUG_API Catalog {
   std::shared_ptr<CatalogSet> internalSequences;
   std::shared_ptr<CatalogSet> internalFunctions;
 
+  // Cloned catalogs share function sets, even when their schemas differ.
+  std::shared_ptr<std::atomic<uint64_t>> functionVersion =
+      std::make_shared<std::atomic<uint64_t>>(0);
   uint64_t version;
 };
 

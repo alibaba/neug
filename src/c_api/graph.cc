@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -34,7 +35,7 @@ class GraphRead {
   }
 
   std::shared_ptr<const execution::CacheValue> Prepare(
-      const SnapshotReadTransaction& tx, const std::string& name) const {
+      const SnapshotReadTransaction& tx, std::string_view name) const {
     auto plan = connection_.impl->execution_slot_->PrepareGraphRead(tx, name);
     if (!plan)
       CheckStatus(plan.error());
@@ -570,7 +571,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     Require(!impl.HasActiveTransaction(),
             "Graph read requires an idle connection", NEUG_ERROR_ILLEGAL_STATE);
     Require(callback, "Graph callback is NULL");
-    const auto name = Text(projection, false);
+    const auto name = TextView(projection, false);
     Require(!name.empty(), "Projection name is empty");
     const auto weight = Text(weight_property, false);
     rapidjson::Document json(rapidjson::kObjectType);

@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <rapidjson/document.h>
 
@@ -177,7 +178,7 @@ class ExecutionSlot {
   SnapshotReadTransaction BeginSnapshotReadTransaction() const;
 
   result<std::shared_ptr<execution::CacheValue>> PrepareGraphRead(
-      const SnapshotReadTransaction& tx, const std::string& name) {
+      const SnapshotReadTransaction& tx, std::string_view name) {
     return pipeline_cache_.Get(tx.statistic(), name,
                                execution::PlanKind::kGraphRead);
   }

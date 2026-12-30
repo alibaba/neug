@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
+#include "neug/compiler/function/neug_scalar_function.h"
+#include "neug/compiler/main/metadata_registry.h"
 #include "neug/storages/graph/property_graph.h"
 #include "test_helpers.h"
 
@@ -277,19 +279,62 @@ TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
   C_OK(neug_connection_destroy(&other, &error));
 }
 
+TEST_F(CApiTest, GraphReadRebindsReplacedScalarFunctionWithoutGraphDDL) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  auto* catalog = neug::main::MetadataRegistry::getCatalog();
+  const std::string name = "cache_test_filter";
+  auto install = [&](neug::DataTypeId type) {
+    neug::function::function_set functions;
+    functions.push_back(std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<neug::DataTypeId>{type}, neug::DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>& args) {
+          return neug::Value::BOOLEAN(args.at(0).type().id() ==
+                                      neug::DataTypeId::kInt64);
+        }));
+    catalog->addFunctionWithSignature(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
+        std::move(functions));
+  };
+  install(neug::DataTypeId::kInt64);
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'cache_test_filter(r.since)'})");
+  Walk before(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &before, &error));
+  ASSERT_EQ(before.edges.size(), 1u);
+
+  // An extension can replace a signature without activating any indexes.
+  catalog->dropFunction(name);
+  install(neug::DataTypeId::kDouble);
+  Walk after(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &after, &error));
+  EXPECT_TRUE(after.edges.empty());
+  catalog->dropFunction(name);
+}
+
 TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
   Contacts();
   Query("MATCH (n:Person {id:1}) RETURN id(n)");
   const auto root = Integer(Cell());
   Query("CALL project_graph('social', ['Person'], ['[Person,KNOWS,Person]'])");
   Walk before(root, NEUG_OUTGOING);
-  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
-                                  &before, &error));
+  C_OK(neug_connection_read_graph(connection, {"social-suffix", 6}, {}, {},
+                                  Walk::Read, &before, &error));
   ASSERT_EQ(before.edges.size(), 1u);
   Query("CALL drop_projected_graph('social')");
+  ::testing::internal::CaptureStderr();
   EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {},
-                                       UnexpectedRead, nullptr, nullptr),
+                                       UnexpectedRead, nullptr, &error),
             NEUG_ERROR_INVALID_ARGUMENT);
+  const auto logs = ::testing::internal::GetCapturedStderr();
+  const auto message = "Projected graph 'social' does not exist.";
+  EXPECT_EQ(Str(neug_error_message(error)), message);
+  EXPECT_EQ(logs.find(message), std::string::npos) << logs;
+  neug_error_destroy(&error);
   Query(
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':'r.since < 2000'})");
@@ -856,6 +901,12 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':''});");
   auto never = UnexpectedRead;
+  EXPECT_EQ(neug_connection_read_graph(connection, {nullptr, 1}, {}, {}, never,
+                                       nullptr, nullptr),
+            NEUG_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(neug_connection_read_graph(connection, {"social\0x", 8}, {}, {},
+                                       never, nullptr, nullptr),
+            NEUG_ERROR_INVALID_ARGUMENT);
   auto name = S("social");
   EXPECT_NE(neug_connection_read_graph(connection, S("missing"), {}, {}, never,
                                        nullptr, nullptr),

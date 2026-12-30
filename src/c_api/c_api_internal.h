@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <rapidjson/document.h>
@@ -83,15 +84,21 @@ void NewOutput(T** value) {
   Require(value && !*value, "Object output must point to NULL");
 }
 
-inline std::string Text(neug_string_view text, bool allow_zero = true) {
+inline std::string_view TextView(neug_string_view text,
+                                 bool allow_zero = true) {
   Require(text.data || !text.size, "Nonempty string has NULL data");
   Require(text.size <= std::numeric_limits<rapidjson::SizeType>::max(),
           "String is too large", NEUG_ERROR_OVERFLOW);
-  std::string value(text.data ? text.data : "", text.size);
-  Require(allow_zero || value.find('\0') == std::string::npos,
+  std::string_view value(text.data ? text.data : "", text.size);
+  Require(allow_zero || value.find('\0') == std::string_view::npos,
           "Text must not contain a zero byte");
   return value;
 }
+
+inline std::string Text(neug_string_view text, bool allow_zero = true) {
+  return std::string(TextView(text, allow_zero));
+}
+
 inline void ValidateJsonDepth(const rapidjson::Value& value,
                               unsigned depth = 0) {
   Require(depth <= 64, "JSON nesting exceeds 64", NEUG_ERROR_OVERFLOW);

@@ -362,6 +362,7 @@ void Catalog::addFunction(CatalogEntryType entryType, std::string name,
   }
   catalogSet->createEntry(std::make_unique<FunctionCatalogEntry>(
       entryType, std::move(name), std::move(functionSet)));
+  functionVersion->fetch_add(1, std::memory_order_release);
 }
 
 static std::string getFunctionDoesNotExistMessage(std::string_view entryName) {
@@ -375,6 +376,7 @@ void Catalog::dropFunction(const std::string& name) {
   }
   auto entry = getFunctionEntry(name);
   functions->dropEntry(name, entry->getOID());
+  functionVersion->fetch_add(1, std::memory_order_release);
 }
 
 CatalogEntry* Catalog::getFunctionEntry(const std::string& name,

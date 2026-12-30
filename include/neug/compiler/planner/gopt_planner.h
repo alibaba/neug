@@ -38,6 +38,10 @@ class GOptPlanner : public neug::IGraphPlanner {
 
   QueryAnalysis analyzeQuery(const std::string& query) const override;
 
+  uint64_t functionCatalogVersion() const override {
+    return database->getCatalog()->getFunctionVersion();
+  }
+
   result<physical::Subgraph> compileProjectedGraph(
       const std::string& name, const GraphStats& stats) const override;
 

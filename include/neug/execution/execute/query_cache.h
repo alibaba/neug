@@ -20,6 +20,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 
@@ -44,14 +45,15 @@ struct CacheKey {
 
   struct View {
     PlanKind kind;
-    const std::string& text;
+    std::string_view text;
   };
   operator View() const { return {kind, text}; }
 
   struct Hash {
     using is_transparent = void;
     size_t operator()(View key) const noexcept {
-      return std::hash<std::string>{}(key.text) ^ static_cast<size_t>(key.kind);
+      return std::hash<std::string_view>{}(key.text) ^
+             static_cast<size_t>(key.kind);
     }
   };
   struct Equal {
@@ -83,6 +85,14 @@ struct CacheValue {
 using PlanCacheMap = std::unordered_map<CacheKey, std::shared_ptr<CacheValue>,
                                         CacheKey::Hash, CacheKey::Equal>;
 
+// Both plan kinds can bind functions. Keep the two independent versions on
+// each cache, not on every key.
+struct PlanCacheGeneration {
+  uint64_t snapshot = 0;
+  uint64_t functions = 0;
+  bool operator==(const PlanCacheGeneration&) const = default;
+};
+
 /**
  * @brief A global query cache to store compiled physical plans for queries for
  * a NeugDB instance. It can be shared across multiple ExecutionSlot instances,
@@ -94,15 +104,19 @@ using PlanCacheMap = std::unordered_map<CacheKey, std::shared_ptr<CacheValue>,
 class GlobalQueryCache {
  public:
   GlobalQueryCache(std::shared_ptr<IGraphPlanner> planner)
-      : planner_(planner), planning_generation_(0) {}
+      : planner_(planner) {}
+
+  PlanCacheGeneration generation(const GraphStats& stats) const {
+    return {stats.planning_generation(), planner_->functionCatalogVersion()};
+  }
 
   result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
-                                          const std::string& text,
+                                          std::string_view text,
                                           PlanKind kind = PlanKind::kQuery) {
-    const auto planning_generation = stats.planning_generation();
+    const auto current = generation(stats);
     {
       std::shared_lock<std::shared_mutex> read_lock(mutex_);
-      if (planning_generation == planning_generation_) {
+      if (current == generation_) {
         auto iter = cache_.find(CacheKey::View{kind, text});
         if (iter != cache_.end()) {
           return iter->second;
@@ -110,21 +124,24 @@ class GlobalQueryCache {
       }
     }
 
-    GS_AUTO(cache_value, CompileUncached(stats, text, kind));
+    CacheKey key{kind, std::string(text)};
+    auto compiled = CompileUncached(stats, key.text, kind);
+    if (!compiled) {
+      RETURN_ERROR(compiled.error());
+    }
 
     std::unique_lock<std::shared_mutex> write_lock(mutex_);
-    if (planning_generation < planning_generation_) {
-      return cache_value;
+    // Late compiles must never roll back either generation, even if the
+    // other one advanced while compiling.
+    if (current.snapshot < generation_.snapshot ||
+        current.functions < generation_.functions) {
+      return compiled;
     }
-    // The request's GraphStats carries the planning generation of its pinned
-    // snapshot.
-    // Advance monotonically so an older pinned snapshot can never roll the
-    // global cache back after a newer generation has been observed.
-    if (planning_generation > planning_generation_) {
-      planning_generation_ = planning_generation;
+    if (current != generation_) {
+      generation_ = current;
       cache_.clear();
     }
-    return cache_.emplace(CacheKey{kind, text}, cache_value).first->second;
+    return cache_.emplace(std::move(key), std::move(*compiled)).first->second;
   }
 
   // Compile against a private graph view without reading or populating the
@@ -134,9 +151,12 @@ class GlobalQueryCache {
       const GraphStats& stats, const std::string& query,
       PlanKind kind = PlanKind::kQuery) {
     if (kind == PlanKind::kGraphRead) {
-      GS_AUTO(projection, planner_->compileProjectedGraph(query, stats));
-      auto params_type = PlanParser::parse_params_type(projection);
-      return std::make_shared<CacheValue>(std::move(projection),
+      auto projection = planner_->compileProjectedGraph(query, stats);
+      if (!projection) {
+        RETURN_ERROR(projection.error());
+      }
+      auto params_type = PlanParser::parse_params_type(*projection);
+      return std::make_shared<CacheValue>(std::move(*projection),
                                           std::move(params_type));
     }
     const auto& schema = stats.schema();
@@ -163,7 +183,7 @@ class GlobalQueryCache {
 
  private:
   std::shared_ptr<IGraphPlanner> planner_;
-  uint64_t planning_generation_;
+  PlanCacheGeneration generation_;
   PlanCacheMap cache_;
   mutable std::shared_mutex mutex_;
 };
@@ -177,23 +197,23 @@ class LocalQueryCache {
       : global_cache_(global_cache) {}
   ~LocalQueryCache() = default;
   result<std::shared_ptr<CacheValue>> Get(const GraphStats& stats,
-                                          const std::string& text,
+                                          std::string_view text,
                                           PlanKind kind = PlanKind::kQuery) {
-    const auto planning_generation = stats.planning_generation();
-    // An ExecutionSlot is leased exclusively, so its local cache only needs
-    // plans for one planning generation. Keeping the generation outside the
-    // map avoids adding it to every query key.
-    if (planning_generation_ != planning_generation) {
+    const auto current = global_cache_->generation(stats);
+    // An ExecutionSlot is leased exclusively.
+    if (current != generation_) {
       cache_.clear();
-      planning_generation_ = planning_generation;
+      generation_ = current;
     }
     auto iter = cache_.find(CacheKey::View{kind, text});
     if (iter != cache_.end()) {
       return iter->second;
     }
-    GS_AUTO(cache_value_res, global_cache_->Get(stats, text, kind));
-    cache_.emplace(CacheKey{kind, text}, cache_value_res);
-    return cache_value_res;
+    auto value = global_cache_->Get(stats, text, kind);
+    if (value) {
+      cache_.emplace(CacheKey{kind, std::string(text)}, *value);
+    }
+    return value;
   }
 
   result<std::shared_ptr<CacheValue>> CompileUncached(
@@ -203,7 +223,7 @@ class LocalQueryCache {
 
  private:
   std::shared_ptr<GlobalQueryCache> global_cache_;
-  uint64_t planning_generation_{0};
+  PlanCacheGeneration generation_;
   PlanCacheMap cache_;
 };
 }  // namespace execution

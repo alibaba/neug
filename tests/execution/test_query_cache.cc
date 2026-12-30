@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -45,6 +46,11 @@ class BlockingPlanner final : public IGraphPlanner {
     return graph;
   }
 
+  uint64_t functionCatalogVersion() const override {
+    return function_version.load();
+  }
+
+  std::atomic<uint64_t> function_version{0};
   mutable std::atomic<int> projection_compiles{0};
 
   result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
@@ -150,6 +156,47 @@ TEST_F(QueryCacheTest, GraphReadsAndQueriesShareGenerationsButNotKeys) {
       std::get<physical::Subgraph>((*next)->plan).vertex_entries(0).label_id(),
       1);
   EXPECT_EQ(late.Get(new_stats_, text, graph).value(), *next);
+  EXPECT_EQ(planner->projection_compiles.load(), 3);
+}
+
+TEST_F(QueryCacheTest, BothCachesOwnKeysFromBorrowedProjectionNames) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache first(global), second(global);
+  constexpr auto graph = PlanKind::kGraphRead;
+  const std::string name(80, 'x');
+  auto buffer = name + "trailing data";
+  auto plan = first.Get(old_stats_,
+                        std::string_view(buffer.data(), name.size()), graph);
+  ASSERT_TRUE(plan);
+  buffer[0] = 'y';
+  EXPECT_EQ(first.Get(old_stats_, name, graph).value(), *plan);
+  EXPECT_EQ(second.Get(old_stats_, name, graph).value(), *plan);
+  EXPECT_EQ(planner->projection_compiles.load(), 1);
+}
+
+TEST_F(QueryCacheTest, LateCompileCannotRollBackFunctionVersion) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache first(global), second(global);
+  constexpr auto graph = PlanKind::kGraphRead;
+  auto old = first.Get(old_stats_, "roads", graph);
+  ASSERT_TRUE(old);
+  std::thread reader([&] {
+    EXPECT_TRUE(first.Get(old_stats_, BlockingPlanner::kBlockedQuery, graph));
+  });
+  const bool started = planner->WaitUntilBlockedCompileStarts();
+  ++planner->function_version;
+  auto fresh = second.Get(old_stats_, "roads", graph);
+  planner->ReleaseBlockedCompile();
+  reader.join();
+
+  ASSERT_TRUE(started);
+  ASSERT_TRUE(fresh);
+  EXPECT_NE(*old, *fresh);
+  EXPECT_EQ(first.Get(old_stats_, "roads", graph).value(), *fresh);
+  LocalQueryCache cold(global);
+  EXPECT_EQ(cold.Get(old_stats_, "roads", graph).value(), *fresh);
   EXPECT_EQ(planner->projection_compiles.load(), 3);
 }
 
