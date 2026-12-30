@@ -132,9 +132,9 @@ static inline int dlclose(void* handle) {
 #include "gds_extension.h"
 #endif
 
+#include "neug/common/extension_state.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/main/metadata_manager.h"
-#include "neug/compiler/main/metadata_scope.h"
 #include "neug/config.h"
 #include "neug/execution/extension/extension.h"
 
@@ -784,7 +784,7 @@ Status ExtensionManager::Initialize(const std::string& canonical_name,
 #else
 
 void ExtensionManager::Open(const NeugDBConfig& config, Metadata& bootstrap) {
-  main::MetadataScope scope(bootstrap.get());
+  ExtensionScope scope(bootstrap.get());
 #ifdef NEUG_BUILTIN_FTS
   fts_ext::RegisterExtension();
   bootstrap->markLoaded(fts_ext::kExtensionCatalogName);
@@ -836,7 +836,7 @@ result<ExtensionManager::Metadata> ExtensionManager::LoadExtension(
   // Keep the candidate alive through exception handling. Even a failed Init
   // can leave callbacks and exception destructors in the loaded library.
   auto staged = base->forkForLoad();
-  main::MetadataScope scope(staged.get());
+  ExtensionScope scope(staged.get());
   try {
 #ifdef NEUG_BUILD_TEST
     if (auto it = test_initializers_.find(canonical);

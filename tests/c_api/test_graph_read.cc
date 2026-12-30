@@ -345,6 +345,18 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
   extensions.RegisterTestExtension(
       "filter_v1", [] { InstallCacheFilter(neug::DataTypeId::kInt64); });
   Query("LOAD filter_v1");
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  Query(
+      "CALL project_graph('retry_graph', ['Person'], "
+      "{'[Person,KNOWS,Person]':'cache_test_filter(r.since)'})");
+  auto check_projection = [&](size_t count) {
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, S("retry_graph"), {}, {},
+                                    Walk::Read, &walk, &error));
+    EXPECT_EQ(walk.edges.size(), count);
+  };
+  check_projection(1);
   auto generation = [&] {
     neug::SnapshotGuard pin(db->impl->graph_snapshot_store());
     return pin.get().planning_generation();
@@ -353,7 +365,9 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
       "MATCH (n:Person) WHERE cache_test_filter(n.age) RETURN count(n)";
   Query(query);
   ASSERT_EQ(Integer(Cell()), 2);
-  const auto original = db->impl->graph().metadata();
+  const auto original = std::dynamic_pointer_cast<neug::main::MetadataManager>(
+      db->impl->graph().extensions());
+  ASSERT_NE(original, nullptr);
   EXPECT_ANY_THROW(original->getCatalog()->dropFunction("cache_test_filter"));
   EXPECT_ANY_THROW(original->getCatalog()->createType(
       "sealed_probe", neug::common::DataType::Varchar()));
@@ -369,8 +383,9 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
     throw std::runtime_error("injected Init failure");
   });
   QueryError(S("LOAD retry_filter"));
+  check_projection(1);
   EXPECT_EQ(generation(), version);
-  ASSERT_EQ(db->impl->graph().metadata(), original);
+  ASSERT_EQ(db->impl->graph().extensions(), original);
   EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
             entry);
   EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
@@ -387,7 +402,10 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
         {"retry_filter", "successful retry"});
   });
   Query("LOAD retry_filter");
-  const auto current = db->impl->graph().metadata();
+  check_projection(0);
+  const auto current = std::dynamic_pointer_cast<neug::main::MetadataManager>(
+      db->impl->graph().extensions());
+  ASSERT_NE(current, nullptr);
   ASSERT_NE(current, original);
   ASSERT_TRUE(current->loaded("retry_filter"));
   EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
@@ -404,7 +422,7 @@ TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
   Query(query);
   EXPECT_EQ(Integer(Cell()), 0);
   Query("LOAD RETRY_FILTER");
-  EXPECT_EQ(db->impl->graph().metadata(), current);
+  EXPECT_EQ(db->impl->graph().extensions(), current);
   EXPECT_EQ(generation(), version + 1);
 }
 

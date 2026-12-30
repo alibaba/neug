@@ -17,7 +17,6 @@
 
 #include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/main/metadata_manager.h"
-#include "neug/compiler/main/metadata_scope.h"
 #include "neug/utils/api.h"
 
 namespace neug {

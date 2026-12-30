@@ -17,21 +17,30 @@
 
 #include "neug/utils/api.h"
 
-namespace neug::main {
-class MetadataManager;
+namespace neug {
+class ModuleFactory;
+
+// The graph carries an extension snapshot through ordinary COW publication.
+// Storage only consumes its module factories. The owner of the snapshot
+// decides which additional registrations to retain and how to build them.
+class NEUG_API ExtensionState {
+ public:
+  virtual ~ExtensionState() = default;
+  virtual ModuleFactory& modules() const = 0;
+};
 
 // The extension ABI has no context argument. Bind it to the pinned snapshot
 // only for the duration of a synchronous call, restoring nested callers.
-class NEUG_API MetadataScope {
+class NEUG_API ExtensionScope {
  public:
-  explicit MetadataScope(MetadataManager* manager);
-  ~MetadataScope();
-  MetadataScope(const MetadataScope&) = delete;
-  MetadataScope& operator=(const MetadataScope&) = delete;
+  explicit ExtensionScope(ExtensionState* state);
+  ~ExtensionScope();
+  ExtensionScope(const ExtensionScope&) = delete;
+  ExtensionScope& operator=(const ExtensionScope&) = delete;
 
-  static MetadataManager* current();
+  static ExtensionState* current();
 
  private:
-  MetadataManager* previous_;
+  ExtensionState* previous_;
 };
-}  // namespace neug::main
+}  // namespace neug

@@ -15,15 +15,14 @@
 
 #include "neug/storages/module/module_factory.h"
 
-#include "neug/compiler/main/metadata_manager.h"
-#include "neug/compiler/main/metadata_scope.h"
+#include "neug/common/extension_state.h"
 #include "neug/utils/exception/exception.h"
 
 namespace neug {
 
 ModuleFactory& ModuleFactory::instance() {
-  if (auto* metadata = main::MetadataScope::current()) {
-    return metadata->modules();
+  if (auto* state = ExtensionScope::current()) {
+    return state->modules();
   }
   return defaults();
 }

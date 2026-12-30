@@ -15,9 +15,6 @@
 
 #include "neug/compiler/main/metadata_registry.h"
 
-#if defined(BUILD_HTTP_SERVER) && !defined(_WIN32)
-#include <bthread/bthread.h>
-#endif
 #include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/exception/exception.h"
@@ -25,49 +22,9 @@
 namespace neug {
 namespace main {
 
-namespace {
-#if defined(BUILD_HTTP_SERVER) && !defined(_WIN32)
-// A service request can resume on another pthread after a yield.
-bthread_key_t metadataKey() {
-  static const auto key = [] {
-    bthread_key_t key;
-    CHECK_EQ(bthread_key_create(&key, nullptr), 0);
-    return key;
-  }();
-  return key;
-}
-#endif
-
-thread_local MetadataManager* nativeMetadata = nullptr;
-
-void setCurrent(MetadataManager* manager) {
-#if defined(BUILD_HTTP_SERVER) && !defined(_WIN32)
-  if (bthread_self()) {
-    CHECK_EQ(bthread_setspecific(metadataKey(), manager), 0);
-    return;
-  }
-#endif
-  nativeMetadata = manager;
-}
-}  // namespace
-
-MetadataManager* MetadataScope::current() {
-#if defined(BUILD_HTTP_SERVER) && !defined(_WIN32)
-  if (bthread_self()) {
-    return static_cast<MetadataManager*>(bthread_getspecific(metadataKey()));
-  }
-#endif
-  return nativeMetadata;
-}
-
-MetadataScope::MetadataScope(MetadataManager* manager) : previous_(current()) {
-  setCurrent(manager);
-}
-
-MetadataScope::~MetadataScope() { setCurrent(previous_); }
-
 MetadataManager* MetadataRegistry::getMetadata() {
-  auto* metadataManager = MetadataScope::current();
+  auto* metadataManager =
+      dynamic_cast<MetadataManager*>(ExtensionScope::current());
   if (!metadataManager) {
     THROW_INVALID_ARGUMENT_EXCEPTION("Metadata manager is not set");
   }

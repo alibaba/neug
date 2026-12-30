@@ -248,7 +248,7 @@ class OutputTestFileSystem : public fsys::RemoteFileSystem {
 
 TEST_F(OutputStreamTest, RemoteAbortExceptionsNeverEscapeDestructionOrRetry) {
   main::MetadataManager metadata;
-  main::MetadataScope scope(&metadata);
+  ExtensionScope scope(&metadata);
   auto remote = std::make_shared<OutputTestFileSystem>();
   class FileSystemHandle : public fsys::FileSystem {
    public:

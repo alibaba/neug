@@ -33,9 +33,7 @@
 
 namespace neug {
 
-namespace main {
-class MetadataManager;
-}
+class ExtensionState;
 class PropertyGraph;
 struct PendingIndex;
 class StorageIndex;
@@ -143,15 +141,15 @@ class NEUG_API GraphView {
     using std::swap;
     swap(lhs.dirty_, rhs.dirty_);
     swap(lhs.schema_, rhs.schema_);
-    swap(lhs.metadata_, rhs.metadata_);
+    swap(lhs.extensions_, rhs.extensions_);
     swap(lhs.index_manager_, rhs.index_manager_);
     swap(lhs.vertex_views_, rhs.vertex_views_);
     swap(lhs.edge_views_, rhs.edge_views_);
   }
 
   const Schema& schema() const { return *schema_; }
-  const std::shared_ptr<main::MetadataManager>& metadata() const {
-    return metadata_;
+  const std::shared_ptr<ExtensionState>& extensions() const {
+    return extensions_;
   }
   result<StorageIndex*> GetIndexByName(const std::string& name) const;
   // Used by index-scan optimization to match an exact property set.
@@ -230,7 +228,7 @@ class NEUG_API GraphView {
  private:
   // Borrowed from the PropertyGraph passed to Rebuild(); null until then.
   DirtyTracker* dirty_{nullptr};
-  std::shared_ptr<main::MetadataManager> metadata_;
+  std::shared_ptr<ExtensionState> extensions_;
   // needed by api schema().
   const Schema* schema_{nullptr};
   // read-only queries need to access index data

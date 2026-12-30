@@ -72,7 +72,8 @@ struct PrepareForServingTestFunctionSet {
 };
 
 bool HasPrepareForServingTestFunction(const NeugDB& db) {
-  return db.graph().metadata()->getCatalog()->containsFunction(
+  ExtensionScope scope(db.graph().extensions().get());
+  return main::MetadataRegistry::getCatalog()->containsFunction(
       PrepareForServingTestFunctionSet::name, false);
 }
 

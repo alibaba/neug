@@ -24,7 +24,7 @@
 #include <unordered_map>
 #include <variant>
 
-#include "neug/compiler/main/metadata_scope.h"
+#include "neug/common/extension_state.h"
 #include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/common/params_map.h"
 #include "neug/execution/execute/pipeline.h"
@@ -68,24 +68,24 @@ struct CacheKey {
 struct CacheValue {
   // Operators may borrow function pointers. Destroy the plan before releasing
   // its catalog, even after cache eviction or retirement of the graph.
-  const std::shared_ptr<main::MetadataManager> metadata;
+  const std::shared_ptr<ExtensionState> extensions;
   std::variant<Pipeline, physical::Subgraph> plan;
   ParamsMetaMap params_type;
   neug::MetaDatas result_schema;
   physical::ExecutionFlag flags;
 
-  CacheValue(std::shared_ptr<main::MetadataManager> owner, Pipeline pipeline,
+  CacheValue(std::shared_ptr<ExtensionState> owner, Pipeline pipeline,
              ParamsMetaMap params_type, const neug::MetaDatas& result_schema,
              physical::ExecutionFlag flags)
-      : metadata(std::move(owner)),
+      : extensions(std::move(owner)),
         plan(std::move(pipeline)),
         params_type(std::move(params_type)),
         result_schema(result_schema),
         flags(flags) {}
 
-  CacheValue(std::shared_ptr<main::MetadataManager> owner,
+  CacheValue(std::shared_ptr<ExtensionState> owner,
              physical::Subgraph projection, ParamsMetaMap params_type)
-      : metadata(std::move(owner)),
+      : extensions(std::move(owner)),
         plan(std::move(projection)),
         params_type(std::move(params_type)) {}
 };
@@ -144,7 +144,7 @@ class GlobalQueryCache {
   result<std::shared_ptr<CacheValue>> CompileUncached(
       const GraphStats& stats, const std::string& query,
       PlanKind kind = PlanKind::kQuery) {
-    main::MetadataScope scope(stats.metadata().get());
+    ExtensionScope scope(stats.extensions().get());
     if (kind == PlanKind::kGraphRead) {
       auto projection = planner_->compileProjectedGraph(query, stats);
       if (!projection) {
@@ -152,7 +152,7 @@ class GlobalQueryCache {
       }
       auto params_type = PlanParser::parse_params_type(*projection);
       return std::make_shared<CacheValue>(
-          stats.metadata(), std::move(*projection), std::move(params_type));
+          stats.extensions(), std::move(*projection), std::move(params_type));
     }
     const auto& schema = stats.schema();
     GS_AUTO(plan_result, planner_->compilePlan(query, &schema, stats));
@@ -172,7 +172,7 @@ class GlobalQueryCache {
     auto params_type =
         execution::PlanParser::parse_params_type(plan_result.first);
     return std::make_shared<CacheValue>(
-        stats.metadata(), std::move(pipeline_result), std::move(params_type),
+        stats.extensions(), std::move(pipeline_result), std::move(params_type),
         sch, plan_result.first.flag());
   }
 

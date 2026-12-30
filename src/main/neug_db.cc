@@ -206,7 +206,7 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     // Register extension modules before openGraphAndIngestWals opens the graph.
     extension_manager_->Open(config_, metadata);
     metadata->seal();
-    main::MetadataScope scope(metadata.get());
+    ExtensionScope scope(metadata.get());
     initPlanner(metadata);
     timestamp_t initial_visibility_ts = openGraphAndIngestWals(metadata);
     checkpoint_coordinator_ = std::make_unique<CheckpointCoordinator>(
@@ -561,7 +561,7 @@ timestamp_t NeugDB::openGraphAndIngestWals(
     }
     LOG(INFO) << "Opening graph from checkpoint " << ckp->manifest_path();
     auto graph = std::make_shared<PropertyGraph>();
-    graph->set_metadata(metadata);
+    graph->set_extensions(metadata);
     graph->Open(ckp, config_.memory_level);
 
     // Init allocators before ingesting wals

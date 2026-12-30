@@ -44,9 +44,7 @@
 
 namespace neug {
 
-namespace main {
-class MetadataManager;
-}
+class ExtensionState;
 struct CowDetachState;
 class StorageIndexManager;
 /**
@@ -210,12 +208,12 @@ class NEUG_API PropertyGraph {
    *
    * @since v0.1.0
    */
-  // Runtime metadata is part of the published graph, not checkpoint data.
-  const std::shared_ptr<main::MetadataManager>& metadata() const {
-    return metadata_;
+  // Runtime extensions follow graph publication and stay out of checkpoints.
+  const std::shared_ptr<ExtensionState>& extensions() const {
+    return extensions_;
   }
-  void set_metadata(std::shared_ptr<main::MetadataManager> metadata) {
-    metadata_ = std::move(metadata);
+  void set_extensions(std::shared_ptr<ExtensionState> extensions) {
+    extensions_ = std::move(extensions);
   }
 
   const Schema& schema() const;
@@ -703,7 +701,7 @@ class NEUG_API PropertyGraph {
   void erase_edge_table(uint32_t index);
 
   std::shared_ptr<Checkpoint> ckp_;
-  std::shared_ptr<main::MetadataManager> metadata_;
+  std::shared_ptr<ExtensionState> extensions_;
   Schema schema_;
   std::vector<std::shared_ptr<std::mutex>> v_mutex_;
   std::vector<VertexTable> vertex_tables_;

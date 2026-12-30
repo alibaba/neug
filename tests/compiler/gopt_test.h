@@ -407,7 +407,7 @@ class GOptTest : public ::testing::Test {
 
  protected:
   std::unique_ptr<main::MetadataManager> database;
-  std::optional<main::MetadataScope> scope;
+  std::optional<ExtensionScope> scope;
   std::unique_ptr<main::MetadataManager> currentQueryDatabase;
   std::unique_ptr<main::ClientContext> ctx;
   Schema currentSchema;

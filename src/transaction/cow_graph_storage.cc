@@ -121,6 +121,17 @@ Status CowGraphStorage::DropIndex(const std::string& name) {
   return Status::OK();
 }
 
+result<size_t> CowGraphStorage::ActivateExtensions(
+    std::shared_ptr<ExtensionState> extensions) {
+  auto result = ActivateIndexes();
+  if (result && graph_.extensions() != extensions) {
+    graph_.set_extensions(std::move(extensions));
+    mut_view_.Rebuild(graph_);
+    workspace_.MarkTransientMutation();
+  }
+  return result;
+}
+
 result<size_t> CowGraphStorage::ActivateIndexes() {
   auto activated = ActivateStorageIndexes(graph_, mut_view_);
   if (!activated) {

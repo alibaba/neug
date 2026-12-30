@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "kuzu_fwd.h"
+#include "neug/common/extension_state.h"
 #include "neug/compiler/main/option_config.h"
 #include "neug/compiler/storage/buffer_manager/memory_manager.h"
 #include "neug/storages/graph/graph_entry.h"
@@ -83,7 +84,7 @@ class ClientContext;
 
 // A published graph owns sealed runtime registrations. Query clones share
 // them and add schema/statistics for the pinned view.
-class NEUG_API MetadataManager {
+class NEUG_API MetadataManager : public ExtensionState {
   friend class EmbeddedShell;
   friend class ClientContext;
   friend class Connection;
@@ -97,7 +98,7 @@ class NEUG_API MetadataManager {
   MetadataManager(const MetadataManager&) = delete;
   MetadataManager& operator=(const MetadataManager&) = delete;
   MetadataManager();
-  virtual ~MetadataManager();
+  ~MetadataManager() override;
 
   catalog::Catalog* getCatalog() { return catalog.get(); }
 
@@ -111,7 +112,7 @@ class NEUG_API MetadataManager {
   // A query clone shares sealed registrations. Only LOAD forks the maps.
   std::shared_ptr<MetadataManager> forkForLoad() const;
   void seal();
-  ModuleFactory& modules() const { return *registrations_->modules; }
+  ModuleFactory& modules() const override { return *registrations_->modules; }
   bool loaded(const std::string& name) const {
     return registrations_->names.contains(name);
   }

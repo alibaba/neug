@@ -174,18 +174,18 @@ TEST_F(QueryCacheTest, BothCachesOwnKeysFromBorrowedProjectionNames) {
 TEST_F(QueryCacheTest, BothPlanKindsOwnCatalogAfterEvictionAndGraphRetirement) {
   auto planner = std::make_shared<BlockingPlanner>();
   auto global = std::make_shared<GlobalQueryCache>(planner);
-  std::weak_ptr<main::MetadataManager> retired;
+  std::weak_ptr<ExtensionState> retired;
   std::shared_ptr<CacheValue> query, projection;
   {
     PropertyGraph old_graph;
-    old_graph.set_metadata(std::make_shared<main::MetadataManager>());
-    retired = old_graph.metadata();
+    old_graph.set_extensions(std::make_shared<main::MetadataManager>());
+    retired = old_graph.extensions();
     GraphView old_view(old_graph);
     GraphStats stats(old_view, 0);
     query = global->Get(stats, "RETURN 1").value();
     projection = global->Get(stats, "roads", PlanKind::kGraphRead).value();
-    EXPECT_EQ(query->metadata, old_graph.metadata());
-    EXPECT_EQ(projection->metadata, old_graph.metadata());
+    EXPECT_EQ(query->extensions, old_graph.extensions());
+    EXPECT_EQ(projection->extensions, old_graph.extensions());
   }
   ASSERT_TRUE(global->Get(new_stats_, "RETURN 1"));
   EXPECT_FALSE(retired.expired());

@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/main/metadata_manager.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
 #include "neug/execution/utils/opr_timer.h"
@@ -399,17 +400,15 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
   // Serialize LOAD with other writers. The extension name, functions and
   // activated indexes become visible together at transaction publication.
   auto stage = [&](auto& txn) -> Status {
-    auto base = txn.statistic().metadata();
+    auto base = std::dynamic_pointer_cast<main::MetadataManager>(
+        txn.statistic().extensions());
     auto loaded = extension_manager_.LoadExtension(info.name, base);
     if (!loaded) {
       return loaded.error();
     }
-    main::MetadataScope scope(loaded->get());
+    ExtensionScope scope(loaded->get());
     auto storage = txn.OpenStorage();
-    if (*loaded != base) {
-      storage.StageMetadata(*loaded);
-    }
-    auto activated = storage.ActivateIndexes();
+    auto activated = storage.ActivateExtensions(*loaded);
     return activated ? Status::OK() : activated.error();
   };
   if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
@@ -481,7 +480,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
     execution::CacheValue& prepared_query, QueryResponse& response) {
-  main::MetadataScope scope(prepared_query.metadata.get());
+  ExtensionScope scope(prepared_query.extensions.get());
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
