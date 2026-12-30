@@ -1014,8 +1014,6 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
         def check_text():
             rows = list(conn.execute("MATCH(n:Item) RETURN n.id, bm25(n.text,'common') AS score ORDER BY score LIMIT 10;"))
             assert {r[0] for r in rows} == {0,1,2}, rows
-        if preload == "other_db":
-            loader.close()
         # Check the already-active index before loading the other extension.
         if preload == 'vector_search':
             check_vector()
@@ -1027,6 +1025,10 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
             [0,'common changed'], [1,'common inserted'], [2,'common inserted']]
         check_vector()
         check_text()
+        if preload == "other_db":
+            # Both libraries stayed resident while the second database
+            # registered its own factories and activated its pending indexes.
+            loader.close()
         # Persist repaired active-index mutations, then verify another open.
         conn.execute('CHECKPOINT;')
         conn.close()

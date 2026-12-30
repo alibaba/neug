@@ -33,7 +33,6 @@
 #include "neug/storages/checkpoint_manifest.h"
 #include "neug/storages/graph/vertex_table.h"
 #include "neug/storages/index/index_id_accessor.h"
-#include "neug/storages/module/module_factory.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/io/file/file_utils.h"
 #include "neug/utils/property/column.h"
@@ -754,7 +753,5 @@ Status FTSIndex::AppendImpl(index_id_t index_id, const IndexValues& values) {
                                 std::string(error.what()));
   }
 }
-
-NEUG_REGISTER_MODULE(FTSIndex);
 
 }  // namespace neug::fts_ext
