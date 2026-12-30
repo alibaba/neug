@@ -299,6 +299,83 @@ TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
   EXPECT_TRUE(after.edges.empty());
 }
 
+TEST_F(CApiTest, CachedProjectionAndCypherRespectPrivateSchemaChanges) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  const auto name = S("social");
+  Query("CALL project_graph('social', ['Person'], ['[Person,KNOWS,Person]'])");
+  const auto original = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.since";
+  const auto renamed = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.started";
+  auto check = [&](const char* query, const char* weight) {
+    ASSERT_NO_FATAL_FAILURE(Query(query));
+    ASSERT_EQ(Integer(Cell()), 2024);
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, name, {}, S(weight), Walk::Read,
+                                    &walk, &error));
+    ASSERT_EQ(walk.edges.size(), 1u);
+    EXPECT_EQ(walk.edges.front().weight, 2024);
+  };
+  auto rename = [&] {
+    C_OK(neug_connection_begin(connection, 0, &error));
+    ASSERT_NO_FATAL_FAILURE(Query("ALTER TABLE KNOWS RENAME since TO started"));
+    // Only the private query plan can see the new column before commit.
+    ASSERT_NO_FATAL_FAILURE(Query(renamed));
+    ASSERT_EQ(Integer(Cell()), 2024);
+    EXPECT_EQ(neug_connection_read_graph(connection, name, {}, S("started"),
+                                         UnexpectedRead, nullptr, nullptr),
+              NEUG_ERROR_ILLEGAL_STATE);
+  };
+  ASSERT_NO_FATAL_FAILURE(check(original, "since"));
+  ASSERT_NO_FATAL_FAILURE(rename());
+  C_OK(neug_connection_rollback(connection, &error));
+  QueryError(S(renamed));
+  ASSERT_NO_FATAL_FAILURE(check(original, "since"));
+  ASSERT_NO_FATAL_FAILURE(rename());
+  C_OK(neug_connection_commit(connection, &error));
+  QueryError(S(original));
+  EXPECT_EQ(neug_connection_read_graph(connection, name, {}, S("since"),
+                                       UnexpectedRead, nullptr, nullptr),
+            NEUG_ERROR_TYPE);
+  ASSERT_NO_FATAL_FAILURE(check(renamed, "started"));
+}
+
+TEST_F(CApiTest, CachedProjectionRecoversAfterBindingErrorsAndNameReuse) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  const auto name = S("social");
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  auto read = [&](const char* params, size_t expected) {
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, name, S(params), S("since"),
+                                    Walk::Read, &walk, &error));
+    EXPECT_EQ(walk.edges.size(), expected);
+  };
+  ASSERT_NO_FATAL_FAILURE(read(R"({"year":2020})", 1));
+  EXPECT_NE(neug_connection_read_graph(connection, name, {}, {}, UnexpectedRead,
+                                       nullptr, nullptr),
+            NEUG_OK);
+  EXPECT_EQ(neug_connection_read_graph(connection, name, S(R"({"year":2020})"),
+                                       S("missing"), UnexpectedRead, nullptr,
+                                       nullptr),
+            NEUG_ERROR_TYPE);
+  ASSERT_NO_FATAL_FAILURE(read(R"({"year":2025})", 0));
+  Query("CALL drop_projected_graph('social')");
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since < $cutoff'})",
+      R"({"cutoff":2025})");
+  EXPECT_NE(neug_connection_read_graph(connection, name, S(R"({"year":2020})"),
+                                       {}, UnexpectedRead, nullptr, nullptr),
+            NEUG_OK);
+  ASSERT_NO_FATAL_FAILURE(read(R"({"cutoff":2025})", 1));
+  ASSERT_NO_FATAL_FAILURE(read(R"({"cutoff":2020})", 0));
+}
+
 TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
   Contacts();
   Query(

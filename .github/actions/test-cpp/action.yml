@@ -43,7 +43,10 @@ runs:
       ctest --output-on-failure -R graph_view_test -V
       ctest --output-on-failure -R graph_snapshot_store_test -V
       ctest --output-on-failure -R utils_test -V
-      ctest --output-on-failure -R execution_test -V
+      ctest --output-on-failure --no-tests=error -R '^execution_test$' -V
+      if grep -q '^BUILD_COMPILER:BOOL=ON$' CMakeCache.txt; then
+        ctest --output-on-failure --no-tests=error -R '^test_c_api$' -V
+      fi
       export TEST_RESOURCE=${GITHUB_WORKSPACE}/tests/compiler
       ctest --output-on-failure -R gopt_test -V
       ctest --output-on-failure -R test_vertex_table -V

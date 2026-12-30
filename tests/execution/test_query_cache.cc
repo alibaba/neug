@@ -35,8 +35,11 @@ class BlockingPlanner final : public IGraphPlanner {
   std::string type() const override { return "blocking"; }
 
   result<physical::Subgraph> compileProjectedGraph(
-      const std::string&, const GraphStats& stats) const override {
+      const std::string& name, const GraphStats& stats) const override {
     ++projection_compiles;
+    if (name == kBlockedQuery && stats.planning_generation() == 0) {
+      BlockCompile();
+    }
     physical::Subgraph graph;
     graph.add_vertex_entries()->set_label_id(stats.planning_generation());
     return graph;
@@ -49,10 +52,7 @@ class BlockingPlanner final : public IGraphPlanner {
     total_compile_count_.fetch_add(1);
     if (query == kBlockedQuery) {
       blocked_compile_count_.fetch_add(1);
-      std::unique_lock<std::mutex> lock(mutex_);
-      blocked_compile_started_ = true;
-      cv_.notify_all();
-      cv_.wait(lock, [this]() { return release_blocked_compile_; });
+      BlockCompile();
     }
     physical::PhysicalPlan plan;
     plan.mutable_flag()->set_read(true);
@@ -86,9 +86,19 @@ class BlockingPlanner final : public IGraphPlanner {
  private:
   std::atomic<int> total_compile_count_{0};
   std::atomic<int> blocked_compile_count_{0};
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  bool blocked_compile_started_{false};
+  void BlockCompile() const {
+    std::unique_lock<std::mutex> lock(mutex_);
+    blocked_compile_started_ = true;
+    cv_.notify_all();
+    // A regression that holds the cache lock during planning must fail
+    // the test instead of blocking the entire suite.
+    EXPECT_TRUE(cv_.wait_for(lock, std::chrono::seconds(10),
+                             [this]() { return release_blocked_compile_; }));
+  }
+
+  mutable std::mutex mutex_;
+  mutable std::condition_variable cv_;
+  mutable bool blocked_compile_started_{false};
   bool release_blocked_compile_{false};
 };
 
@@ -141,6 +151,76 @@ TEST_F(QueryCacheTest, GraphReadsAndQueriesShareGenerationsButNotKeys) {
       1);
   EXPECT_EQ(late.Get(new_stats_, text, graph).value(), *next);
   EXPECT_EQ(planner->projection_compiles.load(), 3);
+}
+
+TEST_F(QueryCacheTest, LateProjectionCannotReplaceNewProjectionOrQuery) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache pinned(global), current(global);
+  constexpr auto graph = PlanKind::kGraphRead;
+  const std::string name = BlockingPlanner::kBlockedQuery;
+  std::shared_ptr<CacheValue> old;
+  std::thread reader([&] {
+    auto plan = pinned.Get(old_stats_, name, graph);
+    if (plan)
+      old = *plan;
+  });
+  const bool started = planner->WaitUntilBlockedCompileStarts();
+  // Publish both kinds while the old snapshot is still compiling.
+  auto query = current.Get(new_stats_, "RETURN 1");
+  auto fresh = current.Get(new_stats_, name, graph);
+  planner->ReleaseBlockedCompile();
+  reader.join();
+
+  ASSERT_TRUE(started);
+  ASSERT_NE(old, nullptr);
+  ASSERT_TRUE(query);
+  ASSERT_TRUE(fresh);
+  EXPECT_EQ(
+      std::get<physical::Subgraph>(old->plan).vertex_entries(0).label_id(), 0);
+  EXPECT_EQ(
+      std::get<physical::Subgraph>((*fresh)->plan).vertex_entries(0).label_id(),
+      1);
+  EXPECT_EQ(pinned.Get(old_stats_, name, graph).value(), old);
+  LocalQueryCache cold(global);
+  EXPECT_EQ(cold.Get(new_stats_, name, graph).value(), *fresh);
+  EXPECT_EQ(cold.Get(new_stats_, "RETURN 1").value(), *query);
+  EXPECT_EQ(pinned.Get(new_stats_, name, graph).value(), *fresh);
+  EXPECT_EQ(planner->projection_compiles.load(), 2);
+  EXPECT_EQ(planner->total_compile_count(), 1);
+}
+
+TEST_F(QueryCacheTest, MixedPlansExpireOnlyWhenTheirLastSlotAdvances) {
+  auto planner = std::make_shared<BlockingPlanner>();
+  auto global = std::make_shared<GlobalQueryCache>(planner);
+  LocalQueryCache pinned(global), writer(global);
+  constexpr auto graph = PlanKind::kGraphRead;
+  const std::string key = "RETURN 0";
+  std::weak_ptr<CacheValue> query = pinned.Get(old_stats_, key).value();
+  std::weak_ptr<CacheValue> projection =
+      pinned.Get(old_stats_, key, graph).value();
+  // Force map growth with identical text in both namespaces.
+  constexpr int count = 256;
+  for (int i = 0; i < count; ++i) {
+    auto text = "RETURN " + std::to_string(i);
+    ASSERT_TRUE(writer.Get(old_stats_, text, graph));
+    ASSERT_TRUE(writer.Get(old_stats_, text));
+  }
+  LocalQueryCache cold(global);
+  EXPECT_EQ(cold.Get(old_stats_, key).value(), query.lock());
+  EXPECT_EQ(cold.Get(old_stats_, key, graph).value(), projection.lock());
+  EXPECT_EQ(planner->total_compile_count(), count);
+  EXPECT_EQ(planner->projection_compiles.load(), count);
+
+  ASSERT_TRUE(writer.Get(new_stats_, key, graph));
+  ASSERT_TRUE(cold.Get(new_stats_, key));
+  EXPECT_FALSE(query.expired());
+  EXPECT_FALSE(projection.expired());
+  ASSERT_TRUE(pinned.Get(new_stats_, key));
+  EXPECT_TRUE(query.expired());
+  EXPECT_TRUE(projection.expired());
+  EXPECT_EQ(planner->total_compile_count(), count + 1);
+  EXPECT_EQ(planner->projection_compiles.load(), count + 1);
 }
 
 TEST_F(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
