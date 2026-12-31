@@ -1398,7 +1398,7 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
 TEST_F(NeugDBServiceTest, ConcurrentCompilationsUseTheirOwnPinnedSchemas) {
   auto conn = db_->Connect();
   auto project = conn->Query(
-      "CALL project_graph('adults', {'person':'n.age >= 18'}, "
+      "CALL project_graph('named_people', {'person':\"n.name = 'marko'\"}, "
       "{'[person, knows, person]':''});");
   ASSERT_TRUE(project) << project.error().ToString();
   conn->Close();
@@ -1425,8 +1425,16 @@ TEST_F(NeugDBServiceTest, ConcurrentCompilationsUseTheirOwnPinnedSchemas) {
       auto plan = planner->compilePlan(
           "MATCH (n:person) RETURN n." + column + " AS display_name;", stats);
       ASSERT_TRUE(plan) << plan.error().ToString();
-      auto graph = planner->compileProjectedGraph("adults", stats, nullptr);
-      ASSERT_TRUE(graph) << graph.error().ToString();
+      // The stored predicate still names the old column after the rename.
+      if (column == "name") {
+        auto graph =
+            planner->compileProjectedGraph("named_people", stats, nullptr);
+        ASSERT_TRUE(graph) << graph.error().ToString();
+      } else {
+        EXPECT_THROW(
+            planner->compileProjectedGraph("named_people", stats, nullptr),
+            exception::SchemaMismatchException);
+      }
     }
   };
   auto old_read =
