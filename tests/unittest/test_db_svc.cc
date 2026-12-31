@@ -1389,6 +1389,74 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
   EXPECT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
 }
 
+TEST_F(NeugDBServiceTest, LateReaderUsesPinnedColumnAndPreservesNewSharedPlan) {
+  NeugDBService service(*db_, config_);
+  auto reader = service.AcquireExecutionSlot();
+  auto writer = service.AcquireExecutionSlot();
+  ASSERT_TRUE(reader);
+  ASSERT_TRUE(writer);
+
+  const auto cache = db_->GetQueryCache();
+  const auto old_generation =
+      ReadPlanningGeneration(db_->graph_snapshot_store());
+  const auto new_generation = old_generation + 1;
+  const std::string old_query = "MATCH (n:person {id: 1}) RETURN n.name;";
+  const std::string new_query = "MATCH (n:person {id: 1}) RETURN n.username;";
+  const auto request =
+      RequestSerializer::SerializeRequest(old_query, "read", {});
+
+  // Pause the real read after it pins its snapshot and misses L1 and L2.
+  std::promise<uint64_t> missed;
+  auto generation = missed.get_future();
+  std::promise<void> resume;
+  auto published = resume.get_future();
+  auto pending = std::async(std::launch::async, [&] {
+    SetQueryCacheMissHookForTest([&](uint64_t pinned) {
+      missed.set_value(pinned);
+      EXPECT_EQ(published.wait_for(kBthreadTestTimeout),
+                std::future_status::ready);
+    });
+    return reader->ExecuteTransactionalRequest(request);
+  });
+
+  // Always release the reader, even if an assertion in the writer fails.
+  std::shared_ptr<execution::CacheValue> new_plan;
+  auto publish = [&] {
+    ASSERT_EQ(generation.wait_for(kBthreadTestTimeout),
+              std::future_status::ready);
+    ASSERT_EQ(generation.get(), old_generation);
+    auto ddl =
+        writer->ExecuteTransactionalRequest(RequestSerializer::SerializeRequest(
+            "ALTER TABLE person RENAME name TO username;", "schema", {}));
+    ASSERT_TRUE(ddl) << ddl.error().ToString();
+    ASSERT_EQ(ReadPlanningGeneration(db_->graph_snapshot_store()),
+              new_generation);
+    auto read = writer->ExecuteTransactionalRequest(
+        RequestSerializer::SerializeRequest(new_query, "read", {}));
+    ASSERT_TRUE(read) << read.error().ToString();
+    new_plan = cache->Lookup(new_generation, new_query);
+    ASSERT_NE(new_plan, nullptr);
+  };
+  publish();
+  resume.set_value();
+  auto read = pending.get();
+  ASSERT_TRUE(read) << read.error().ToString();
+  QueryResponse response;
+  ASSERT_TRUE(response.ParseFromString(*read));
+  ASSERT_EQ(response.row_count(), 1u);
+  ASSERT_EQ(response.arrays_size(), 1);
+  ASSERT_EQ(response.arrays(0).string_array().values_size(), 1);
+  EXPECT_EQ(response.arrays(0).string_array().values(0), "marko");
+
+  EXPECT_EQ(cache->Lookup(new_generation, new_query), new_plan);
+  EXPECT_EQ(cache->Lookup(old_generation, old_query), nullptr);
+  EXPECT_EQ(cache->Lookup(new_generation, old_query), nullptr);
+  // The same slot must discard its old L1 entry on the next request.
+  auto retry = reader->ExecuteTransactionalRequest(request);
+  ASSERT_FALSE(retry);
+  EXPECT_EQ(retry.error().error_code(), StatusCode::ERR_SCHEMA_MISMATCH);
+}
+
 TEST_F(NeugDBServiceTest, TransactionalRequestBindsBooleanParameters) {
   auto connection = db_->Connect();
   ASSERT_TRUE(

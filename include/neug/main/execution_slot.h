@@ -47,6 +47,8 @@ namespace neug {
 // maintenance; true: before each retry execution attempt.
 NEUG_API void SetInsertRetryHookForTest(std::function<void(bool)> hook,
                                         bool maintenance_unavailable = false);
+// Runs once on the calling thread after both caches miss, before compilation.
+NEUG_API void SetQueryCacheMissHookForTest(std::function<void(uint64_t)> hook);
 #endif
 
 class GraphSnapshotStore;

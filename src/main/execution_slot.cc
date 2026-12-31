@@ -52,6 +52,8 @@
 namespace neug {
 #ifdef NEUG_BUILD_TEST
 namespace {
+thread_local std::function<void(uint64_t)> query_cache_miss_hook;
+
 struct InsertRetryTestState {
   std::function<void(bool)> hook;
   bool maintenance_unavailable = false;
@@ -87,6 +89,10 @@ void SetInsertRetryHookForTest(std::function<void(bool)> hook,
   auto& state = GetInsertRetryTestState();
   state.hook = std::move(hook);
   state.maintenance_unavailable = maintenance_unavailable;
+}
+
+void SetQueryCacheMissHookForTest(std::function<void(uint64_t)> hook) {
+  query_cache_miss_hook = std::move(hook);
 }
 #endif
 
@@ -330,6 +336,11 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
     if (auto plan = pipeline_cache_.Lookup(generation, query)) {
       return plan;
     }
+#ifdef NEUG_BUILD_TEST
+    if (auto hook = std::exchange(query_cache_miss_hook, {})) {
+      hook(generation);
+    }
+#endif
   }
 
   auto compiled = execution::CompileQuery(*planner_, stats, query);
