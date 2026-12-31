@@ -228,7 +228,7 @@ python3 tools/python_bind/example/pattern_match_demo.py
 
 ## Using the Locally Built Extension
 
-The build above produces `build/extension/pattern_matching/libpattern_matching-abi3.neug_extension`. `LOAD pattern_matching;` resolves to `<home>/extension/pattern_matching/libpattern_matching-abi3.neug_extension`, where `<home>` comes from the `NEUG_EXTENSION_HOME_PYENV` environment variable.
+The build above produces `build/extension/pattern_matching/libpattern_matching-abi2.neug_extension`. `LOAD pattern_matching;` resolves to `<home>/extension/pattern_matching/libpattern_matching-abi2.neug_extension`, where `<home>` comes from the `NEUG_EXTENSION_HOME_PYENV` environment variable.
 
 When you use the in-repo Python bindings this is automatic: importing `neug` discovers `neug_py_bind` under the build tree and sets `NEUG_EXTENSION_HOME_PYENV` to `<repo>/build` for you, so `LOAD pattern_matching;` picks up the freshly built library with no extra setup:
 

@@ -230,7 +230,7 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
   EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
 }
 
-TEST(FTSExtensionTest, UpgradeSkipsOlderLibrariesAndActivatesPendingIndex) {
+TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
   const auto root = FindBuildRoot();
   ASSERT_FALSE(root.empty());
   TemporaryDatabaseDirectory data, home;
@@ -250,14 +250,12 @@ TEST(FTSExtensionTest, UpgradeSkipsOlderLibrariesAndActivatesPendingIndex) {
     ASSERT_TRUE(conn->Query("CREATE INDEX item_fts ON Item USING FTS (text);"));
   }
 
-  // A fallback to either legacy path would load a real library and
-  // activate the index before the matching ABI is installed.
+  // Leave a loadable library at the v0.4.1 path. A fallback would succeed
+  // and mask the upgrade error if the test used a corrupt file instead.
   ScopedEnvironmentVariable upgraded("NEUG_EXTENSION_HOME_PYENV",
                                      home.path().string());
   const auto legacy = dir / "libfts.neug_extension";
   std::filesystem::create_symlink(library, legacy);
-  const auto abi2 = dir / "libfts-abi2.neug_extension";
-  std::filesystem::create_symlink(library, abi2);
   NeugDBConfig config(data.path().string(), 1);
   config.auto_load_extension = true;
   NeugDB reopened;
@@ -294,7 +292,6 @@ TEST(FTSExtensionTest, UpgradeSkipsOlderLibrariesAndActivatesPendingIndex) {
   ASSERT_EQ(hits->length(), 1);
   EXPECT_EQ(hits->response().arrays(0).int64_array().values(0), 1);
   EXPECT_TRUE(std::filesystem::exists(legacy));
-  EXPECT_TRUE(std::filesystem::exists(abi2));
 }
 
 TEST(FTSExtensionTest, JiebaOptionSupportsChineseSearch) {

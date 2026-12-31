@@ -51,7 +51,7 @@ If `BUILD_EXTENSIONS` names an extension that is neither built-in nor registered
 The shared library is written to:
 
 ```text
-<build>/extension/<name>/lib<name>-abi3.neug_extension
+<build>/extension/<name>/lib<name>-abi2.neug_extension
 ```
 
 At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
@@ -61,9 +61,9 @@ LOAD my_ext;
 ```
 
 The root `NEUG_EXTENSION_ABI` file defines the native extension ABI. The CMake
-helper adds the current tag (`-abi3`) to the filename. Keep this tag when
+helper adds the current tag (`-abi2`) to the filename. Keep this tag when
 packaging the library. Linux repositories may additionally use
-`lib<name>-cxx11abi-abi3.neug_extension` for the libstdc++ C++11 variant.
+`lib<name>-cxx11abi-abi2.neug_extension` for the libstdc++ C++11 variant.
 Both variants install locally under the normal ABI-tagged name.
 
 Rebuild older extensions against the matching NeuG runtime. Changing a
@@ -96,11 +96,13 @@ another transaction renames it to `username`. When the reader compiles
 The alias belongs to that query. The next reader sees `username`.
 Both readers can use the same registered functions.
 
-### Migrating C++ integrations to ABI 3
+### Updating C++ integrations
 
 Rebuild C++ applications and native extensions with matching headers and
 libraries. The layouts of `NeugDB`, `MetadataManager` and the planner have
-changed. The C and Rust APIs are unchanged.
+changed. The C and Rust APIs are unchanged. This development change keeps
+the current extension filename. Rebuild local extensions compiled against
+earlier development snapshots before loading them into this build.
 
 - For a scoped lookup, keep `auto scope = db.extension_manager().EnterScope();`
   alive for the duration of the lookup. It restores the previous database on
