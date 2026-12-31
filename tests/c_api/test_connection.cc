@@ -43,6 +43,32 @@ TEST_F(CApiTest, SchemaStringOutlivesTheConnectionAndTransaction) {
   EXPECT_EQ(committed_json.find("Uncommitted"), std::string::npos);
 }
 
+TEST_F(CApiTest, PrivateSchemaPlansStayOutOfTheCypherCaches) {
+  Contacts();
+  const auto original = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.since";
+  const auto renamed = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.started";
+  auto rename = [&] {
+    C_OK(neug_connection_begin(connection, 0, &error));
+    ASSERT_NO_FATAL_FAILURE(Query("ALTER TABLE KNOWS RENAME since TO started"));
+    ASSERT_NO_FATAL_FAILURE(Query(renamed));
+    ASSERT_EQ(Integer(Cell()), 2024);
+  };
+  Query(original);
+  ASSERT_EQ(Integer(Cell()), 2024);
+  ASSERT_NO_FATAL_FAILURE(rename());
+  // The warmed plan for the old name must also be invisible to the writer.
+  QueryError(S(original));
+  C_OK(neug_connection_rollback(connection, &error));
+  QueryError(S(renamed));
+  Query(original);
+  ASSERT_EQ(Integer(Cell()), 2024);
+  ASSERT_NO_FATAL_FAILURE(rename());
+  C_OK(neug_connection_commit(connection, &error));
+  QueryError(S(original));
+  Query(renamed);
+  EXPECT_EQ(Integer(Cell()), 2024);
+}
+
 TEST_F(CApiTest, SchemaIsAvailableThroughQueries) {
   Contacts();
   Query("CALL SHOW_NODE_TABLES() RETURN vertex_label_name, primary_key;");

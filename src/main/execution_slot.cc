@@ -28,6 +28,7 @@
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/execution/utils/opr_timer.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/checkpoint_coordinator.h"
@@ -51,6 +52,8 @@
 namespace neug {
 #ifdef NEUG_BUILD_TEST
 namespace {
+thread_local std::function<void(uint64_t)> query_cache_miss_hook;
+
 struct InsertRetryTestState {
   std::function<void(bool)> hook;
   bool maintenance_unavailable = false;
@@ -86,6 +89,10 @@ void SetInsertRetryHookForTest(std::function<void(bool)> hook,
   auto& state = GetInsertRetryTestState();
   state.hook = std::move(hook);
   state.maintenance_unavailable = maintenance_unavailable;
+}
+
+void SetQueryCacheMissHookForTest(std::function<void(uint64_t)> hook) {
+  query_cache_miss_hook = std::move(hook);
 }
 #endif
 
@@ -127,7 +134,7 @@ void ExecutionSlotLease::reset() noexcept {
 
 namespace {
 
-Status executePreparedPipeline(execution::CacheValue& prepared_query,
+Status executePreparedPipeline(execution::PreparedQuery& prepared_query,
                                ExplainMode explain_mode,
                                const execution::ParamsMap& parameters,
                                IStorageInterface& storage,
@@ -199,7 +206,7 @@ Status executeCheckpoint(ExplainMode explain_mode,
 }
 
 Status validateQueryAnalysis(const QueryAnalysis& analysis,
-                             const execution::CacheValue& prepared_query) {
+                             const execution::PreparedQuery& prepared_query) {
   if (analysis.checkpoint() != prepared_query.flags.checkpoint()) {
     return Status::InternalError(
         "Lightweight query analysis does not match the compiled plan.");
@@ -311,7 +318,7 @@ ExecutionSlot::BeginInPlaceCompactionTransaction() {
                                       version_manager_, ts);
 }
 
-result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
+result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
     const GraphStats& stats, const std::string& query, int32_t num_threads,
     QueryCacheMode cache_mode) {
   if (num_threads == 0) {
@@ -323,10 +330,25 @@ result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
                         "Number of threads must be greater than 0"));
   }
 
-  if (cache_mode == QueryCacheMode::kBypassShared) {
-    return pipeline_cache_.CompileUncached(stats, query);
+  const bool shared = cache_mode == QueryCacheMode::kShared;
+  const auto generation = stats.planning_generation();
+  if (shared) {
+    if (auto plan = pipeline_cache_.Lookup(generation, query)) {
+      return plan;
+    }
+#ifdef NEUG_BUILD_TEST
+    if (auto hook = std::exchange(query_cache_miss_hook, {})) {
+      hook(generation);
+    }
+#endif
   }
-  return pipeline_cache_.Get(stats, query);
+
+  auto compiled = execution::CompileQuery(*planner_, stats, query);
+  if (!compiled || !shared) {
+    return compiled;
+  }
+  // Another slot may have published a plan while this slot was compiling.
+  return pipeline_cache_.InsertOrGet(generation, query, std::move(*compiled));
 }
 
 Status ExecutionSlot::validateAdminRequest(const AdminRequest& request,
@@ -478,7 +500,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
@@ -522,10 +544,10 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
     const AnalyzedQuery query{query_string, analysis, resolved_mode, parameters,
                               num_threads};
     QueryResponse response;
-    auto prepare_query =
-        [this, &query](
-            const GraphStats& stats, QueryCacheMode cache_mode,
-            bool read_only) -> result<std::shared_ptr<execution::CacheValue>> {
+    auto prepare_query = [this, &query](const GraphStats& stats,
+                                        QueryCacheMode cache_mode,
+                                        bool read_only)
+        -> result<std::shared_ptr<execution::PreparedQuery>> {
       auto prepared =
           prepareQuery(stats, query.text, query.num_threads, cache_mode);
       if (NEUG_UNLIKELY(!prepared)) {
@@ -590,7 +612,7 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
 
 Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
                                           const AnalyzedQuery&,
-                                          execution::CacheValue&,
+                                          execution::PreparedQuery&,
                                           QueryResponse&) {
   return Status(StatusCode::ERR_NOT_SUPPORTED,
                 "COPY FROM in an explicit transaction is supported only "
@@ -599,7 +621,7 @@ Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
 
 Status ExecutionSlot::executeExplicitCopy(
     CurrentCowWriteTransaction& transaction, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
   const bool copy_temp = prepared_query.flags.create_temp_table();
   auto storage = transaction.OpenBulkStorage();
   if (!copy_temp) {

@@ -29,8 +29,6 @@
 #include "neug/common/columns/value_columns.h"
 #include "neug/common/types/data_chunk.h"
 #include "neug/common/types/value.h"
-#include "neug/compiler/planner/graph_planner.h"
-#include "neug/execution/execute/query_cache.h"
 #include "neug/storages/checkpoint_manager.h"
 #include "neug/storages/container/i_container.h"
 #include "neug/storages/graph/graph_interface.h"
@@ -122,19 +120,6 @@ class FailingInsertIndex : public ExampleIndex {
   }
 };
 
-class StubPlanner : public IGraphPlanner {
- public:
-  std::string type() const override { return "stub"; }
-
-  result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
-      const std::string&, const Schema*, const GraphStats&) override {
-    RETURN_STATUS_ERROR(StatusCode::ERR_NOT_SUPPORTED,
-                        "StubPlanner does not compile plans");
-  }
-
-  QueryAnalysis analyzeQuery(const std::string&) const override { return {}; }
-};
-
 class TPIndexTest : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -183,8 +168,6 @@ class TPIndexTest : public ::testing::Test {
     ap_ = std::make_unique<BulkCowGraphStorage>(*workspace_, 0, 0, allocator_);
     version_manager_.init_ts({0, 0}, 1);
     wal_writer_.records.clear();
-    auto global_cache = std::make_shared<execution::GlobalQueryCache>(
-        std::make_shared<StubPlanner>());
   }
 
   void StartSnapshotStore() {
