@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/NEUG_VERSION NEUG_VERSION)
+# Native extension ABI 1 used untagged files and process-wide registration.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/NEUG_EXTENSION_ABI")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/NEUG_EXTENSION_ABI" NEUG_EXTENSION_ABI)
+if(NOT NEUG_EXTENSION_ABI MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "NEUG_EXTENSION_ABI must be a positive integer")
+endif()
+set(NEUG_EXTENSION_SUFFIX "-abi${NEUG_EXTENSION_ABI}.neug_extension")
 # Strip trailing newline
 string(REGEX REPLACE "\n$" "" NEUG_VERSION "${NEUG_VERSION}")
 

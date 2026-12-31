@@ -9,6 +9,7 @@
 #include "column_assertions.h"
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
+#include "neug/version.h"
 
 class TestJsonExtension : public ::testing::Test {
  protected:
@@ -241,7 +242,8 @@ TEST_F(ExtensionConfigTest, LocalLoadDoesNotAttemptInstallation) {
 TEST_F(ExtensionConfigTest, BuildSettingControlsUninstall) {
   const auto extension_dir = extension_home_ / "extension" / "gds";
   std::filesystem::create_directories(extension_dir);
-  std::ofstream(extension_dir / "libgds.neug_extension") << "local contents";
+  const auto library = extension_dir / "libgds" NEUG_EXTENSION_SUFFIX;
+  std::ofstream(library) << "local contents";
   auto result = connection_->Query("UNINSTALL gds");
   if (!NEUG_LITE) {
     ASSERT_TRUE(result) << result.error().ToString();
@@ -251,8 +253,22 @@ TEST_F(ExtensionConfigTest, BuildSettingControlsUninstall) {
     EXPECT_EQ(result.error().error_code(), neug::StatusCode::ERR_NOT_SUPPORTED);
     EXPECT_NE(result.error().error_message().find("UNINSTALL is unavailable"),
               std::string::npos);
-    std::ifstream input(extension_dir / "libgds.neug_extension");
+    std::ifstream input(library);
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}),
               "local contents");
   }
 }
+
+#if !NEUG_LITE
+TEST_F(ExtensionConfigTest, UninstallPreservesOtherExtensionAbis) {
+  const auto dir = extension_home_ / "extension" / "fts";
+  std::filesystem::create_directories(dir);
+  const auto legacy = dir / "libfts.neug_extension";
+  const auto current = dir / "libfts" NEUG_EXTENSION_SUFFIX;
+  std::ofstream(legacy) << "previous release";
+  std::ofstream(current) << "current release";
+  ASSERT_TRUE(connection_->Query("UNINSTALL fts"));
+  EXPECT_FALSE(std::filesystem::exists(current));
+  EXPECT_TRUE(std::filesystem::exists(legacy));
+}
+#endif

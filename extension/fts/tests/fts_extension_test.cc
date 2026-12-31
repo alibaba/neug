@@ -46,6 +46,7 @@
 #include "neug/storages/module/module_factory.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/property/column.h"
+#include "neug/version.h"
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -156,7 +157,7 @@ std::filesystem::path GetExecutablePath() {
 std::string FindBuildRoot() {
   auto directory = GetExecutablePath().parent_path();
   const auto extension_path =
-      std::filesystem::path("extension/fts/libfts.neug_extension");
+      std::filesystem::path("extension/fts/libfts" NEUG_EXTENSION_SUFFIX);
   for (int i = 0; i < 8; ++i) {
     if (std::filesystem::exists(directory / extension_path)) {
       return directory.string();
@@ -230,6 +231,70 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
   EXPECT_FALSE(
       main::MetadataRegistry::getCatalog()->containsFunction("BM25", false));
   EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
+}
+
+TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
+  const auto root = FindBuildRoot();
+  ASSERT_FALSE(root.empty());
+  TemporaryDatabaseDirectory data, home;
+  const auto dir = home.path() / "extension/fts";
+  std::filesystem::create_directories(dir);
+  const auto library = std::filesystem::path(root) / "extension/fts" /
+                       "libfts" NEUG_EXTENSION_SUFFIX;
+  {
+    ScopedEnvironmentVariable original("NEUG_EXTENSION_HOME_PYENV", root);
+    NeugDB seed;
+    ASSERT_TRUE(seed.Open(data.path()));
+    auto conn = seed.Connect();
+    ASSERT_TRUE(conn->Query("LOAD fts;"));
+    ASSERT_TRUE(conn->Query(
+        "CREATE NODE TABLE Item(id INT64 PRIMARY KEY, text STRING);"));
+    ASSERT_TRUE(conn->Query("CREATE (:Item {id: 1, text: 'durable fox'});"));
+    ASSERT_TRUE(conn->Query("CREATE INDEX item_fts ON Item USING FTS (text);"));
+  }
+
+  // Leave a loadable library at the v0.4.1 path. A fallback would succeed
+  // and mask the upgrade error if the test used a corrupt file instead.
+  ScopedEnvironmentVariable upgraded("NEUG_EXTENSION_HOME_PYENV",
+                                     home.path().string());
+  const auto legacy = dir / "libfts.neug_extension";
+  std::filesystem::create_symlink(library, legacy);
+  NeugDBConfig config(data.path().string(), 1);
+  config.auto_load_extension = true;
+  NeugDB reopened;
+  ASSERT_TRUE(reopened.Open(config));
+  ASSERT_FALSE(reopened.extension_manager().IsLoaded("fts"));
+  auto conn = reopened.Connect();
+  auto rejected = conn->Query("LOAD fts;");
+  ASSERT_FALSE(rejected);
+  EXPECT_NE(rejected.error().error_message().find("INSTALL fts"),
+            std::string::npos);
+  auto pending = conn->Query("CALL SHOW_INDEXES() RETURN *;");
+  ASSERT_TRUE(pending);
+  ASSERT_EQ(pending->length(), 1);
+  EXPECT_EQ(pending->response().arrays(5).string_array().values(0), "pending");
+
+  // Both databases use the same library image. Init must register the
+  // factory in each database even when the image is already resident.
+  std::filesystem::create_symlink(library, dir / library.filename());
+  NeugDB first;
+  NeugDBConfig other(":memory:", 1);
+  other.auto_load_extension = true;
+  ASSERT_TRUE(first.Open(other));
+  ASSERT_TRUE(first.extension_manager().IsLoaded("fts"));
+  auto load = conn->Query("LOAD fts;");
+  ASSERT_TRUE(load) << load.error().ToString();
+  auto active = conn->Query("CALL SHOW_INDEXES() RETURN *;");
+  ASSERT_TRUE(active);
+  ASSERT_EQ(active->length(), 1);
+  EXPECT_EQ(active->response().arrays(5).string_array().values(0), "active");
+  auto hits = conn->Query(
+      "MATCH (i:Item) RETURN i.id, bm25(i.text, 'durable') "
+      "AS score ORDER BY score ASC LIMIT 10;");
+  ASSERT_TRUE(hits) << hits.error().ToString();
+  ASSERT_EQ(hits->length(), 1);
+  EXPECT_EQ(hits->response().arrays(0).int64_array().values(0), 1);
+  EXPECT_TRUE(std::filesystem::exists(legacy));
 }
 
 TEST(FTSExtensionTest, JiebaOptionSupportsChineseSearch) {

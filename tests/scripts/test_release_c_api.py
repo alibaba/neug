@@ -50,9 +50,11 @@ class ReleaseChecks(unittest.TestCase):
             files["proto/error.proto"] = b"test protocol"
             files["NOTICE.txt"] = b"test notice"
             runtime = "bin" if release.PLATFORMS[platform] == "Windows" else "lib"
+            abi = overrides.get("extension_abi")
+            tag = f"-abi{abi}" if abi is not None else ""
             for extension in extensions:
                 files[
-                    f"{runtime}/extension/{extension}/lib{extension}.neug_extension"
+                    f"{runtime}/extension/{extension}/lib{extension}{tag}.neug_extension"
                 ] = b"test extension"
         metadata = {
             "version": "1.2.3",
@@ -148,6 +150,10 @@ class ReleaseChecks(unittest.TestCase):
         self.assets.mkdir()
         platform = "linux-x86_64"
         self.make_archive(platform, archive_variant="full")
+        release.validate_packages(
+            self.assets, "v1.2.3", [platform], self.commit, "full"
+        )
+        self.make_archive(platform, archive_variant="full", extension_abi=2)
         release.validate_packages(
             self.assets, "v1.2.3", [platform], self.commit, "full"
         )

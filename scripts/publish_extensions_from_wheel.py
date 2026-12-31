@@ -12,6 +12,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+EXTENSION_ABI = (
+    (Path(__file__).resolve().parents[1] / "NEUG_EXTENSION_ABI").read_text().strip()
+)
+EXTENSION_SUFFIX = f"-abi{EXTENSION_ABI}.neug_extension"
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -104,7 +109,7 @@ def extract_extensions(
     with zipfile.ZipFile(wheel) as archive:
         members = set(archive.namelist())
         for extension in extensions:
-            filename = f"lib{extension}.neug_extension"
+            filename = f"lib{extension}{EXTENSION_SUFFIX}"
             member = f"extension/{extension}/{filename}"
             if member not in members:
                 message = (
@@ -200,8 +205,8 @@ def publish_from_artifacts(
         }
         pattern = f"extension-packages-{platform}-*"
         for artifact_dir in sorted(artifacts_root.glob(pattern)):
-            for path in sorted(artifact_dir.glob("*.neug_extension")):
-                name = path.name.removeprefix("lib").removesuffix(".neug_extension")
+            for path in sorted(artifact_dir.glob(f"lib*{EXTENSION_SUFFIX}")):
+                name = path.name.removeprefix("lib").removesuffix(EXTENSION_SUFFIX)
                 abi = "cxx11abi" if name.endswith("-cxx11abi") else "default"
                 extension = name.removesuffix("-cxx11abi")
                 checksum = path.with_name(path.name + ".sha256")

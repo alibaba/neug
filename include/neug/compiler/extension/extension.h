@@ -29,6 +29,7 @@
 #include "neug/compiler/function/function.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/api.h"
+#include "neug/version.h"
 
 #define ADD_EXTENSION_OPTION(OPTION) \
   db->addExtensionOption(OPTION::NAME, OPTION::TYPE, OPTION::getDefaultValue())
@@ -92,7 +93,8 @@ struct NEUG_API ExtensionUtils {
 
   static constexpr const char* SHARED_LIB_REPO = "v{}/{}/common/{}";
 
-  static constexpr const char* EXTENSION_FILE_NAME = "lib{}.neug_extension";
+  static constexpr const char* EXTENSION_FILE_NAME =
+      "lib{}" NEUG_EXTENSION_SUFFIX;
 
   static constexpr const char* EXTENSION_LOADER_SUFFIX = "_loader";
 

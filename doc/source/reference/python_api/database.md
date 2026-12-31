@@ -105,7 +105,7 @@ Open a database.
     loading disabled; set the option to `True` to enable it.
 
     When enabled, NeuG scans direct subdirectories of `<extension home>/extension`
-    for `<name>/lib<name>.neug_extension`, without installing or downloading packages.
+    for `<name>/lib<name>-abi2.neug_extension`, without installing or downloading packages.
 
     A missing directory or a loading failure logs ERROR without interrupting database
     opening, and other extensions are still attempted. An empty directory is a no-op.

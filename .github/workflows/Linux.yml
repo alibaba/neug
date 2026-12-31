@@ -16,6 +16,7 @@ on:
       - tests/**
       - CMakeLists.txt
       - NEUG_VERSION
+      - NEUG_EXTENSION_ABI
       - .gitmodules
       - scripts/**
       - .github/workflows/Linux.yml
@@ -45,6 +46,7 @@ on:
       - tests/**
       - CMakeLists.txt
       - NEUG_VERSION
+      - NEUG_EXTENSION_ABI
       - .gitmodules
       - scripts/**
       - .github/workflows/Linux.yml
@@ -136,6 +138,7 @@ jobs:
       with:
         filters: |
           extension:
+            - 'NEUG_EXTENSION_ABI'
             - '.github/actions/test-cpp/**'
             - '.github/actions/test-python/**'
             - 'CMakeLists.txt'
@@ -162,6 +165,7 @@ jobs:
             - 'tools/python_bind/tests/resources/graphalytics/**'
             - 'tools/python_bind/example/complex_test.py'
           wheel:
+            - 'NEUG_EXTENSION_ABI'
             - 'tools/python_bind/setup.py'
             - 'tools/python_bind/pyproject.toml'
             - 'tools/python_bind/Makefile'
@@ -170,6 +174,7 @@ jobs:
             - '.github/actions/package-wheel/**'
             - '.github/actions/test-python/**'
           npm:
+            - 'NEUG_EXTENSION_ABI'
             - '.github/actions/checkout-nodejs-sdk/**'
             - 'tools/CMakeLists.txt'
             - 'include/neug/c/**'
@@ -323,8 +328,6 @@ jobs:
         make build
         echo "CCache stats after build"
         ccache --show-stats
-        cd "$GITHUB_WORKSPACE/tools/nodejs_bind"
-        make stage BUILD_TYPE=Release
       env:
         EXTENSION_LIST: ${{ (inputs.extensions != '' || steps.changes.outputs.extension == 'true') && (inputs.extensions || fromJSON(needs.ci-plan.outputs.plan).extensions) || '' }}
         EXTENSION_CONFIG: ${{ steps.extension_fixture.outputs.config }}

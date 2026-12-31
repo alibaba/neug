@@ -51,7 +51,7 @@ If `BUILD_EXTENSIONS` names an extension that is neither built-in nor registered
 The shared library is written to:
 
 ```text
-<build>/extension/<name>/lib<name>.neug_extension
+<build>/extension/<name>/lib<name>-abi2.neug_extension
 ```
 
 At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
@@ -60,7 +60,14 @@ At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/
 LOAD my_ext;
 ```
 
-Build the extension against the NeuG runtime you load it into. If your extension
+The root `NEUG_EXTENSION_ABI` file defines the native extension ABI. The CMake
+helper adds the current tag (`-abi2`) to the filename. Keep this tag when
+packaging the library. Linux repositories may additionally use
+`lib<name>-cxx11abi-abi2.neug_extension` for the libstdc++ C++11 variant.
+Both variants install locally under the normal ABI-tagged name.
+
+Rebuild older extensions against the matching NeuG runtime. Changing a
+filename cannot update a library's registration behavior. If your extension
 called `ExtensionAPI::getLoadedExtensions()`, switch to
 `ExtensionAPI::getLoadedExtensionsSnapshot()` and rebuild. The new function
 returns a copy of the current database's entries. It uses a distinct symbol so
