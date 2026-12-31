@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/main/metadata_manager.h"
 #include "neug/compiler/planner/gopt_planner.h"
 #include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/execute/plan_parser.h"
@@ -200,11 +201,10 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     checkpoint_mgr_.Open(config_.data_dir, recover_workspace);
     VLOG(1) << "Opening NeuGDB at " << checkpoint_mgr_.database_dir();
     neug::execution::PlanParser::get().init();
-    // Extensions register functions through the planner metadata registry.
+    metadata_ = std::make_shared<main::MetadataManager>();
     initPlanner();
-    auto& metadata = planner_->metadata();
-    ExtensionScope scope(metadata);
-    extension_manager_ = std::make_unique<ExtensionManager>(metadata);
+    extension_manager_ = std::make_unique<ExtensionManager>(*metadata_);
+    auto scope = extension_manager_->EnterScope();
     // Register extension modules before openGraphAndIngestWals opens the graph.
     extension_manager_->Open(config_);
     timestamp_t initial_visibility_ts = openGraphAndIngestWals();
@@ -236,12 +236,13 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     initQueryRuntime();
   } catch (...) {
     clearQueryRuntime();
-    extension_manager_.reset();
-    planner_.reset();
     version_manager_.reset();
     checkpoint_coordinator_.reset();
     wal_writers_.reset();
     snapshot_store_.reset();
+    extension_manager_.reset();
+    planner_.reset();
+    metadata_.reset();
     allocators_.clear();
     checkpoint_mgr_.Close();
     cleanupTemporaryWorkspace();
@@ -278,7 +279,7 @@ void NeugDB::Close() {
     // Release every ExecutionSlot before a shutdown checkpoint consumes the
     // live graph. The manager stays reusable only if preparation fails before
     // that destructive phase and the caller retries Close().
-    ExtensionScope scope(planner_->metadata());
+    auto scope = extension_manager_->EnterScope();
     closeAllConnections();
     if (config_.mode == DBMode::READ_WRITE && config_.checkpoint_on_close) {
       VLOG(1) << "Creating checkpoint on close...";
@@ -303,6 +304,7 @@ void NeugDB::Close() {
   snapshot_store_.reset();
   extension_manager_.reset();
   planner_.reset();
+  metadata_.reset();
   allocators_.clear();
   checkpoint_mgr_.Close();
   cleanupTemporaryWorkspace();
@@ -621,7 +623,7 @@ timestamp_t NeugDB::ingestWals(IWalParser& parser,
 
 void NeugDB::initPlanner() {
   if (config_.planner_kind == "gopt") {
-    planner_ = std::make_shared<GOptPlanner>();
+    planner_ = std::make_shared<GOptPlanner>(metadata_);
   } else {
     THROW_INVALID_ARGUMENT_EXCEPTION("Invalid planner kind: " +
                                      config_.planner_kind);

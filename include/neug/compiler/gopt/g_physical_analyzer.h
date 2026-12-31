@@ -25,7 +25,6 @@
 #include "neug/compiler/function/export/export_function.h"
 #include "neug/compiler/function/table/scan_file_function.h"
 #include "neug/compiler/gopt/g_alias_manager.h"
-#include "neug/compiler/main/metadata_manager.h"
 #include "neug/compiler/planner/operator/ddl/logical_create_table.h"
 #include "neug/compiler/planner/operator/logical_hash_join.h"
 #include "neug/compiler/planner/operator/logical_operator.h"
@@ -57,8 +56,7 @@ struct ExecutionFlag {
 
 class GPhysicalAnalyzer {
  public:
-  explicit GPhysicalAnalyzer(main::MetadataManager* metadataManager)
-      : metadataManager(metadataManager) {}
+  explicit GPhysicalAnalyzer(catalog::Catalog* catalog) : catalog(catalog) {}
   ExecutionFlag analyze(const planner::LogicalPlan& plan) {
     auto skipScanNames = std::vector<std::string>();
     analyzeOperator(*plan.getLastOperator(), skipScanNames);
@@ -161,8 +159,7 @@ class GPhysicalAnalyzer {
       }
     } else if (child->getOperatorType() ==
                planner::LogicalOperatorType::HASH_JOIN) {
-      auto pkJoin =
-          getScanFromPKJoin(metadataManager->getCatalog(), child.get());
+      auto pkJoin = getScanFromPKJoin(catalog, child.get());
       if (pkJoin) {
         result.push_back(pkJoin->getAliasName());
       }
@@ -325,7 +322,7 @@ class GPhysicalAnalyzer {
 
  private:
   ExecutionFlag flag;
-  main::MetadataManager* metadataManager;
+  catalog::Catalog* catalog;
   std::shared_ptr<planner::LogicalOperator> preQuery;
 };
 

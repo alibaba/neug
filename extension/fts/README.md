@@ -35,7 +35,7 @@ extension file:
 
 ```text
 build/extension/fts/
-└── libfts-abi2.neug_extension
+└── libfts-abi3.neug_extension
 ```
 
 The extension includes a compressed Jieba dictionary and HMM model. By default,

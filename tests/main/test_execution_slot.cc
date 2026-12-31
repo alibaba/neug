@@ -350,6 +350,8 @@ TEST(NeugDBLifecycleTest, FailedOpenCanBeRetried) {
 
   NeugDB db;
   EXPECT_THROW(db.Open(invalid_config), exception::InvalidArgumentException);
+  EXPECT_TRUE(db.IsClosed());
+  EXPECT_FALSE(db.GetPlanner());
 
   auto valid_config = invalid_config;
   valid_config.planner_kind = "gopt";

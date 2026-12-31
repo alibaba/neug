@@ -59,7 +59,7 @@ class TableFunctionCall;
 
 namespace main {
 struct DBConfig;
-class MetadataManager;
+class CompilationContext;
 class DatabaseManager;
 class AttachedKuzuDatabase;
 struct SpillToDiskSetting;
@@ -91,7 +91,7 @@ class NEUG_API ClientContext {
  public:
   ClientContext(const ClientContext&) = delete;
   ClientContext& operator=(const ClientContext&) = delete;
-  explicit ClientContext(MetadataManager* database);
+  explicit ClientContext(CompilationContext& compilation);
 
   ~ClientContext();
 
@@ -106,8 +106,7 @@ class NEUG_API ClientContext {
   // Extension
   void setExtensionOption(std::string name, ::neug::Value value);
 
-  MetadataManager* getMetadataManager() const { return localDatabase; }
-  std::shared_ptr<GraphStats> getGraphStats() const;
+  const GraphStats& getGraphStats() const;
   storage::MemoryManager* getMemoryManager() const;
   catalog::Catalog* getCatalog() const;
   common::VirtualFileSystem* getVFSUnsafe() const;
@@ -146,8 +145,7 @@ class NEUG_API ClientContext {
   std::vector<function::ScanReplacement> scanReplacements;
   // Extension configurable settings.
   std::unordered_map<std::string, ::neug::Value> extensionOptionValues;
-  // Local database.
-  MetadataManager* localDatabase;
+  CompilationContext& compilation;
   // Warning information
   processor::WarningContext warningContext;
   std::mutex mtx;

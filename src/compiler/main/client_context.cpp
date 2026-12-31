@@ -31,7 +31,7 @@
 #include "neug/compiler/common/task_system/task.h"
 #include "neug/compiler/extension/extension.h"
 #include "neug/compiler/gopt/g_constants.h"
-#include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/main/compilation_context.h"
 #include "neug/compiler/main/option_config.h"
 #include "neug/compiler/main/plan_printer.h"
 #include "neug/compiler/optimizer/optimizer.h"
@@ -62,8 +62,8 @@ void ActiveQuery::reset() {
   timer = Timer();
 }
 
-ClientContext::ClientContext(MetadataManager* database)
-    : localDatabase{database}, warningContext(&clientConfig) {
+ClientContext::ClientContext(CompilationContext& compilation)
+    : compilation{compilation}, warningContext(&clientConfig) {
 #if defined(_WIN32)
   clientConfig.homeDirectory = getEnvVariable("USERPROFILE");
 #else
@@ -72,7 +72,6 @@ ClientContext::ClientContext(MetadataManager* database)
   clientConfig.fileSearchPath = "";
   clientConfig.enableSemiMask = ClientConfigDefault::ENABLE_SEMI_MASK;
   clientConfig.enableZoneMap = ClientConfigDefault::ENABLE_ZONE_MAP;
-  // clientConfig.numThreads = database->dbConfig.maxNumThreads;
   clientConfig.timeoutInMS = ClientConfigDefault::TIMEOUT_IN_MS;
   clientConfig.varLengthMaxDepth = ClientConfigDefault::VAR_LENGTH_MAX_DEPTH;
   clientConfig.enableProgressBar = ClientConfigDefault::ENABLE_PROGRESS_BAR;
@@ -118,17 +117,15 @@ void ClientContext::setExtensionOption(std::string name, ::neug::Value value) {
   extensionOptionValues.insert_or_assign(name, std::move(value));
 }
 
-std::shared_ptr<GraphStats> ClientContext::getGraphStats() const {
-  return localDatabase->getGraphStats();
+const GraphStats& ClientContext::getGraphStats() const {
+  return compilation.getGraphStats();
 }
 
 storage::MemoryManager* ClientContext::getMemoryManager() const {
-  return localDatabase->memoryManager.get();
+  return compilation.getMemoryManager();
 }
 
-Catalog* ClientContext::getCatalog() const {
-  return localDatabase->catalog.get();
-}
+Catalog* ClientContext::getCatalog() const { return compilation.getCatalog(); }
 
 std::string ClientContext::getEnvVariable(const std::string& name) {
 #if defined(_WIN32)

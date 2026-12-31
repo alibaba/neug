@@ -27,6 +27,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "neug/common/extension_scope.h"
 #include "neug/utils/result.h"
 
 namespace neug {
@@ -49,6 +50,11 @@ class ExtensionManager {
   using InitFunc = void (*)();
 
   explicit ExtensionManager(main::MetadataManager& owner) : owner_(owner) {}
+
+  // Keep the guard alive while calling legacy extension entry points.
+  [[nodiscard]] ExtensionScope EnterScope() const {
+    return ExtensionScope(owner_);
+  }
 
   struct LoadResult {
     std::string canonical_name;
@@ -73,7 +79,7 @@ class ExtensionManager {
 
   static std::string NormalizeExtensionName(std::string name);
 
-  // The database's planner owns the registration target for this manager.
+  // Borrowed from NeugDB for the lifetime of this open database.
   main::MetadataManager& owner_;
   mutable std::mutex mutex_;
   std::unordered_map<std::string, LoadedExtension> loaded_extensions_;

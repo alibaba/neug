@@ -25,7 +25,6 @@
 #include <string>
 #include <utility>
 
-#include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
@@ -278,7 +277,7 @@ SnapshotCowWriteTransaction ExecutionSlot::BeginSnapshotCowWriteTransaction() {
 
 result<SnapshotCowWriteTransaction>
 ExecutionSlot::TryBeginSnapshotCowWriteTransaction() {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   if (db_config_.mode == DBMode::READ_ONLY) {
     RETURN_ERROR(Status(StatusCode::ERR_INVALID_ARGUMENT,
                         "Write transactions are not allowed on a read-only "
@@ -298,7 +297,7 @@ ExecutionSlot::TryBeginSnapshotCowWriteTransaction() {
 
 result<CurrentCowWriteTransaction>
 ExecutionSlot::BeginCurrentCowWriteTransaction() {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   if (execution_strategy_ != QueryExecutionStrategy::kDirect) {
     RETURN_ERROR(Status(
         StatusCode::ERR_NOT_SUPPORTED,
@@ -348,7 +347,7 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
 
   // Admission and capacity retries can yield before we build the pipeline.
   // Bind at the point of use, including retries on another worker.
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   auto compiled = execution::CompileQuery(*planner_, stats, query);
   if (!compiled || !shared) {
     return compiled;
@@ -507,7 +506,7 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
     execution::PreparedQuery& prepared_query, QueryResponse& response) {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
@@ -525,7 +524,7 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
     const std::string& query_string, AccessMode requested_mode,
     const rapidjson::Value& parameters, int32_t num_threads,
     TransactionContext& transaction_context) {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   CHECK(transaction_context.IsActive());
   try {
     const auto start = std::chrono::high_resolution_clock::now();
@@ -640,7 +639,7 @@ Status ExecutionSlot::executeExplicitCopy(
 
 Status ExecutionSlot::CommitExplicitTransaction(
     TransactionContext& transaction_context) {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   CHECK(transaction_context.IsActive());
   if (transaction_context.IsReadOnly()) {
     return transaction_context.Commit();
@@ -665,7 +664,7 @@ Status ExecutionSlot::executeAutoCommitQuery(const std::string& query,
                                              const rapidjson::Value& parameters,
                                              int32_t num_threads,
                                              QueryResponse& response) {
-  ExtensionScope scope(planner_->metadata());
+  auto scope = extension_manager_.EnterScope();
   const auto start = std::chrono::high_resolution_clock::now();
   const auto analysis = planner_->analyzeQuery(query);
   const auto access_mode = requested_mode == AccessMode::kUnKnown

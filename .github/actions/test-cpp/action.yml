@@ -43,14 +43,18 @@ runs:
       ctest --output-on-failure -R graph_view_test -V
       ctest --output-on-failure -R graph_snapshot_store_test -V
       ctest --output-on-failure -R utils_test -V
-      ctest --output-on-failure -R execution_test -V
+      ctest --output-on-failure --no-tests=error -R '^execution_test$' -V
+      if grep -q '^BUILD_COMPILER:BOOL=ON$' CMakeCache.txt; then
+        ctest --output-on-failure --no-tests=error -R '^test_c_api$' -V
+      fi
       export TEST_RESOURCE=${GITHUB_WORKSPACE}/tests/compiler
-      ctest --output-on-failure -R gopt_test -V
+      ctest --output-on-failure --no-tests=error -R '^gopt_test$' -V
       ctest --output-on-failure -R test_vertex_table -V
       ctest --output-on-failure -R schema_test -V
       ctest --output-on-failure -R test_mmap_container -V
       ctest --output-on-failure -R logical_delete_test -V
-      ctest --output-on-failure -R test_connection -V
+      ctest --output-on-failure --no-tests=error -R '^test_connection$' -V
+      ctest --output-on-failure --no-tests=error -R '^test_execution_slot$' -V
       ctest --output-on-failure -R test_request -V
       if grep -q '^BUILD_HTTP_SERVER:BOOL=ON$' CMakeCache.txt; then
         ctest --output-on-failure --no-tests=error -R '^(test_service_http|test_service_httplib)$' -V
@@ -59,7 +63,7 @@ runs:
       ctest --output-on-failure -R test_indexer -V
       # test_db_svc links brpc/bthread and is not built on Windows.
       if [[ "$TEST_PLATFORM" != windows ]]; then
-        ctest --output-on-failure -R test_db_svc -V
+        ctest --output-on-failure --no-tests=error -R '^test_db_svc$' -V
       fi
       ctest --output-on-failure -R temporary_graph_test -V
       ctest --output-on-failure -R copy_temp_test -V

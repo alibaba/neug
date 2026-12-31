@@ -188,7 +188,7 @@ OnDiskGraphVertexScanState::OnDiskGraphVertexScanState(
     ClientContext& context, const TableCatalogEntry* tableEntry,
     const std::vector<std::string>& propertyNames)
     : context{context},
-      numRows{context.getGraphStats()->getTableCardinality(
+      numRows{context.getGraphStats().getTableCardinality(
           tableEntry->getTableID(), SchemaEntryType::NODE)},
       numNodesScanned{0},
       currentOffset{0},

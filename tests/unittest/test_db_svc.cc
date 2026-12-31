@@ -38,6 +38,7 @@
 #include "../../src/server/brpc_transport.h"
 #include "bthread/bthread.h"
 #include "neug/common/types/value.h"
+#include "neug/compiler/planner/gopt_planner.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/connection_manager.h"
 #include "neug/main/neug_db.h"
@@ -1384,9 +1385,57 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
   ASSERT_NE(new_plan, nullptr);
   EXPECT_NE(new_plan, old_plan);
   EXPECT_EQ(cache->Lookup(old_generation, query), nullptr);
-  ASSERT_TRUE(ddl_slot->ExecuteTransactionalRequest(request));
+  SetQueryCacheMissHookForTest([](uint64_t) {
+    ADD_FAILURE() << "warm L1 and shared L2 hits must skip compilation";
+  });
+  EXPECT_TRUE(slot->ExecuteTransactionalRequest(request));
+  EXPECT_TRUE(ddl_slot->ExecuteTransactionalRequest(request));
+  SetQueryCacheMissHookForTest({});
   EXPECT_EQ(cache->Lookup(new_generation, query), new_plan);
   EXPECT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
+}
+
+TEST_F(NeugDBServiceTest, ConcurrentCompilationsUseTheirOwnPinnedSchemas) {
+  auto conn = db_->Connect();
+  auto project = conn->Query(
+      "CALL project_graph('adults', {'person':'n.age >= 18'}, "
+      "{'[person, knows, person]':''});");
+  ASSERT_TRUE(project) << project.error().ToString();
+  conn->Close();
+
+  NeugDBService service(*db_, config_);
+  auto reader = service.AcquireExecutionSlot();
+  auto writer = service.AcquireExecutionSlot();
+  ASSERT_TRUE(reader);
+  ASSERT_TRUE(writer);
+  auto before = reader->BeginSnapshotReadTransaction();
+  auto ddl =
+      writer->ExecuteTransactionalRequest(RequestSerializer::SerializeRequest(
+          "ALTER TABLE person RENAME name TO username;", "schema", {}));
+  ASSERT_TRUE(ddl) << ddl.error().ToString();
+  auto after = writer->BeginSnapshotReadTransaction();
+  auto planner = std::dynamic_pointer_cast<GOptPlanner>(db_->GetPlanner());
+  ASSERT_NE(planner, nullptr);
+
+  std::promise<void> start;
+  auto go = start.get_future().share();
+  auto compile = [&](GraphStats stats, const std::string& column) {
+    go.wait();
+    for (int i = 0; i < 8; ++i) {
+      auto plan = planner->compilePlan(
+          "MATCH (n:person) RETURN n." + column + " AS display_name;", stats);
+      ASSERT_TRUE(plan) << plan.error().ToString();
+      auto graph = planner->compileProjectedGraph("adults", stats, nullptr);
+      ASSERT_TRUE(graph) << graph.error().ToString();
+    }
+  };
+  auto old_read =
+      std::async(std::launch::async, compile, before.statistic(), "name");
+  auto new_read =
+      std::async(std::launch::async, compile, after.statistic(), "username");
+  start.set_value();
+  old_read.get();
+  new_read.get();
 }
 
 TEST_F(NeugDBServiceTest, LateReaderUsesPinnedColumnAndPreservesNewSharedPlan) {

@@ -26,7 +26,7 @@ result<std::shared_ptr<PreparedQuery>> CompileQuery(IGraphPlanner& planner,
                                                     const GraphStats& stats,
                                                     const std::string& query) {
   const auto& schema = stats.schema();
-  GS_AUTO(plan_result, planner.compilePlan(query, &schema, stats));
+  GS_AUTO(plan_result, planner.compilePlan(query, stats));
   ContextMeta ctx_meta;
   GS_AUTO(pipeline_result_pair, PlanParser::get().parse_execute_pipeline(
                                     schema, ctx_meta, plan_result.first));

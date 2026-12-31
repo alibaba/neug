@@ -44,6 +44,7 @@
 #include "neug/compiler/gopt/g_physical_convertor.h"
 #include "neug/compiler/gopt/g_result_schema.h"
 #include "neug/compiler/main/client_context.h"
+#include "neug/compiler/main/compilation_context.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/compiler/main/metadata_registry.h"
 #include "neug/compiler/optimizer/expand_getv_fusion.h"
@@ -134,39 +135,6 @@ class Utils {
       }
     }
   }
-
-  static std::pair<std::string, std::string> splitSchemaQuery(
-      const std::string& line) {
-    // Split line into segments
-    std::string segment;
-    std::vector<std::string> segments;
-    std::stringstream lineStream(line);
-    while (std::getline(lineStream, segment, ' ')) {
-      if (!segment.empty()) {
-        segments.push_back(segment);
-      }
-    }
-    if (segments.size() < 3) {
-      THROW_RUNTIME_ERROR("Invalid schema update line: " + line);
-    }
-
-    return std::make_pair(segments[1], segments[2]);
-  }
-
-  static void updateSchema(const std::string& line,
-                           main::MetadataManager* database) {
-    // Split line into segments
-    auto segments = splitSchemaQuery(line);
-    static std::unordered_map<main::MetadataManager*, Schema> schemas;
-    auto schemaResult =
-        Schema::LoadFromYaml(getTestResourcePath(segments.first));
-    if (!schemaResult) {
-      THROW_RUNTIME_ERROR(schemaResult.error().ToString());
-    }
-    schemas[database] = std::move(schemaResult).value();
-    (void) database;
-    (void) segments;
-  }
 };
 
 // Test fixture
@@ -174,12 +142,11 @@ class GOptTest : public ::testing::Test {
  protected:
   void SetUp() override {
     database = std::make_unique<main::MetadataManager>();
-    ctx = std::make_unique<main::ClientContext>(database.get());
     scope = std::make_unique<ExtensionScope>(*database);
   }
 
   void TearDown() override {
-    ctx.reset();
+    compilation.reset();
     scope.reset();
     database.reset();
   }
@@ -196,12 +163,7 @@ class GOptTest : public ::testing::Test {
   }
 
   catalog::Catalog* getCatalog() {
-    return currentQueryDatabase ? currentQueryDatabase->getCatalog()
-                                : database->getCatalog();
-  }
-
-  main::MetadataManager* getMetadataManager() {
-    return currentQueryDatabase ? currentQueryDatabase.get() : database.get();
+    return compilation ? compilation->getCatalog() : database->getCatalog();
   }
 
   std::string getGOptResourcePath(const std::string& resourceName) {
@@ -228,30 +190,27 @@ class GOptTest : public ::testing::Test {
     if (!schemaResult) {
       THROW_RUNTIME_ERROR(schemaResult.error().ToString());
     }
+    compilation.reset();
     currentSchema = std::move(schemaResult).value();
-    GraphStats stats;
-#ifdef NEUG_BUILD_TEST
-    stats.LoadFromJson(currentSchema, statsData);
-#endif
-    currentQueryDatabase = database->clone(&currentSchema, stats);
-    auto queryContext =
-        std::make_unique<main::ClientContext>(currentQueryDatabase.get());
-
-    // Prepare the query
-    auto statement = queryContext->prepare(query);
-    return std::move(statement->logicalPlan);
+    compilation = std::make_unique<main::CompilationContext>(
+        *database, GraphStats(currentSchema, statsData));
+    return planLogical(query);
   }
 
   std::unique_ptr<planner::LogicalPlan> planLogical(const std::string& query) {
-    // Prepare the query
-    auto statement = ctx->prepare(query);
+    if (!compilation) {
+      compilation = std::make_unique<main::CompilationContext>(
+          *database, GraphStats(currentSchema, ""));
+    }
+    main::ClientContext ctx(*compilation);
+    auto statement = ctx.prepare(query);
     return std::move(statement->logicalPlan);
   }
 
   std::unique_ptr<::physical::PhysicalPlan> planPhysical(
       const planner::LogicalPlan& plan,
       std::shared_ptr<gopt::GAliasManager> aliasManager) {
-    gopt::GPhysicalConvertor converter(aliasManager, getMetadataManager());
+    gopt::GPhysicalConvertor converter(aliasManager, getCatalog());
     auto physicalPlan = converter.convert(plan);
     return physicalPlan;
   }
@@ -260,7 +219,7 @@ class GOptTest : public ::testing::Test {
       const planner::LogicalPlan& plan) {
     // Convert to physical plan
     auto aliasManager = std::make_shared<gopt::GAliasManager>(plan);
-    gopt::GPhysicalConvertor converter(aliasManager, getMetadataManager());
+    gopt::GPhysicalConvertor converter(aliasManager, getCatalog());
     auto physicalPlan = converter.convert(plan);
     return physicalPlan;
   }
@@ -407,9 +366,8 @@ class GOptTest : public ::testing::Test {
  protected:
   std::unique_ptr<main::MetadataManager> database;
   std::unique_ptr<ExtensionScope> scope;
-  std::unique_ptr<main::MetadataManager> currentQueryDatabase;
-  std::unique_ptr<main::ClientContext> ctx;
   Schema currentSchema;
+  std::unique_ptr<main::CompilationContext> compilation;
 };
 
 // (regex_pattern, replacement) pairs applied in order during normalize

@@ -48,20 +48,20 @@ INSTALL PARQUET;
 
 ### Upgrading installed extensions
 
-After upgrading from v0.4.1, reinstall each native extension for the new
-runtime. For example, use the following commands for full-text search.
+When upgrading from an untagged or ABI 2 build, reinstall each native
+extension for the new runtime. For example, use the following commands for full-text search.
 
 ```cypher
 INSTALL fts;
 LOAD fts;
 ```
 
-NeuG looks for `libfts-abi2.neug_extension`. Both automatic discovery and
-`LOAD` skip the older `libfts.neug_extension` before opening the library.
-If only the older file exists, automatic discovery logs an error and continues
+NeuG looks for `libfts-abi3.neug_extension`. Automatic discovery and
+`LOAD` skip both `libfts.neug_extension` and `libfts-abi2.neug_extension`.
+If only older files exist, automatic discovery logs an error and continues
 opening the database. Explicit `LOAD` reports the missing compatible file.
-Install a matching build or rebuild from source. Renaming the old file leaves
-its one-time index registration behavior unchanged.
+Install a matching build or rebuild from source. Renaming an old library
+leaves it using the previous C++ object layouts.
 
 ### Load Extension
 

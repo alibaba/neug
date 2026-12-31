@@ -16,7 +16,6 @@
 #pragma once
 
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -28,10 +27,6 @@
 #include "neug/utils/result.h"
 
 namespace neug {
-namespace main {
-class MetadataManager;
-}  // namespace main
-
 enum class ExplainMode {
   kNone,
   kExplain,
@@ -83,11 +78,6 @@ class IGraphPlanner {
  public:
   IGraphPlanner() = default;
 
-  // Planner stubs used only to compile cache tests have no database.
-  virtual main::MetadataManager& metadata() const {
-    throw std::logic_error("Planner does not own a database registry");
-  }
-
   virtual std::string type() const = 0;
 
   virtual ~IGraphPlanner() = default;
@@ -95,11 +85,11 @@ class IGraphPlanner {
   /**
    * @brief Generate the executable plan.
    * @param query The cypher query.
+   * @param stats Schema and statistics from the caller's pinned view.
    * @return The executable plan.
    */
   virtual result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
-      const std::string& query, const Schema* schema,
-      const GraphStats& stats) = 0;
+      const std::string& query, const GraphStats& stats) = 0;
 
   // Classifies schema-independent query properties without compiling a plan.
   // Access-mode inference cannot distinguish insert from general update

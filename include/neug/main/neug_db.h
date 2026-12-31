@@ -44,6 +44,10 @@
 #define TOSTRING(x) STRINGIFY(x)
 
 namespace neug {
+namespace main {
+class MetadataManager;
+}
+
 class NeugDBService;
 class AppManager;
 class CheckpointCoordinator;
@@ -317,7 +321,7 @@ class NEUG_API NeugDB {
    *
    * This requires local AP connections to be closed, persists and refreshes
    * the live graph when needed, then rebuilds query runtime handles against
-   * the refreshed graph. The planner and its metadata registry are
+   * the refreshed graph. The database registries and planner are
    * intentionally preserved so runtime extension registrations loaded in AP
    * mode stay available in TP mode. The version manager is replaced only when
    * a new durable checkpoint starts a fresh WAL timeline; otherwise the
@@ -430,10 +434,14 @@ class NEUG_API NeugDB {
   CheckpointManager checkpoint_mgr_;
   std::unique_ptr<FileLock> file_lock_;
 
+  // One set of registries per Open(). A planner returned by GetPlanner()
+  // may outlive Close() and must keep its original registrations alive.
+  std::shared_ptr<main::MetadataManager> metadata_;
+  std::unique_ptr<ExtensionManager> extension_manager_;
+
   // GraphSnapshotStore - manages multiple versions of PropertyGraph for MVCC
   std::unique_ptr<GraphSnapshotStore> snapshot_store_;
   std::unique_ptr<CheckpointCoordinator> checkpoint_coordinator_;
-  std::unique_ptr<ExtensionManager> extension_manager_;
   // One transaction timeline per open database. ExecutionSlot objects borrow
   // this manager; it is not recreated when a service is recreated.
   std::unique_ptr<IVersionManager> version_manager_;

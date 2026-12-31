@@ -37,7 +37,6 @@
 #include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/main/metadata_registry.h"
-#include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/expression/accessors/const_accessor.h"
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
@@ -204,13 +203,9 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
   ASSERT_TRUE(other.Open(NeugDBConfig(":memory:", 1)));
 
   // Exercise both an unscoped C++ caller and a caller in another database.
-  for (bool nested : {false, true}) {
+  auto load = [&] {
     NeugDB owner;
     ASSERT_TRUE(owner.Open(NeugDBConfig(":memory:", 1)));
-    std::optional<ExtensionScope> outer;
-    if (nested) {
-      outer.emplace(other.GetPlanner()->metadata());
-    }
     auto* previous = ExtensionScope::current();
     auto loaded = owner.extension_manager().LoadExtension("fts");
     ASSERT_TRUE(loaded) << loaded.error().ToString();
@@ -218,22 +213,24 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
     EXPECT_EQ(ExtensionScope::current(), previous);
     EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
     {
-      ExtensionScope scope(owner.GetPlanner()->metadata());
+      auto scope = owner.extension_manager().EnterScope();
       EXPECT_TRUE(main::MetadataRegistry::getCatalog()->containsFunction(
           "BM25", false));
       EXPECT_NE(ModuleFactory::instance().Create(FTSIndex::type_name()),
                 nullptr);
     }
-  }
+  };
 
-  ExtensionScope scope(other.GetPlanner()->metadata());
+  load();
+  auto scope = other.extension_manager().EnterScope();
+  load();
   EXPECT_FALSE(other.extension_manager().IsLoaded("fts"));
   EXPECT_FALSE(
       main::MetadataRegistry::getCatalog()->containsFunction("BM25", false));
   EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
 }
 
-TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
+TEST(FTSExtensionTest, UpgradeSkipsOlderLibrariesAndActivatesPendingIndex) {
   const auto root = FindBuildRoot();
   ASSERT_FALSE(root.empty());
   TemporaryDatabaseDirectory data, home;
@@ -253,12 +250,14 @@ TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
     ASSERT_TRUE(conn->Query("CREATE INDEX item_fts ON Item USING FTS (text);"));
   }
 
-  // Leave a loadable library at the v0.4.1 path. A fallback would succeed
-  // and mask the upgrade error if the test used a corrupt file instead.
+  // A fallback to either legacy path would load a real library and
+  // activate the index before the matching ABI is installed.
   ScopedEnvironmentVariable upgraded("NEUG_EXTENSION_HOME_PYENV",
                                      home.path().string());
   const auto legacy = dir / "libfts.neug_extension";
   std::filesystem::create_symlink(library, legacy);
+  const auto abi2 = dir / "libfts-abi2.neug_extension";
+  std::filesystem::create_symlink(library, abi2);
   NeugDBConfig config(data.path().string(), 1);
   config.auto_load_extension = true;
   NeugDB reopened;
@@ -295,6 +294,7 @@ TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
   ASSERT_EQ(hits->length(), 1);
   EXPECT_EQ(hits->response().arrays(0).int64_array().values(0), 1);
   EXPECT_TRUE(std::filesystem::exists(legacy));
+  EXPECT_TRUE(std::filesystem::exists(abi2));
 }
 
 TEST(FTSExtensionTest, JiebaOptionSupportsChineseSearch) {

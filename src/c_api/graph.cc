@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "neug/common/types/graph_types.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/planner/gopt_planner.h"
 #include "neug/execution/execute/plan_parser.h"
 #include "neug/execution/expression/predicates.h"
@@ -580,23 +581,22 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     GraphRead read(*connection);
     auto tx = read.Begin();
     const auto& schema = tx.schema();
-    auto entry = schema.GetGraphEntry(name);
-    if (!entry)
-      CheckStatus(entry.error());
     auto planner = std::dynamic_pointer_cast<GOptPlanner>(
         connection->database->GetPlanner());
     Require(planner != nullptr, "Graph reads require the GOpt planner",
             NEUG_ERROR_NOT_SUPPORTED);
-    ExtensionScope scope(planner->metadata());
-    auto subgraph = planner->compileProjectedGraph(
-        **entry, schema, tx.statistic(), CheckDirections);
+    auto scope = connection->database->extension_manager().EnterScope();
+    auto subgraph =
+        planner->compileProjectedGraph(name, tx.statistic(), CheckDirections);
+    if (!subgraph)
+      CheckStatus(subgraph.error());
     auto params = execution::parseJsonParameters(
-        execution::PlanParser::parse_params_type(subgraph), json);
+        execution::PlanParser::parse_params_type(*subgraph), json);
     if (!params)
       CheckStatus(params.error());
     {
       StorageReadInterface storage(tx.view(), tx.timestamp());
-      const neug_graph_view graph(storage, schema, subgraph, *params, weight);
+      const neug_graph_view graph(storage, schema, *subgraph, *params, weight);
       result = callback(&graph, user_data, error);
     }
     if (result != NEUG_OK) {

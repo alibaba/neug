@@ -51,7 +51,7 @@ If `BUILD_EXTENSIONS` names an extension that is neither built-in nor registered
 The shared library is written to:
 
 ```text
-<build>/extension/<name>/lib<name>-abi2.neug_extension
+<build>/extension/<name>/lib<name>-abi3.neug_extension
 ```
 
 At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
@@ -61,9 +61,9 @@ LOAD my_ext;
 ```
 
 The root `NEUG_EXTENSION_ABI` file defines the native extension ABI. The CMake
-helper adds the current tag (`-abi2`) to the filename. Keep this tag when
+helper adds the current tag (`-abi3`) to the filename. Keep this tag when
 packaging the library. Linux repositories may additionally use
-`lib<name>-cxx11abi-abi2.neug_extension` for the libstdc++ C++11 variant.
+`lib<name>-cxx11abi-abi3.neug_extension` for the libstdc++ C++11 variant.
 Both variants install locally under the normal ABI-tagged name.
 
 Rebuild older extensions against the matching NeuG runtime. Changing a
@@ -80,3 +80,40 @@ function, capture the calling database's metadata and establish an
 `ExtensionScope` on that worker. Join the worker before the database can close.
 
 In [lite builds](dev_guide.md#lite-builds), `INSTALL`, `LOAD`, and `UNINSTALL` return `ERR_NOT_SUPPORTED`.
+
+## Database and compilation lifetimes
+
+Each successful `NeugDB::Open()` creates one `MetadataManager` for the
+database's function, type and rule registries, extension registrations,
+module factories, memory manager and file systems. `PrepareForServing()`
+keeps these registrations. After `Close()`, reopening starts with fresh
+registries and follows `auto_load_extension`. A retained `GetPlanner()`
+handle keeps its original registries alive. It does not pin a graph.
+
+For example, a reader may pin a graph where `person.name` exists before
+another transaction renames it to `username`. When the reader compiles
+`RETURN n.name AS display_name`, its catalog still resolves `name`.
+The alias belongs to that query. The next reader sees `username`.
+Both readers can use the same registered functions.
+
+### Migrating C++ integrations to ABI 3
+
+Rebuild C++ applications and native extensions with matching headers and
+libraries. The layouts of `NeugDB`, `MetadataManager` and the planner have
+changed. The C and Rust APIs are unchanged.
+
+- For a scoped lookup, keep `auto scope = db.extension_manager().EnterScope();`
+  alive for the duration of the lookup. It restores the previous database on
+  exit. This replaces `IGraphPlanner::metadata()`.
+- Obtain `GraphStats` from the pinned transaction with `txn.statistic()`.
+  Construct a new value for each view. The default constructor and
+  `UpdateView()` have been removed. Pass it to `compilePlan(query, stats)`
+  or `compileProjectedGraph(name, stats, validateEdge)`. The latter returns
+  `result<physical::Subgraph>`. Keep the transaction alive through compilation.
+  The schema, projected graph definition, statistics and planning generation
+  all come from that view.
+- The planner constructs a `CompilationContext` with a local catalog view.
+  `ClientContext` borrows it. Use `getCatalog()` for binding and
+  `getGraphStats()` for statistics. The latter now returns a const reference.
+  Do not retain either after compilation. A cached Cypher plan can execute
+  after both contexts have been destroyed.
