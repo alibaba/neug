@@ -634,15 +634,17 @@ Status uninstall_extension(const std::string& extension_name) {
   std::error_code ec;
   const auto library = std::filesystem::path(extDir) /
                        ExtensionUtils::getExtensionFileName(extension_name);
-  if (!std::filesystem::exists(library)) {
-    return Status(StatusCode::ERR_IO_ERROR,
-                  "Cannot uninstall extension: " + extension_name +
-                      " since it has not been installed.");
-  }
-  if (!std::filesystem::remove(library, ec)) {
+  // remove() unlinks a dangling symlink even when its target is gone.
+  const bool removed = std::filesystem::remove(library, ec);
+  if (ec) {
     return Status(StatusCode::ERR_IO_ERROR,
                   "An error occurred while uninstalling extension: " +
                       extension_name + ". Error: " + ec.message());
+  }
+  if (!removed) {
+    return Status(StatusCode::ERR_IO_ERROR,
+                  "Cannot uninstall extension: " + extension_name +
+                      " since it has not been installed.");
   }
   // Keep files installed for other ABIs in the same extension home.
   std::filesystem::remove(extDir, ec);

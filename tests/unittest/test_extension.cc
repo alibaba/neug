@@ -11,6 +11,10 @@
 #include "neug/main/neug_db.h"
 #include "neug/version.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 class TestJsonExtension : public ::testing::Test {
  protected:
   std::string db_path_base = "/tmp/test_json_extension_db";
@@ -260,6 +264,38 @@ TEST_F(ExtensionConfigTest, BuildSettingControlsUninstall) {
 }
 
 #if !NEUG_LITE
+TEST_F(ExtensionConfigTest, UninstallRemovesDanglingExtensionSymlink) {
+  const auto dir = extension_home_ / "extension" / "fts";
+  std::filesystem::create_directories(dir);
+  const auto legacy = dir / "libfts.neug_extension";
+  const auto current = dir / "libfts" NEUG_EXTENSION_SUFFIX;
+  std::ofstream(legacy) << "previous release";
+
+  std::error_code ec;
+  std::filesystem::create_symlink(root_ / "missing-build-library", current, ec);
+#ifdef _WIN32
+  if (ec == std::errc::permission_denied ||
+      ec.value() == ERROR_PRIVILEGE_NOT_HELD) {
+    GTEST_SKIP() << "Creating symlinks requires a Windows privilege";
+  }
+#endif
+  ASSERT_FALSE(ec) << ec.message();
+  ASSERT_TRUE(std::filesystem::is_symlink(current));
+  ASSERT_FALSE(std::filesystem::exists(current));
+
+  auto result = connection_->Query("UNINSTALL fts");
+  ASSERT_TRUE(result) << result.error().ToString();
+  EXPECT_EQ(std::filesystem::symlink_status(current).type(),
+            std::filesystem::file_type::not_found);
+  EXPECT_TRUE(std::filesystem::exists(legacy));
+
+  auto missing = connection_->Query("UNINSTALL fts");
+  ASSERT_FALSE(missing);
+  EXPECT_EQ(missing.error().error_code(), neug::StatusCode::ERR_IO_ERROR);
+  EXPECT_NE(missing.error().error_message().find("not been installed"),
+            std::string::npos);
+}
+
 TEST_F(ExtensionConfigTest, UninstallPreservesOtherExtensionAbis) {
   const auto dir = extension_home_ / "extension" / "fts";
   std::filesystem::create_directories(dir);
