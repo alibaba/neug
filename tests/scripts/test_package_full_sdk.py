@@ -43,3 +43,12 @@ class FullSDKPackagingTests(unittest.TestCase):
 
             self.assertEqual(bundled.read_bytes(), mimalloc.read_bytes())
             self.assertEqual(patch_rpath.call_count, 3)
+            patch_rpath.assert_any_call(
+                [
+                    "patchelf",
+                    "--set-rpath",
+                    "$ORIGIN/../../..:$ORIGIN/../../../neug.libs:$ORIGIN",
+                    extension,
+                ],
+                check=True,
+            )

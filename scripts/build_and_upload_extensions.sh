@@ -4,9 +4,9 @@ set -e
 # Script to build extensions and upload to OSS
 # Usage: build_and_upload_extensions.sh [OPTIONS]
 # Options:
-#   --extensions EXTENSIONS    Semicolon-separated list of extensions (default: json)
-#   --version VERSION         Version tag (default: dev)
-#   --platform PLATFORM       Platform identifier (default: linux-x86_64)
+#   --extensions EXTENSIONS    Semicolon-separated list of extensions (default: fts)
+#   --version VERSION         Version tag (default: NEUG_VERSION)
+#   --platform PLATFORM       Platform identifier (default: linux_x86_64)
 #   --workspace WORKSPACE     Workspace directory (default: current directory)
 #   --python-version VER      Python dir under /opt/python (default: cp310-cp310, or env PYTHON_VERSION)
 #   --skip-build              Skip building, only package and upload
@@ -14,8 +14,8 @@ set -e
 #   --help                    Show this help message
 
 # Default values
-EXTENSIONS="json"
-VERSION="0.4.1"
+EXTENSIONS="fts"
+VERSION=""
 PLATFORM="linux_x86_64"
 WORKSPACE_DIR="$(pwd)"
 SKIP_BUILD=false
@@ -61,9 +61,9 @@ Usage: $0 [OPTIONS]
 Build extensions and upload to OSS.
 
 Options:
-    --extensions EXTENSIONS    Semicolon-separated list of extensions (default: json)
-    --version VERSION         Version tag (default: dev)
-    --platform PLATFORM       Platform identifier (default: linux-x86_64)
+    --extensions EXTENSIONS    Semicolon-separated list of extensions (default: fts)
+    --version VERSION         Version tag (default: NEUG_VERSION)
+    --platform PLATFORM       Platform identifier (default: linux_x86_64)
     --workspace WORKSPACE     Workspace directory (default: current directory)
     --python-version VER      Python dir under /opt/python (default: cp310-cp310, or env PYTHON_VERSION)
     --skip-build              Skip building, only package and upload
@@ -77,14 +77,14 @@ Environment variables required for OSS upload:
     OSS_BUCKET_NAME          OSS bucket name
 
 Examples:
-    # Build json extension and upload
-    $0 --extensions json --version 0.4.1 --platform linux-x86_64
+    # Build fts extension and upload
+    $0 --extensions fts --version 0.4.1 --platform linux_x86_64
 
     # Build multiple extensions
-    $0 --extensions "json;csv" --version 0.4.1
+    $0 --extensions "fts;parquet" --version 0.4.1
 
     # Only package and upload (skip build)
-    $0 --extensions json --skip-build
+    $0 --extensions fts --skip-build
 EOF
             exit 0
             ;;
@@ -95,6 +95,14 @@ EOF
             ;;
     esac
 done
+
+core_version=$(tr -d '\r\n' < "${WORKSPACE_DIR}/NEUG_VERSION")
+VERSION=${VERSION#v}
+VERSION=${VERSION:-$core_version}
+if [[ "$VERSION" != "$core_version" ]]; then
+    echo "Requested version $VERSION does not match NEUG_VERSION ($core_version)" >&2
+    exit 1
+fi
 
 echo "=========================================="
 echo "Build and Upload Extensions"
@@ -148,47 +156,39 @@ echo ""
 echo "Step 2: Packaging extension files and computing checksums..."
 
 cd "${WORKSPACE_DIR}"
-# Extensions are built into the root build tree (<repo>/build/extension/<name>/),
-# not into tools/python_bind/build (which only holds wheel intermediates).
-EXT_DIR="build/extension"
-EXT_SUFFIX="-abi$(cat NEUG_EXTENSION_ABI).neug_extension"
-PACKAGE_DIR="/tmp/extension_packages"
-mkdir -p ${PACKAGE_DIR}
-
-# Find all extension files
-EXT_FILES=""
-for ext in $(echo ${EXTENSIONS} | tr ';' ' '); do
-    EXT_PATH="${EXT_DIR}"
-    if [ -d "${EXT_PATH}" ]; then
-        EXT_FILE=$(find "${EXT_PATH}" -name "lib${ext}${EXT_SUFFIX}" | head -1)
-        if [ -n "${EXT_FILE}" ] && [ -f "${EXT_FILE}" ]; then
-            EXT_FILES="${EXT_FILES} ${EXT_FILE}"
-            echo "Found extension file: ${EXT_FILE}"
-        else
-            echo "Warning: Extension file not found for ${ext} in ${EXT_PATH}"
-        fi
-    else
-        echo "Warning: Extension directory not found: ${EXT_PATH}"
+# Select the exact runtime directory. Keep previous uploads out of this run.
+EXT_DIR="build/extension/v${VERSION}"
+EXT_SUFFIX=".neug_extension"
+EXT_FILES=()
+IFS=';' read -r -a names <<< "$EXTENSIONS"
+for ext in "${names[@]}"; do
+    file="$EXT_DIR/$ext/lib$ext$EXT_SUFFIX"
+    if [[ ! -f "$file" ]]; then
+        echo "Missing extension: $file" >&2
+        exit 1
     fi
+    EXT_FILES+=("$file")
 done
-
-if [ -z "${EXT_FILES}" ]; then
-    echo "Error: No extension files found"
+if [[ ${#EXT_FILES[@]} -eq 0 ]]; then
+    echo "No extensions selected" >&2
     exit 1
 fi
 
+PACKAGE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/neug-extensions.XXXXXXXX")
+trap 'rm -rf -- "${PACKAGE_DIR:?}"' EXIT
+
 # Copy extension files with original names and strip them
-for ext_file in ${EXT_FILES}; do
-    original_name=$(basename ${ext_file})
-    cp ${ext_file} ${PACKAGE_DIR}/${original_name}
+for ext_file in "${EXT_FILES[@]}"; do
+    original_name=$(basename "${ext_file}")
+    cp "${ext_file}" "${PACKAGE_DIR}/${original_name}"
     
     # Strip debug symbols to reduce file size
     if command -v strip &> /dev/null; then
         if [ "$(uname -s)" = "Darwin" ]; then
             # Keep global and undefined symbols required by the host libneug.
-            strip -x ${PACKAGE_DIR}/${original_name} || echo "Warning: strip failed for ${original_name}"
+            strip -x "${PACKAGE_DIR}/${original_name}" || echo "Warning: strip failed for ${original_name}"
         else
-            strip ${PACKAGE_DIR}/${original_name} || echo "Warning: strip failed for ${original_name}"
+            strip "${PACKAGE_DIR}/${original_name}" || echo "Warning: strip failed for ${original_name}"
         fi
     fi
 
@@ -196,18 +196,17 @@ for ext_file in ${EXT_FILES}; do
     # Ad-hoc sign the final standalone extension so macOS can load it from an
     # already-installed NeuG wheel.
     if [ "$(uname -s)" = "Darwin" ] && command -v codesign &> /dev/null; then
-        codesign --force --sign - ${PACKAGE_DIR}/${original_name}
+        codesign --force --sign - "${PACKAGE_DIR}/${original_name}"
     fi
     echo "Packaged and stripped: ${original_name}"
     
     # Compute SHA256 checksum
     # Generate checksum filename: {original_name}.sha256
-    # Keep the ABI tag in the checksum filename.
     checksum_file="${PACKAGE_DIR}/${original_name}.sha256"
     
     # Use compute_sha256.py script
     if [ -f "${WORKSPACE_DIR}/scripts/compute_sha256.py" ]; then
-        python3 "${WORKSPACE_DIR}/scripts/compute_sha256.py" ${PACKAGE_DIR}/${original_name} ${checksum_file}
+        python3 "${WORKSPACE_DIR}/scripts/compute_sha256.py" "${PACKAGE_DIR}/${original_name}" "${checksum_file}"
         echo "Computed checksum: ${checksum_file}"
     else
         echo "Error: compute_sha256.py not found at ${WORKSPACE_DIR}/scripts/compute_sha256.py"
@@ -218,7 +217,7 @@ done
 # List all packages
 echo ""
 echo "Extension packages:"
-ls -lh ${PACKAGE_DIR}/
+ls -lh "${PACKAGE_DIR}/"
 
 # Step 3: Upload to OSS
 if [ "${SKIP_UPLOAD}" = false ]; then
@@ -239,7 +238,7 @@ if [ "${SKIP_UPLOAD}" = false ]; then
     fi
     
     # Upload using Python script
-    python3 << EOF
+    PACKAGE_DIR="$PACKAGE_DIR" VERSION="$VERSION" PLATFORM="$PLATFORM" python3 << 'EOF'
 import os
 import sys
 import oss2
@@ -249,16 +248,16 @@ access_key_id = os.environ.get('OSS_ACCESS_KEY_ID')
 access_key_secret = os.environ.get('OSS_ACCESS_KEY_SECRET')
 endpoint = os.environ.get('OSS_ENDPOINT')
 bucket_name = os.environ.get('OSS_BUCKET_NAME')
-package_dir = '${PACKAGE_DIR}'
-version = '${VERSION}'
-platform = '${PLATFORM}'
+package_dir = os.environ['PACKAGE_DIR']
+version = os.environ['VERSION']
+platform = os.environ['PLATFORM']
 
 # Initialize OSS client
 auth = oss2.Auth(access_key_id, access_key_secret)
 bucket = oss2.Bucket(auth, endpoint, bucket_name)
 
 # Upload each extension package and its checksum file
-suffix = '${EXT_SUFFIX}'
+suffix = '.neug_extension'
 extension_files = glob.glob(os.path.join(package_dir, 'lib*' + suffix))
 checksum_files = [path + '.sha256' for path in extension_files]
 
@@ -270,7 +269,7 @@ if not extension_files:
 for ext_file in extension_files:
     filename = os.path.basename(ext_file)
     ext_name = filename[3:-len(suffix)]
-    oss_path = f"neug/extensions/v{version}/{platform}/{ext_name}/{filename}"
+    oss_path = f"neug/extensions/v{version}/{platform}/extension/{ext_name}/{filename}"
     
     print(f"Uploading {filename} to oss://{bucket_name}/{oss_path}")
     
@@ -287,7 +286,7 @@ for ext_file in extension_files:
 for checksum_file in checksum_files:
     filename = os.path.basename(checksum_file)
     ext_name = filename[3:-len(suffix + '.sha256')]
-    oss_path = f"neug/extensions/v{version}/{platform}/{ext_name}/{filename}"
+    oss_path = f"neug/extensions/v{version}/{platform}/extension/{ext_name}/{filename}"
     
     print(f"Uploading {filename} to oss://{bucket_name}/{oss_path}")
     
@@ -301,12 +300,13 @@ for checksum_file in checksum_files:
         sys.exit(1)
 
 print(f"\nAll extensions and checksums uploaded successfully!")
-print(f"OSS base URL: https://{bucket_name}.{endpoint}/neug/extensions/v{version}/{platform}/")
+print(f"OSS base URL: https://{bucket_name}.{endpoint}/neug/extensions/v{version}/{platform}/extension/")
 EOF
     echo "Upload completed successfully!"
 else
     echo ""
     echo "Step 3: Skipping upload (--skip-upload specified)"
+    trap - EXIT
     echo "Packages are available at: ${PACKAGE_DIR}"
 fi
 

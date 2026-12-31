@@ -2,9 +2,18 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
+#include "neug/common/extension_scope.h"
+#include "neug/compiler/binder/expression/literal_expression.h"
+#include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/function/neug_scalar_function.h"
+#include "neug/compiler/function/rewrite_function.h"
+#include "neug/compiler/function/scalar_function.h"
+#include "neug/main/execution_slot.h"
 #include "neug/storages/graph/property_graph.h"
 #include "test_helpers.h"
 
@@ -200,6 +209,367 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(after.neighbors, (std::vector<int64_t>{b, b}));
   ASSERT_EQ(after.edges.size(), 2u);
   EXPECT_EQ(after.edges.front().weight, 1.0);
+}
+
+TEST_F(CApiTest, GraphReadAndCypherShareBothCachesWithoutNameCollisions) {
+  Contacts();
+  Query(
+      "CALL project_graph('RETURN 1', {'Person':'n.age >= 18'}, "
+      "{'[Person,KNOWS,Person]':'r.since >= 2000'})");
+  options.read_only = 1;
+  ASSERT_NO_FATAL_FAILURE(Reopen());
+  Query("RETURN 1");
+  ASSERT_EQ(Integer(Cell()), 1);
+
+  auto read = [&](neug_connection* conn, bool expect_miss) {
+    bool missed = false;
+    neug::SetQueryCacheMissHookForTest([&](uint64_t) { missed = true; });
+    auto check_scope = [](const neug_graph_view*, void* data,
+                          neug_error**) -> neug_status {
+      auto* scope = neug::ExtensionScope::current();
+      EXPECT_NE(scope, nullptr);
+      if (scope)
+        EXPECT_EQ(&scope->metadata, data);
+      return NEUG_OK;
+    };
+    // Let the probe scope expire so the callback must establish its own.
+    auto* previous = neug::ExtensionScope::current();
+    auto* owner = &db->impl->extension_manager().EnterScope().metadata;
+    auto status = neug_connection_read_graph(conn, S("RETURN 1"), {}, {},
+                                             check_scope, owner, &error);
+    neug::SetQueryCacheMissHookForTest({});
+    C_OK(status);
+    EXPECT_EQ(neug::ExtensionScope::current(), previous);
+    EXPECT_EQ(missed, expect_miss);
+  };
+  ASSERT_NO_FATAL_FAILURE(read(connection, true));
+  ASSERT_NO_FATAL_FAILURE(read(connection, false));
+  neug_connection* other = nullptr;
+  C_OK(neug_db_connect(db, &other, &error));
+  read(other, false);  // This connection has an empty L1.
+  C_OK(neug_connection_destroy(&other, &error));
+  Query("RETURN 1");
+  EXPECT_EQ(Integer(Cell()), 1);
+}
+
+struct GraphReadFlag {
+  static constexpr const char* name = "GRAPH_READ_FLAG";
+  static inline bool enabled = true;
+
+  static void operation(int64_t, bool& result) { result = enabled; }
+
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    using neug::function::ScalarFunction;
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<ScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        ScalarFunction::UnaryExecFunction<int64_t, bool, GraphReadFlag>));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadReevaluatesFoldedFunctionsOnEveryRead) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<GraphReadFlag>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id");
+  const auto alice = Integer(Cell()), bob = Integer(Cell(1));
+  Query(
+      "CALL project_graph('nodes', {'Person':'n.age >= 30 OR "
+      "GRAPH_READ_FLAG(0)'}, ['[Person,KNOWS,Person]'])");
+  Query(
+      "CALL project_graph('edges', ['Person'], "
+      "{'[Person,KNOWS,Person]':'GRAPH_READ_FLAG(0)'})");
+
+  // Change only the flag between reads, without touching the graph or catalog.
+  auto read = [&](const char* name, bool enabled, std::vector<int64_t> nodes,
+                  std::vector<int64_t> neighbors) {
+    SCOPED_TRACE(name);
+    GraphReadFlag::enabled = enabled;
+    Walk walk(bob, NEUG_INCOMING);
+    C_OK(neug_connection_read_graph(connection, S(name), {}, {}, Walk::Read,
+                                    &walk, &error));
+    EXPECT_EQ(walk.nodes, nodes);
+    EXPECT_EQ(walk.neighbors, neighbors);
+  };
+  read("nodes", true, {alice, bob}, {alice});
+  read("nodes", false, {bob}, {});
+  read("edges", true, {alice, bob}, {alice});
+  read("edges", false, {alice, bob}, {});
+}
+
+struct GraphReadRewriteFlag {
+  static constexpr const char* name = "GRAPH_READ_REWRITE_FLAG";
+  static inline bool enabled = true;
+
+  static neug::function::function_set getFunctionSet() {
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<neug::function::RewriteFunction>(
+        name, std::vector<neug::DataTypeId>{neug::DataTypeId::kInt64},
+        [](const neug::function::RewriteFunctionBindInput&) {
+          // Return a literal directly, without invoking constant folding.
+          return std::make_shared<neug::binder::LiteralExpression>(
+              neug::Value::BOOLEAN(enabled), name);
+        }));
+    return functions;
+  }
+};
+
+void ExpectGraphHasNodes(neug_connection* connection, const char* projection,
+                         bool expected) {
+  neug_error* error = nullptr;
+  auto first_node = [](const neug_graph_view* graph, void* data,
+                       neug_error** err) {
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(graph, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    int64_t node;
+    return neug_graph_nodes_next(&cursor, &node, static_cast<uint8_t*>(data),
+                                 err);
+  };
+  uint8_t present = !expected;
+  C_OK(neug_connection_read_graph(connection, S(projection), {}, {}, first_node,
+                                  &present, &error));
+  EXPECT_EQ(present, expected);
+}
+
+TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<GraphReadRewriteFlag>(
+        neug::catalog::CatalogEntryType::REWRITE_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('people', {'Person':'GRAPH_READ_REWRITE_FLAG(0)'}, "
+      "['[Person,KNOWS,Person]'])");
+  for (bool enabled : {true, false}) {
+    GraphReadRewriteFlag::enabled = enabled;
+    ExpectGraphHasNodes(connection, "people", enabled);
+  }
+}
+
+struct GraphReadTypeProbe {
+  static constexpr const char* name = "GRAPH_READ_IS_INT64";
+  static inline neug::DataTypeId param_type = neug::DataTypeId::kInt64;
+
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    auto function = std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>& args) {
+          return neug::Value::BOOLEAN(args.at(0).type().id() ==
+                                      DataTypeId::kInt64);
+        });
+    function->bindFunc = [](const neug::function::ScalarBindFuncInput&) {
+      return std::make_unique<neug::function::FunctionBindData>(
+          std::vector<neug::DataType>{param_type}, DataTypeId::kBoolean);
+    };
+    neug::function::function_set functions;
+    functions.emplace_back(std::move(function));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadRebindsCustomScalarArgumentTypesOnEveryRead) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<GraphReadTypeProbe>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  GraphReadTypeProbe::param_type = neug::DataTypeId::kInt64;
+  Query(
+      "CALL project_graph('people', {'Person':'GRAPH_READ_IS_INT64(n.age)'}, "
+      "['[Person,KNOWS,Person]'])");
+  ExpectGraphHasNodes(connection, "people", true);
+  // Only the binder reads this setting. Execution inspects the actual argument.
+  GraphReadTypeProbe::param_type = neug::DataTypeId::kDouble;
+  ExpectGraphHasNodes(connection, "people", false);
+}
+
+TEST_F(CApiTest, GraphReadTracksCommittedDataAndSchemaAcrossRollbacks) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  auto read = [&](const char* params, std::vector<int64_t> expected) {
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, S("social"), S(params),
+                                    S("since"), Walk::Read, &walk, &error));
+    EXPECT_EQ(walk.bundled_weights, expected);
+  };
+  const auto params = R"({"year":2020})";
+  read(params, {2024});
+  read(R"({"year":2025})", {});
+  const auto update = "MATCH (:Person)-[r:KNOWS]->(:Person) SET r.since=2010";
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query(update);
+  C_OK(neug_connection_rollback(connection, &error));
+  read(params, {2024});
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query(update);
+  C_OK(neug_connection_commit(connection, &error));
+  read(params, {});
+  read(R"({"year":2000})", {2010});
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query("ALTER TABLE KNOWS RENAME since TO started");
+  C_OK(neug_connection_rollback(connection, &error));
+  read(R"({"year":2000})", {2010});
+
+  // The predicate must be rebound even if its text did not change.
+  Query("ALTER TABLE KNOWS RENAME since TO started");
+  EXPECT_NE(neug_connection_read_graph(connection, S("social"), S(params), {},
+                                       UnexpectedRead, nullptr, nullptr),
+            NEUG_OK);
+  Query("ALTER TABLE KNOWS RENAME started TO since");
+  read(R"({"year":2000})", {2010});
+}
+
+TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
+  Contacts();
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  options.read_only = 1;
+  ASSERT_NO_FATAL_FAILURE(Reopen());
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  neug_connection* other = nullptr;
+  C_OK(neug_db_connect(db, &other, &error));
+
+  auto reader = [root](neug_connection* conn, bool weighted) {
+    neug_error* error = nullptr;
+    for (int i = 0; i < 32; ++i) {
+      const bool include = (i % 2 == 0) == weighted;
+      auto params = S(include ? R"({"year":2024})" : R"({"year":2025})");
+      Walk walk(root, NEUG_OUTGOING);
+      C_OK(neug_connection_read_graph(conn, S("social"), params,
+                                      S(weighted ? "since" : ""), Walk::Read,
+                                      &walk, &error));
+      ASSERT_EQ(walk.edges.size(), include ? 1u : 0u);
+      if (include)
+        EXPECT_EQ(walk.edges[0].weight, weighted ? 2024.0 : 1.0);
+    }
+  };
+  std::thread concurrent(reader, other, false);
+  reader(connection, true);
+  concurrent.join();
+  C_OK(neug_connection_destroy(&other, &error));
+}
+
+TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  Query("CALL project_graph('social', ['Person'], ['[Person,KNOWS,Person]'])");
+  Walk before(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, {"social-suffix", 6}, {}, {},
+                                  Walk::Read, &before, &error));
+  ASSERT_EQ(before.edges.size(), 1u);
+  Query("CALL drop_projected_graph('social')");
+  ::testing::internal::CaptureStderr();
+  EXPECT_EQ(neug_connection_read_graph(connection, S("social"), {}, {},
+                                       UnexpectedRead, nullptr, &error),
+            NEUG_ERROR_INVALID_ARGUMENT);
+  const auto logs = ::testing::internal::GetCapturedStderr();
+  const auto message = "Projected graph 'social' does not exist.";
+  EXPECT_EQ(Str(neug_error_message(error)), message);
+  EXPECT_EQ(logs.find(message), std::string::npos) << logs;
+  neug_error_destroy(&error);
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since < 2000'})");
+  Walk after(root, NEUG_OUTGOING);
+  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
+                                  &after, &error));
+  EXPECT_TRUE(after.edges.empty());
+}
+
+TEST_F(CApiTest, CachedProjectionAndCypherRespectPrivateSchemaChanges) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  const auto name = S("social");
+  Query("CALL project_graph('social', ['Person'], ['[Person,KNOWS,Person]'])");
+  const auto original = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.since";
+  const auto renamed = "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r.started";
+  auto check = [&](const char* query, const char* weight) {
+    ASSERT_NO_FATAL_FAILURE(Query(query));
+    ASSERT_EQ(Integer(Cell()), 2024);
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, name, {}, S(weight), Walk::Read,
+                                    &walk, &error));
+    ASSERT_EQ(walk.edges.size(), 1u);
+    EXPECT_EQ(walk.edges.front().weight, 2024);
+  };
+  auto rename = [&] {
+    C_OK(neug_connection_begin(connection, 0, &error));
+    ASSERT_NO_FATAL_FAILURE(Query("ALTER TABLE KNOWS RENAME since TO started"));
+    // Only the private query plan can see the new column before commit.
+    ASSERT_NO_FATAL_FAILURE(Query(renamed));
+    ASSERT_EQ(Integer(Cell()), 2024);
+    EXPECT_EQ(neug_connection_read_graph(connection, name, {}, S("started"),
+                                         UnexpectedRead, nullptr, nullptr),
+              NEUG_ERROR_ILLEGAL_STATE);
+  };
+  ASSERT_NO_FATAL_FAILURE(check(original, "since"));
+  ASSERT_NO_FATAL_FAILURE(rename());
+  C_OK(neug_connection_rollback(connection, &error));
+  QueryError(S(renamed));
+  ASSERT_NO_FATAL_FAILURE(check(original, "since"));
+  ASSERT_NO_FATAL_FAILURE(rename());
+  C_OK(neug_connection_commit(connection, &error));
+  QueryError(S(original));
+  EXPECT_EQ(neug_connection_read_graph(connection, name, {}, S("since"),
+                                       UnexpectedRead, nullptr, nullptr),
+            NEUG_ERROR_TYPE);
+  ASSERT_NO_FATAL_FAILURE(check(renamed, "started"));
+}
+
+TEST_F(CApiTest, CachedProjectionRecoversAfterBindingErrorsAndNameReuse) {
+  Contacts();
+  Query("MATCH (n:Person {id:1}) RETURN id(n)");
+  const auto root = Integer(Cell());
+  const auto name = S("social");
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  auto read = [&](const char* params, size_t expected) {
+    Walk walk(root, NEUG_OUTGOING);
+    C_OK(neug_connection_read_graph(connection, name, S(params), S("since"),
+                                    Walk::Read, &walk, &error));
+    EXPECT_EQ(walk.edges.size(), expected);
+  };
+  ASSERT_NO_FATAL_FAILURE(read(R"({"year":2020})", 1));
+  EXPECT_NE(neug_connection_read_graph(connection, name, {}, {}, UnexpectedRead,
+                                       nullptr, nullptr),
+            NEUG_OK);
+  EXPECT_EQ(neug_connection_read_graph(connection, name, S(R"({"year":2020})"),
+                                       S("missing"), UnexpectedRead, nullptr,
+                                       nullptr),
+            NEUG_ERROR_TYPE);
+  ASSERT_NO_FATAL_FAILURE(read(R"({"year":2025})", 0));
+  Query("CALL drop_projected_graph('social')");
+  Query(
+      "CALL project_graph('social', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since < $cutoff'})",
+      R"({"cutoff":2025})");
+  EXPECT_NE(neug_connection_read_graph(connection, name, S(R"({"year":2020})"),
+                                       {}, UnexpectedRead, nullptr, nullptr),
+            NEUG_OK);
+  ASSERT_NO_FATAL_FAILURE(read(R"({"cutoff":2025})", 1));
+  ASSERT_NO_FATAL_FAILURE(read(R"({"cutoff":2020})", 0));
 }
 
 TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
@@ -648,6 +1018,8 @@ TEST_F(CApiTest, GraphReadRequiresBothCsrDirections) {
               NEUG_ERROR_NOT_SUPPORTED)
         << Str(neug_error_message(error));
     ASSERT_NE(error, nullptr);
+    EXPECT_EQ(Str(neug_error_message(error)),
+              "Graph traversal requires both CSR directions");
     neug_error_destroy(&error);
   }
   // The other KNOWS child is bidirectional and must remain readable.
@@ -682,6 +1054,12 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
       "CALL project_graph('social', ['Person'], "
       "{'[Person,KNOWS,Person]':''});");
   auto never = UnexpectedRead;
+  EXPECT_EQ(neug_connection_read_graph(connection, {nullptr, 1}, {}, {}, never,
+                                       nullptr, nullptr),
+            NEUG_ERROR_INVALID_ARGUMENT);
+  EXPECT_EQ(neug_connection_read_graph(connection, {"social\0x", 8}, {}, {},
+                                       never, nullptr, nullptr),
+            NEUG_ERROR_INVALID_ARGUMENT);
   auto name = S("social");
   EXPECT_NE(neug_connection_read_graph(connection, S("missing"), {}, {}, never,
                                        nullptr, nullptr),

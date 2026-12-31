@@ -20,7 +20,7 @@
 These tests exercise the LOAD path against extensions built from source in
 the same CI job: the loader resolves ``LOAD <name>`` through the extension
 home baked into libneug at build time (NEUG_EXTENSION_HOME_MACRO points at
-the build directory, i.e. build/extension/<name>/lib<name>-abi2.neug_extension).
+the build directory, i.e. build/extension/v<NeuG version>/<name>/lib<name>.neug_extension).
 
 Unlike tests/test_extension_install_load.py they deliberately do NOT run
 INSTALL: the official extension repository does not publish Windows

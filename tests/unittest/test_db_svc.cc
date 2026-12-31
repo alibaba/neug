@@ -1469,7 +1469,7 @@ TEST_F(NeugDBServiceTest, LateReaderUsesPinnedColumnAndPreservesNewSharedPlan) {
   });
 
   // Always release the reader, even if an assertion in the writer fails.
-  std::shared_ptr<execution::CacheValue> new_plan;
+  std::shared_ptr<execution::PreparedQuery> new_plan;
   auto publish = [&] {
     ASSERT_EQ(generation.wait_for(kBthreadTestTimeout),
               std::future_status::ready);

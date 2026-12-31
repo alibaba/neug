@@ -23,7 +23,8 @@
 /// NeuG version string
 #define NEUG_VERSION_STRING "@NEUG_VERSION@"
 
-/// Select compatible native extensions before running library constructors.
+/// Locate libraries built for this NeuG version before running constructors.
+#define NEUG_EXTENSION_DIR "@NEUG_EXTENSION_DIR@"
 #define NEUG_EXTENSION_SUFFIX "@NEUG_EXTENSION_SUFFIX@"
 
 /// NeuG major version

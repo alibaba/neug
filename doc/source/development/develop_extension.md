@@ -51,27 +51,30 @@ If `BUILD_EXTENSIONS` names an extension that is neither built-in nor registered
 The shared library is written to:
 
 ```text
-<build>/extension/<name>/lib<name>-abi2.neug_extension
+<build>/extension/v<NeuG version>/<name>/lib<name>.neug_extension
 ```
 
-At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
+At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/v<NeuG version>/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
 
 ```cypher
 LOAD my_ext;
 ```
 
-The root `NEUG_EXTENSION_ABI` file defines the native extension ABI. The CMake
-helper adds the current tag (`-abi2`) to the filename. Keep this tag when
-packaging the library. Linux repositories may additionally use
-`lib<name>-cxx11abi-abi2.neug_extension` for the libstdc++ C++11 variant.
-Both variants install locally under the normal ABI-tagged name.
+CMake derives `NEUG_EXTENSION_DIR` from the complete `NEUG_VERSION` string.
+Build each plugin with the same headers and libraries as the core. The
+loader checks the directory before opening the library. It never searches
+older or unversioned directories. Development builds can share a version,
+so rebuild extensions when switching revisions or use separate build homes.
 
-Rebuild older extensions against the matching NeuG runtime. Changing a
-filename cannot update a library's registration behavior. If your extension
-called `ExtensionAPI::getLoadedExtensions()`, switch to
-`ExtensionAPI::getLoadedExtensionsSnapshot()` and rebuild. The new function
-returns a copy of the current database's entries. It uses a distinct symbol so
-an older binary expecting a reference cannot bind to the new implementation.
+Publish the binary and its checksum under
+`v<version>/<platform>/extension/<name>/` in the extension repository.
+This path avoids collisions with older untagged packages. Linux repositories
+may also contain `lib<name>-cxx11abi.neug_extension` for the libstdc++ C++11
+variant. Both variants install locally as `lib<name>.neug_extension`.
+
+When porting an older plugin, replace `ExtensionAPI::getLoadedExtensions()`
+with `ExtensionAPI::getLoadedExtensionsSnapshot()`. The latter returns a
+copy of the current database's entries.
 
 Register functions and index factories in `Init` for each database. Both
 Cypher `LOAD` and C++ `db.extension_manager().LoadExtension(...)` run the
@@ -100,9 +103,10 @@ Both readers can use the same registered functions.
 
 Rebuild C++ applications and native extensions with matching headers and
 libraries. The layouts of `NeugDB`, `MetadataManager` and the planner have
-changed. The C and Rust APIs are unchanged. This development change keeps
-the current extension filename. Rebuild local extensions compiled against
-earlier development snapshots before loading them into this build.
+changed. The C and Rust APIs are unchanged. NeuG selects native extensions
+by the exact NeuG version. When switching between development builds with
+the same version, rebuild the extensions with the core or use separate
+extension homes.
 
 - For a scoped lookup, keep `auto scope = db.extension_manager().EnterScope();`
   alive for the duration of the lookup. It restores the previous database on
@@ -113,7 +117,10 @@ earlier development snapshots before loading them into this build.
   or `compileProjectedGraph(name, stats, validateEdge)`. The latter returns
   `result<physical::Subgraph>`. Keep the transaction alive through compilation.
   The schema, projected graph definition, statistics and planning generation
-  all come from that view.
+  all come from that view. For graph reads, `ExecutionSlot` passes a
+  fourth argument that receives the compiler's cacheability decision.
+  Projections that depend on values computed at bind time are recompiled
+  for each read.
 - The planner constructs a `CompilationContext` with a local catalog view.
   `ClientContext` borrows it. Use `getCatalog()` for binding and
   `getGraphStats()` for statistics. The latter now returns a const reference.

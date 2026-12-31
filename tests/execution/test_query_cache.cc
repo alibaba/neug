@@ -90,28 +90,54 @@ TEST(QueryCacheTest, ConcurrentWriteBacksAdoptTheSamePlanInBothSlots) {
   EXPECT_EQ(second.Lookup(7, query), first_result);
 }
 
+TEST(QueryCacheTest, BothCachesOwnBorrowedProjectionNames) {
+  auto global = std::make_shared<GlobalQueryCache>();
+  LocalQueryCache first(global), second(global);
+  auto plan = std::make_shared<PreparedGraphRead>();
+  const std::string name(128, 'a');
+  std::string buffer = name;
+  ASSERT_EQ(first.InsertOrGet(7, buffer, plan), plan);
+  buffer.front() = 'b';
+  ASSERT_EQ(second.Lookup<PreparedGraphRead>(7, name), plan);
+  EXPECT_EQ(second.Lookup<PreparedGraphRead>(7, buffer), nullptr);
+
+  // After L2 advances, both slots must still own their original names.
+  global->InsertOrGet(8, name, MakePlan());
+  EXPECT_EQ(first.Lookup<PreparedGraphRead>(7, name), plan);
+  EXPECT_EQ(second.Lookup<PreparedGraphRead>(7, name), plan);
+}
+
 TEST(QueryCacheTest, OldCompileCannotRepopulateAfterLazyGenerationAdvance) {
   auto global = std::make_shared<GlobalQueryCache>();
   LocalQueryCache pinned(global), current(global);
   const std::string query = "RETURN 1";
   auto older = MakePlan();
   auto newer = MakePlan();
+  auto old_graph = std::make_shared<PreparedGraphRead>();
+  auto new_graph = std::make_shared<PreparedGraphRead>();
   std::barrier phase(2);
   std::thread worker([&] {
     EXPECT_EQ(pinned.Lookup(7, query), nullptr);
+    EXPECT_EQ(pinned.Lookup<PreparedGraphRead>(7, query), nullptr);
     phase.arrive_and_wait();  // The old reader has missed.
     phase.arrive_and_wait();  // The new reader has published.
     EXPECT_EQ(pinned.InsertOrGet(7, query, older), older);
+    EXPECT_EQ(pinned.InsertOrGet(7, query, old_graph), old_graph);
   });
   phase.arrive_and_wait();
   EXPECT_EQ(current.InsertOrGet(8, query, newer), newer);
+  EXPECT_EQ(current.InsertOrGet(8, query, new_graph), new_graph);
   phase.arrive_and_wait();
   worker.join();
 
   EXPECT_EQ(pinned.Lookup(7, query), older);
+  EXPECT_EQ(pinned.Lookup<PreparedGraphRead>(7, query), old_graph);
+  EXPECT_EQ(global->Lookup<PreparedGraphRead>(7, query), nullptr);
+  EXPECT_EQ(global->Lookup<PreparedGraphRead>(8, query), new_graph);
   EXPECT_EQ(global->Lookup(7, query), nullptr);
   EXPECT_EQ(global->Lookup(8, query), newer);
   EXPECT_EQ(pinned.Lookup(8, query), newer);
+  EXPECT_EQ(pinned.Lookup<PreparedGraphRead>(8, query), new_graph);
 }
 
 TEST(QueryCacheTest,

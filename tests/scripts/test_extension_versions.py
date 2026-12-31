@@ -1,4 +1,4 @@
-"""The installer and the extension publisher must agree on ABI-tagged names."""
+"""The installer and the extension publisher must agree on versioned paths."""
 
 import hashlib
 import tempfile
@@ -11,7 +11,7 @@ from scripts import ci_plan
 from scripts import publish_extensions_from_wheel as publisher
 
 
-class ExtensionABITests(unittest.TestCase):
+class ExtensionVersionTests(unittest.TestCase):
     def test_wheel_and_linux_variants_keep_the_logical_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -20,13 +20,17 @@ class ExtensionABITests(unittest.TestCase):
             suffix = publisher.EXTENSION_SUFFIX
             with zipfile.ZipFile(wheel, "w") as archive:
                 archive.writestr("extension/fts/libfts.neug_extension", b"legacy")
+                archive.writestr("extension/fts/libfts-abi2.neug_extension", b"tagged")
+                archive.writestr("extension/v0.9.0/fts/libfts.neug_extension", b"older")
             with self.assertRaises(FileNotFoundError):
-                publisher.extract_extensions(wheel, ["fts"], "linux_x86_64", packages)
+                publisher.extract_extensions(
+                    wheel, ["fts"], "linux_x86_64", packages, "v1.0.0"
+                )
 
             with zipfile.ZipFile(wheel, "a") as archive:
-                archive.writestr(f"extension/fts/libfts{suffix}", b"current")
+                archive.writestr(f"extension/v1.0.0/fts/libfts{suffix}", b"current")
             files = publisher.extract_extensions(
-                wheel, ["fts"], "linux_x86_64", packages
+                wheel, ["fts"], "linux_x86_64", packages, "v1.0.0"
             )
             self.assertEqual(files["fts"][0].read_bytes(), b"current")
             node = packages / f"libfts-cxx11abi{suffix}"
@@ -34,7 +38,7 @@ class ExtensionABITests(unittest.TestCase):
             node.with_suffix(node.suffix + ".sha256").write_text(
                 hashlib.sha256(b"node").hexdigest()
             )
-            (packages / "libfts.neug_extension").write_bytes(b"legacy")
+            (packages / "libfts-abi2.neug_extension").write_bytes(b"legacy")
             matrix = [{"platform": "linux-x86_64", "oss_platform": "linux_x86_64"}]
             with patch.object(publisher, "upload_artifacts") as upload:
                 publisher.publish_from_artifacts(root, matrix, "1.0.0")
@@ -43,6 +47,14 @@ class ExtensionABITests(unittest.TestCase):
                 {call.args[0]["fts"][0].name for call in upload.call_args_list},
                 {f"libfts{suffix}", f"libfts-cxx11abi{suffix}"},
             )
+
+    def test_repository_is_separate_from_previous_untagged_downloads(self):
+        for version in ("v1.0.0", "1.0.0"):
+            for filename in ("libfts.neug_extension", "libfts-cxx11abi.neug_extension"):
+                self.assertEqual(
+                    publisher.oss_object_name(version, "linux_x86_64", "fts", filename),
+                    f"neug/extensions/v1.0.0/linux_x86_64/extension/fts/{filename}",
+                )
 
     def test_complete_release_matrix_is_checked_before_any_upload(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,7 +76,7 @@ class ExtensionABITests(unittest.TestCase):
 
             arm = root / "extension-packages-linux-arm64-test"
             fts = arm / f"libfts-cxx11abi{suffix}"
-            legacy = arm / "libfts-cxx11abi.neug_extension"
+            legacy = arm / "libfts-cxx11abi-abi2.neug_extension"
             with patch.object(publisher, "upload_artifacts") as upload:
                 fts.rename(legacy)
                 with self.assertRaisesRegex(RuntimeError, "linux-arm64.*cxx11abi.*fts"):

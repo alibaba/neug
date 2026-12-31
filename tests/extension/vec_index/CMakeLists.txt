@@ -25,15 +25,15 @@ if(NOT WIN32)
 
     if(APPLE)
         set(_test_vec_index_rpath
-            "@loader_path/../../neug/.dylibs"
-            "@loader_path/../.."
+            "@loader_path/../../../neug/.dylibs"
+            "@loader_path/../../.."
             "@loader_path")
     else()
-        set(_test_vec_index_rpath "$ORIGIN/../..")
+        set(_test_vec_index_rpath "$ORIGIN/../../..")
     endif()
 
     set_target_properties(neug_test_vec_index_extension PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${_extension_output_root}/extension/vec_index"
+        LIBRARY_OUTPUT_DIRECTORY "${_extension_output_root}/${NEUG_EXTENSION_DIR}/vec_index"
         OUTPUT_NAME vec_index
         PREFIX "lib"
         SUFFIX "${NEUG_EXTENSION_SUFFIX}"

@@ -31,6 +31,12 @@ class GraphStats;
 
 namespace execution {
 
+// Graph views, bound predicates, weights and parameters belong to one read.
+struct PreparedGraphRead {
+  const physical::Subgraph subgraph;
+  const ParamsMetaMap params_type;
+};
+
 struct PreparedQuery {
   Pipeline pipeline;
   ParamsMetaMap params_type;

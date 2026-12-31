@@ -34,6 +34,11 @@ class GOptPlanner : public neug::IGraphPlanner {
       const std::string& name, const GraphStats& stats,
       void (*validateEdge)(const EdgeSchema&)) const;
 
+  // Binding callbacks and constant folding can make predicates read-specific.
+  result<physical::Subgraph> compileProjectedGraph(
+      const std::string& name, const GraphStats& stats,
+      void (*validateEdge)(const EdgeSchema&), bool& cacheable) const;
+
  private:
   std::shared_ptr<main::MetadataManager> metadata_;
 

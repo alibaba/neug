@@ -217,7 +217,7 @@ jobs:
         os.environ['NEUG_EXTENSION_HOME_PYENV'] = str(site)
         import neug
         workspace = Path(os.environ['GITHUB_WORKSPACE'])
-        abi = (workspace / 'NEUG_EXTENSION_ABI').read_text().strip()
+        core_version = (workspace / 'NEUG_VERSION').read_text().strip()
         folder = workspace / 'extension-packages'
         for package in folder.glob('*.neug_extension'):
             checksum = package.with_name(package.name + '.sha256')
@@ -227,8 +227,8 @@ jobs:
         db = neug.Database()
         conn = db.connect()
         for name in os.environ['EXTENSIONS'].split(';'):
-            package = folder / f'lib{name}-abi{abi}.neug_extension'
-            target = site / 'extension' / name
+            package = folder / f'lib{name}.neug_extension'
+            target = site / 'extension' / f'v{core_version}' / name
             target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(package, target / package.name)
             conn.execute(f'LOAD EXTENSION {name}')

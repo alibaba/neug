@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include "column_assertions.h"
+#include "neug/compiler/extension/extension.h"
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
 #include "neug/version.h"
@@ -244,7 +245,7 @@ TEST_F(ExtensionConfigTest, LocalLoadDoesNotAttemptInstallation) {
 }
 
 TEST_F(ExtensionConfigTest, BuildSettingControlsUninstall) {
-  const auto extension_dir = extension_home_ / "extension" / "gds";
+  const auto extension_dir = extension_home_ / NEUG_EXTENSION_DIR / "gds";
   std::filesystem::create_directories(extension_dir);
   const auto library = extension_dir / "libgds" NEUG_EXTENSION_SUFFIX;
   std::ofstream(library) << "local contents";
@@ -264,10 +265,25 @@ TEST_F(ExtensionConfigTest, BuildSettingControlsUninstall) {
 }
 
 #if !NEUG_LITE
+TEST(ExtensionRepository, DownloadMatchesVersionedPublisherLayout) {
+  using neug::extension::ExtensionUtils;
+  auto info = ExtensionUtils::getExtensionLibRepoInfo(
+      "fts", "https://example.invalid/neug/extensions/");
+  EXPECT_TRUE(
+      info.hostPath.starts_with("/neug/extensions/v" NEUG_VERSION_STRING "/"));
+  EXPECT_TRUE(
+      info.hostPath.ends_with("/extension/fts/libfts.neug_extension") ||
+      info.hostPath.ends_with("/extension/fts/libfts-cxx11abi.neug_extension"));
+  EXPECT_EQ(ExtensionUtils::getExtensionFileName("fts"),
+            "libfts.neug_extension");
+}
+
 TEST_F(ExtensionConfigTest, UninstallRemovesDanglingExtensionSymlink) {
-  const auto dir = extension_home_ / "extension" / "fts";
+  const auto dir = extension_home_ / NEUG_EXTENSION_DIR / "fts";
   std::filesystem::create_directories(dir);
-  const auto legacy = dir / "libfts.neug_extension";
+  const auto legacy =
+      extension_home_ / "extension/v0.0.0/fts/libfts.neug_extension";
+  std::filesystem::create_directories(legacy.parent_path());
   const auto current = dir / "libfts" NEUG_EXTENSION_SUFFIX;
   std::ofstream(legacy) << "previous release";
 
@@ -296,10 +312,12 @@ TEST_F(ExtensionConfigTest, UninstallRemovesDanglingExtensionSymlink) {
             std::string::npos);
 }
 
-TEST_F(ExtensionConfigTest, UninstallPreservesOtherExtensionAbis) {
-  const auto dir = extension_home_ / "extension" / "fts";
+TEST_F(ExtensionConfigTest, UninstallPreservesOtherVersions) {
+  const auto dir = extension_home_ / NEUG_EXTENSION_DIR / "fts";
   std::filesystem::create_directories(dir);
-  const auto legacy = dir / "libfts.neug_extension";
+  const auto legacy =
+      extension_home_ / "extension/v0.0.0/fts/libfts.neug_extension";
+  std::filesystem::create_directories(legacy.parent_path());
   const auto current = dir / "libfts" NEUG_EXTENSION_SUFFIX;
   std::ofstream(legacy) << "previous release";
   std::ofstream(current) << "current release";

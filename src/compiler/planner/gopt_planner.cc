@@ -47,6 +47,13 @@ GOptPlanner::GOptPlanner(std::shared_ptr<main::MetadataManager> metadata)
 result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
     const std::string& name, const GraphStats& stats,
     void (*validateEdge)(const EdgeSchema&)) const {
+  bool cacheable;
+  return compileProjectedGraph(name, stats, validateEdge, cacheable);
+}
+
+result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
+    const std::string& name, const GraphStats& stats,
+    void (*validateEdge)(const EdgeSchema&), bool& cacheable) const {
   auto entry = stats.schema().GetGraphEntry(name);
   if (!entry) {
     RETURN_ERROR(entry.error());
@@ -59,6 +66,7 @@ result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);
+  cacheable = context.canCacheProjection();
   return subgraph;
 }
 

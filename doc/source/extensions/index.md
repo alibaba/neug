@@ -31,8 +31,12 @@ The `INSTALL` command downloads official extensions from the NeuG Official Repos
 
 Regarding the local download path, please note the following:
 
-- By default, extensions are downloaded to `<python_wheel_install_home>/extension/<extension_name>`.
-- You can set the `EXTENSION_HOME` environment variable to specify a custom download directory. When set, extensions will be downloaded to `$EXTENSION_HOME/extension/<extension_name>`.
+The runtime stores each library at
+`<home>/extension/v<NeuG version>/<name>/lib<name>.neug_extension`.
+Python uses its installation directory as the default home. To share one
+home across installations, set `NEUG_EXTENSION_HOME_PYENV` before starting
+the process. Give it the base directory and let NeuG append the version
+and extension name.
 
 NeuG automatically performs checksum verification on downloaded content to detect issues caused by network interruptions that might make extensions unusable. If the checksum verification fails, the downloaded file will be automatically removed and an error will be returned.
 
@@ -48,20 +52,27 @@ INSTALL PARQUET;
 
 ### Upgrading installed extensions
 
-After upgrading from v0.4.1, reinstall each native extension for the new
-runtime. For example, use the following commands for full-text search.
+Reinstall extensions when you upgrade NeuG. For example, to use full-text
+search after upgrading, run the following commands in the new runtime.
 
 ```cypher
 INSTALL fts;
 LOAD fts;
 ```
 
-NeuG looks for `libfts-abi2.neug_extension`. Both automatic discovery and
-`LOAD` skip the older `libfts.neug_extension` before opening the library.
-If only the older file exists, automatic discovery logs an error and continues
-opening the database. Explicit `LOAD` reports the missing compatible file.
-Install a matching build or rebuild from source. Renaming the old file leaves
-its one-time index registration behavior unchanged.
+Two NeuG versions can share one home. For example, each of these runtimes
+uses its own copy of FTS.
+
+```text
+<home>/extension/v0.4.2/fts/libfts.neug_extension
+<home>/extension/v0.5.0/fts/libfts.neug_extension
+```
+
+`LOAD` and automatic discovery only inspect the current version. They skip
+older flat directories and files with numeric ABI tags. If the library is
+missing, automatic discovery lets the database open and explicit `LOAD`
+reports the missing file. Reinstall or rebuild the library for this runtime.
+Moving or renaming an older binary can cause a loading or execution failure.
 
 ### Load Extension
 
@@ -70,8 +81,6 @@ the same extension, load it in both. When reopening a database, set
 `auto_load_extension=True` to discover installed extensions before recovery.
 Otherwise, indexes that require an unloaded extension stay pending until you run
 `LOAD` in that database.
-
-The `LOAD` command loads the dynamic library from `$EXTENSION_HOME/extension/<extension_name>` (or `<python_wheel_install_home>/extension/<extension_name>` if `EXTENSION_HOME` is not set) into the current database for use in subsequent queries.
 
 ```cypher
 LOAD <extension_name>;
@@ -99,7 +108,7 @@ Example output:
 
 ### Uninstall Extensions
 
-The `UNINSTALL` command deletes the library for the current native extension ABI. It leaves files for other versions in the same installation directory.
+The `UNINSTALL` command removes the library for the running NeuG version. It leaves other versions and legacy installations untouched.
 
 ```cypher
 UNINSTALL <extension_name>;

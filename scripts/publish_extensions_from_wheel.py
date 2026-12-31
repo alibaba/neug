@@ -12,10 +12,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-EXTENSION_ABI = (
-    (Path(__file__).resolve().parents[1] / "NEUG_EXTENSION_ABI").read_text().strip()
-)
-EXTENSION_SUFFIX = f"-abi{EXTENSION_ABI}.neug_extension"
+EXTENSION_SUFFIX = ".neug_extension"
 
 
 def parse_args() -> argparse.Namespace:
@@ -73,7 +70,7 @@ def align_macos_mimalloc_dependency(
     if not mimalloc_members:
         raise FileNotFoundError("Repaired wheel does not contain macOS mimalloc")
 
-    target = f"@loader_path/../../neug/.dylibs/{Path(mimalloc_members[-1]).name}"
+    target = f"@loader_path/../../../neug/.dylibs/{Path(mimalloc_members[-1]).name}"
     output = subprocess.run(
         ["otool", "-L", extension_file],
         check=True,
@@ -98,7 +95,7 @@ def align_macos_mimalloc_dependency(
 
 
 def extract_extensions(
-    wheel: Path, extensions: list[str], platform: str, output_dir: Path
+    wheel: Path, extensions: list[str], platform: str, output_dir: Path, version: str
 ) -> dict[str, tuple[Path, Path]]:
     """Extract repaired extension libraries and generate their checksums."""
     if not wheel.is_file():
@@ -110,7 +107,7 @@ def extract_extensions(
         members = set(archive.namelist())
         for extension in extensions:
             filename = f"lib{extension}{EXTENSION_SUFFIX}"
-            member = f"extension/{extension}/{filename}"
+            member = f"extension/v{version.removeprefix('v')}/{extension}/{filename}"
             if member not in members:
                 message = (
                     f"Extension {extension!r} is missing from repaired wheel "
@@ -141,11 +138,11 @@ def oss_object_name(version: str, platform: str, extension: str, filename: str) 
     """Build the OSS object key for one extension artifact file.
 
     Shared by the real upload and the --skip-upload dry run so both emit the
-    exact same ``neug/extensions/v<version>/<oss_platform>/<extension>/<file>``
+    exact same ``neug/extensions/v<version>/<oss_platform>/extension/<extension>/<file>``
     key (a leading ``v`` on the release tag is normalized away first).
     """
     normalized_version = version.removeprefix("v")
-    return f"neug/extensions/v{normalized_version}/{platform}/{extension}/{filename}"
+    return f"neug/extensions/v{normalized_version}/{platform}/extension/{extension}/{filename}"
 
 
 def upload_artifacts(
@@ -190,7 +187,7 @@ def publish_from_artifacts(
     ``artifacts_root`` holds one subdirectory per downloaded artifact, named
     ``extension-packages-<platform>-*``. A platform may carry a default and a
     cxx11abi variant; both share the same logical extension directory on OSS and
-    are told apart by the ``-cxx11abi`` tag before the native ABI suffix.
+    are told apart by the ``-cxx11abi`` suffix on Linux.
     The CI matrix supplies the OSS platform and the expected extensions.
     With ``skip_upload``, validate and print the keys without OSS credentials.
     """
@@ -210,6 +207,8 @@ def publish_from_artifacts(
                 name = path.name.removeprefix("lib").removesuffix(EXTENSION_SUFFIX)
                 abi = "cxx11abi" if name.endswith("-cxx11abi") else "default"
                 extension = name.removesuffix("-cxx11abi")
+                if not re.fullmatch(r"[a-z][a-z0-9_]*", extension):
+                    continue
                 checksum = path.with_name(path.name + ".sha256")
                 variants[abi][extension] = (path, checksum)
         if not any(variants.values()):
@@ -286,7 +285,7 @@ def main() -> int:
                 raise ValueError(f"Missing required arguments: {', '.join(missing)}")
             extensions = parse_extensions(args.extensions)
             artifacts = extract_extensions(
-                args.wheel, extensions, args.platform, args.output_dir
+                args.wheel, extensions, args.platform, args.output_dir, args.version
             )
             if not args.skip_upload:
                 upload_artifacts(artifacts, args.version, args.platform)
