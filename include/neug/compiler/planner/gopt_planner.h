@@ -39,6 +39,12 @@ class GOptPlanner : public neug::IGraphPlanner {
       const ProjectedGraphEntry& entry, const Schema& schema,
       const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const;
 
+  // A folded function can make the compiled predicate specific to this read.
+  physical::Subgraph compileProjectedGraph(
+      const ProjectedGraphEntry& entry, const Schema& schema,
+      const GraphStats& stats, void (*validateEdge)(const EdgeSchema&),
+      bool& cacheable) const;
+
  private:
   std::unique_ptr<main::MetadataManager> database =
       std::make_unique<main::MetadataManager>();

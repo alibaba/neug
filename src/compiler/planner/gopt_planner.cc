@@ -34,6 +34,14 @@ namespace neug {
 physical::Subgraph GOptPlanner::compileProjectedGraph(
     const ProjectedGraphEntry& entry, const Schema& schema,
     const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
+  bool cacheable;
+  return compileProjectedGraph(entry, schema, stats, validateEdge, cacheable);
+}
+
+physical::Subgraph GOptPlanner::compileProjectedGraph(
+    const ProjectedGraphEntry& entry, const Schema& schema,
+    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&),
+    bool& cacheable) const {
   ExtensionScope scope(metadata());
   auto query_database = database->clone(&schema, stats);
   main::ClientContext context(query_database.get());
@@ -41,6 +49,7 @@ physical::Subgraph GOptPlanner::compileProjectedGraph(
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);
+  cacheable = !context.hasFoldedFunction();
   return subgraph;
 }
 

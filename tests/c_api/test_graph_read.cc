@@ -7,6 +7,8 @@
 
 #include "../../src/c_api/c_api_internal.h"
 #include "neug/common/extension_scope.h"
+#include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/function/scalar_function.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/property_graph.h"
 #include "test_helpers.h"
@@ -208,7 +210,8 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
 TEST_F(CApiTest, GraphReadAndCypherShareBothCachesWithoutNameCollisions) {
   Contacts();
   Query(
-      "CALL project_graph('RETURN 1', ['Person'], ['[Person,KNOWS,Person]'])");
+      "CALL project_graph('RETURN 1', {'Person':'n.age >= 18'}, "
+      "{'[Person,KNOWS,Person]':'r.since >= 2000'})");
   options.read_only = 1;
   ASSERT_NO_FATAL_FAILURE(Reopen());
   Query("RETURN 1");
@@ -240,6 +243,56 @@ TEST_F(CApiTest, GraphReadAndCypherShareBothCachesWithoutNameCollisions) {
   C_OK(neug_connection_destroy(&other, &error));
   Query("RETURN 1");
   EXPECT_EQ(Integer(Cell()), 1);
+}
+
+struct GraphReadFlag {
+  static constexpr const char* name = "GRAPH_READ_FLAG";
+  static inline bool enabled = true;
+
+  static void operation(int64_t, bool& result) { result = enabled; }
+
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    using neug::function::ScalarFunction;
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<ScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        ScalarFunction::UnaryExecFunction<int64_t, bool, GraphReadFlag>));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadReevaluatesFoldedFunctionsOnEveryRead) {
+  Contacts();
+  {
+    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    neug::extension::ExtensionAPI::registerFunction<GraphReadFlag>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  Query("MATCH (n:Person) RETURN id(n) ORDER BY n.id");
+  const auto alice = Integer(Cell()), bob = Integer(Cell(1));
+  Query(
+      "CALL project_graph('nodes', {'Person':'n.age >= 30 OR "
+      "GRAPH_READ_FLAG(0)'}, ['[Person,KNOWS,Person]'])");
+  Query(
+      "CALL project_graph('edges', ['Person'], "
+      "{'[Person,KNOWS,Person]':'GRAPH_READ_FLAG(0)'})");
+
+  // Change only the flag between reads, without touching the graph or catalog.
+  auto read = [&](const char* name, bool enabled, std::vector<int64_t> nodes,
+                  std::vector<int64_t> neighbors) {
+    SCOPED_TRACE(name);
+    GraphReadFlag::enabled = enabled;
+    Walk walk(bob, NEUG_INCOMING);
+    C_OK(neug_connection_read_graph(connection, S(name), {}, {}, Walk::Read,
+                                    &walk, &error));
+    EXPECT_EQ(walk.nodes, nodes);
+    EXPECT_EQ(walk.neighbors, neighbors);
+  };
+  read("nodes", true, {alice, bob}, {alice});
+  read("nodes", false, {bob}, {});
+  read("edges", true, {alice, bob}, {alice});
+  read("edges", false, {alice, bob}, {});
 }
 
 TEST_F(CApiTest, GraphReadTracksCommittedDataAndSchemaAcrossRollbacks) {
@@ -867,6 +920,8 @@ TEST_F(CApiTest, GraphReadRequiresBothCsrDirections) {
               NEUG_ERROR_NOT_SUPPORTED)
         << Str(neug_error_message(error));
     ASSERT_NE(error, nullptr);
+    EXPECT_EQ(Str(neug_error_message(error)),
+              "Graph traversal requires both CSR directions");
     neug_error_destroy(&error);
   }
   // The other KNOWS child is bidirectional and must remain readable.

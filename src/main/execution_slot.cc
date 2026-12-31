@@ -386,18 +386,29 @@ ExecutionSlot::PrepareGraphRead(const SnapshotReadTransaction& transaction,
     RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
                         "Graph reads require the GOpt planner"));
   }
-  auto subgraph = planner->compileProjectedGraph(
-      **entry, schema, stats, [](const EdgeSchema& edge) {
-        if (edge.oe_strategy == EdgeStrategy::kNone ||
-            edge.ie_strategy == EdgeStrategy::kNone) {
-          THROW_NOT_SUPPORTED_EXCEPTION(
-              "Graph traversal requires both CSR directions");
-        }
-      });
+  struct MissingCsrDirection : std::exception {};
+  auto check_directions = [](const EdgeSchema& edge) {
+    if (edge.oe_strategy == EdgeStrategy::kNone ||
+        edge.ie_strategy == EdgeStrategy::kNone) {
+      throw MissingCsrDirection{};
+    }
+  };
+  bool cacheable = false;
+  physical::Subgraph subgraph;
+  try {
+    subgraph = planner->compileProjectedGraph(**entry, schema, stats,
+                                              check_directions, cacheable);
+  } catch (const MissingCsrDirection&) {
+    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
+                        "Graph traversal requires both CSR directions"));
+  }
   auto params = execution::PlanParser::parse_params_type(subgraph);
-  return plan_cache_.InsertOrGet(generation, name,
-                                 std::make_shared<execution::PreparedGraphRead>(
-                                     std::move(subgraph), std::move(params)));
+  auto plan = std::make_shared<execution::PreparedGraphRead>(
+      std::move(subgraph), std::move(params));
+  if (!cacheable) {
+    return plan;
+  }
+  return plan_cache_.InsertOrGet(generation, name, std::move(plan));
 }
 
 Status ExecutionSlot::validateAdminRequest(const AdminRequest& request,

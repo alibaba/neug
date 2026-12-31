@@ -127,6 +127,10 @@ class NEUG_API ClientContext {
   // Query.
   std::unique_ptr<PreparedStatement> prepare(std::string_view query);
 
+  // A projected graph binds each node and relationship in a separate binder
+  // but shares one context for the entire compilation.
+  bool hasFoldedFunction() const { return hasFoldedFunction_; }
+
  private:
   std::vector<std::shared_ptr<parser::Statement>> parseQuery(
       std::string_view query);
@@ -153,6 +157,7 @@ class NEUG_API ClientContext {
   std::mutex mtx;
   // Whether the query can access internal tables/sequences or not.
   bool useInternalCatalogEntry_ = false;
+  bool hasFoldedFunction_ = false;
 };
 
 }  // namespace main
