@@ -657,8 +657,7 @@ void NeugDB::initQueryRuntime() {
   if (!planner_) {
     THROW_RUNTIME_ERROR("Planner is not initialized");
   }
-  auto global_query_cache =
-      std::make_shared<execution::GlobalQueryCache>(planner_);
+  auto global_query_cache = std::make_shared<execution::GlobalQueryCache>();
   auto connection_manager = std::make_unique<ConnectionManager>(*this, config_);
   CHECK(!global_query_cache_);
   CHECK(!connection_manager_);
