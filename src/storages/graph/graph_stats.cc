@@ -17,6 +17,8 @@
 
 #include <rapidjson/document.h>
 
+#include <limits>
+
 #include "neug/storages/graph/schema.h"
 #include "neug/utils/exception/exception.h"
 
@@ -25,6 +27,12 @@ namespace neug {
 namespace {
 uint64_t atLeastOne(uint64_t cardinality) {
   return cardinality == 0 ? 1 : cardinality;
+}
+
+bool isVertexTable(const Schema& schema, uint64_t tableID) {
+  // An edge triplet ID can have a valid vertex label in its low byte.
+  return tableID <= std::numeric_limits<label_t>::max() &&
+         schema.is_vertex_label_valid(static_cast<label_t>(tableID));
 }
 }  // namespace
 
@@ -106,7 +114,7 @@ GraphStats::GraphStats(const Schema& schema, const std::string& stats_json)
 #endif
 
 uint64_t GraphStats::getTable(uint64_t tableID) const {
-  if (schema().is_vertex_label_valid(tableID)) {
+  if (isVertexTable(schema(), tableID)) {
     return getTable(tableID, SchemaEntryType::NODE);
   }
   return getTable(tableID, SchemaEntryType::REL);
@@ -121,10 +129,10 @@ uint64_t GraphStats::getTable(uint64_t tableID,
   }
 #endif
   if (tableType == SchemaEntryType::NODE) {
-    if (!view_->schema().is_vertex_label_valid(tableID)) {
+    if (!isVertexTable(view_->schema(), tableID)) {
       return 1;
     }
-    return atLeastOne(view_->VertexNum(tableID));
+    return atLeastOne(view_->VertexNum(static_cast<label_t>(tableID)));
   }
 
   for (auto edge_label : view_->schema().get_edge_label_ids()) {

@@ -81,6 +81,18 @@ TEST_F(MetaDataTest, GStorageManager) {
   ASSERT_EQ(storageManager.getTableCardinality(entry3), 1);
 }
 
+TEST_F(MetaDataTest, EdgeTableIdDoesNotTruncateToVertexLabel) {
+  auto schema = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema.yaml")));
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  GraphStats stats(*schema, getGOptResource("stats/modern_stats.json"));
+
+  // The created edge (257) and the software vertex (1) share a low byte.
+  EXPECT_EQ(stats.getTable(1), 3u);
+  EXPECT_EQ(stats.getTable(257, SchemaEntryType::REL), 4u);
+  EXPECT_EQ(stats.getTable(257), 4u);
+}
+
 TEST_F(MetaDataTest, CompilationViewsKeepIndependentSchemasAndStatistics) {
   auto before = Schema::LoadFromYamlNode(
       YAML::Load(getGOptResource("schema/modern_schema.yaml")));
