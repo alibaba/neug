@@ -25,7 +25,7 @@ void ExtensionAPI::registerExtension(const ExtensionInfo& info) {
 }
 
 std::unordered_map<std::string, ExtensionInfo>
-ExtensionAPI::getLoadedExtensions() {
+ExtensionAPI::getLoadedExtensionsSnapshot() {
   auto* owner = main::MetadataRegistry::getMetadata();
   std::lock_guard<std::mutex> lock(owner->extensions_mutex);
   return owner->extensions;

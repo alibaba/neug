@@ -82,7 +82,7 @@ void RegisterDatabaseProbe(NeugDB& db) {
       "db_probe", std::vector<DataTypeId>{DataTypeId::kInt64},
       DataTypeId::kInt64, [](const std::vector<Value>&) {
         // Test both the bound implementation and the callback's runtime lookup.
-        auto info = extension::ExtensionAPI::getLoadedExtensions();
+        auto info = extension::ExtensionAPI::getLoadedExtensionsSnapshot();
         return Value::INT64(
             info.at("db_probe").description == std::to_string(Version) ? Version
                                                                        : -1);
@@ -129,6 +129,22 @@ TEST(DatabaseExtensions, IdenticalQueriesStayWithTheirDatabase) {
   check(a, 1, 1);
   check(a, 3, 1);
   a->Close();
+}
+
+TEST(DatabaseExtensions, LoadedExtensionSnapshotSurvivesScopeAndRegistration) {
+  using extension::ExtensionAPI;
+  auto snapshot = [] {
+    main::MetadataManager owner;
+    ExtensionScope scope(owner);
+    ExtensionAPI::registerExtension({"first", "before"});
+    auto result = ExtensionAPI::getLoadedExtensionsSnapshot();
+    ExtensionAPI::registerExtension({"first", "after"});
+    EXPECT_EQ(
+        ExtensionAPI::getLoadedExtensionsSnapshot().at("first").description,
+        "after");
+    return result;
+  }();
+  EXPECT_EQ(snapshot.at("first").description, "before");
 }
 
 TEST(DatabaseExtensions, NestedScopesRestoreModuleFactories) {
