@@ -206,6 +206,9 @@ std::shared_ptr<Expression> ExpressionBinder::bindRewriteFunctionExpression(
   auto function = match->constPtrCast<RewriteFunction>();
   NEUG_ASSERT(function->rewriteFunc != nullptr);
   auto input = RewriteFunctionBindInput(context, this, children);
+  // A rewrite can read mutable extension state and return a literal or a
+  // different expression tree without ever going through foldExpression().
+  context->canCacheProjection_ = false;
   return function->rewriteFunc(input);
 }
 

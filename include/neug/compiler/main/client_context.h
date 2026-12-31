@@ -127,9 +127,9 @@ class NEUG_API ClientContext {
   // Query.
   std::unique_ptr<PreparedStatement> prepare(std::string_view query);
 
-  // A projected graph binds each node and relationship in a separate binder
-  // but shares one context for the entire compilation.
-  bool hasFoldedFunction() const { return hasFoldedFunction_; }
+  // All node and relationship binders for a projection share this context.
+  // Any predicate that depends on state read at bind time prevents reuse.
+  bool canCacheProjection() const { return canCacheProjection_; }
 
  private:
   std::vector<std::shared_ptr<parser::Statement>> parseQuery(
@@ -157,7 +157,7 @@ class NEUG_API ClientContext {
   std::mutex mtx;
   // Whether the query can access internal tables/sequences or not.
   bool useInternalCatalogEntry_ = false;
-  bool hasFoldedFunction_ = false;
+  bool canCacheProjection_ = true;
 };
 
 }  // namespace main

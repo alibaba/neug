@@ -39,7 +39,7 @@ class GOptPlanner : public neug::IGraphPlanner {
       const ProjectedGraphEntry& entry, const Schema& schema,
       const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const;
 
-  // A folded function can make the compiled predicate specific to this read.
+  // A folded or rewritten function can make a predicate specific to this read.
   physical::Subgraph compileProjectedGraph(
       const ProjectedGraphEntry& entry, const Schema& schema,
       const GraphStats& stats, void (*validateEdge)(const EdgeSchema&),

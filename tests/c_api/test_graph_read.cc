@@ -7,7 +7,9 @@
 
 #include "../../src/c_api/c_api_internal.h"
 #include "neug/common/extension_scope.h"
+#include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/function/rewrite_function.h"
 #include "neug/compiler/function/scalar_function.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/property_graph.h"
@@ -293,6 +295,52 @@ TEST_F(CApiTest, GraphReadReevaluatesFoldedFunctionsOnEveryRead) {
   read("nodes", false, {bob}, {});
   read("edges", true, {alice, bob}, {alice});
   read("edges", false, {alice, bob}, {});
+}
+
+struct GraphReadRewriteFlag {
+  static constexpr const char* name = "GRAPH_READ_REWRITE_FLAG";
+  static inline bool enabled = true;
+
+  static neug::function::function_set getFunctionSet() {
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<neug::function::RewriteFunction>(
+        name, std::vector<neug::DataTypeId>{neug::DataTypeId::kInt64},
+        [](const neug::function::RewriteFunctionBindInput&) {
+          // Return a literal directly, without invoking constant folding.
+          return std::make_shared<neug::binder::LiteralExpression>(
+              neug::Value::BOOLEAN(enabled), name);
+        }));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
+  Contacts();
+  {
+    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    neug::extension::ExtensionAPI::registerFunction<GraphReadRewriteFlag>(
+        neug::catalog::CatalogEntryType::REWRITE_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('people', {'Person':'GRAPH_READ_REWRITE_FLAG(0)'}, "
+      "['[Person,KNOWS,Person]'])");
+  auto first_node = [](const neug_graph_view* graph, void* data,
+                       neug_error** err) {
+    neug_node_cursor cursor{};
+    auto status = neug_graph_nodes(graph, &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    int64_t node;
+    return neug_graph_nodes_next(&cursor, &node, static_cast<uint8_t*>(data),
+                                 err);
+  };
+  for (bool enabled : {true, false}) {
+    GraphReadRewriteFlag::enabled = enabled;
+    uint8_t present = !enabled;
+    C_OK(neug_connection_read_graph(connection, S("people"), {}, {}, first_node,
+                                    &present, &error));
+    EXPECT_EQ(present, enabled);
+  }
 }
 
 TEST_F(CApiTest, GraphReadTracksCommittedDataAndSchemaAcrossRollbacks) {
