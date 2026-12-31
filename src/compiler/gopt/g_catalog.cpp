@@ -53,15 +53,15 @@ void GCatalog::addFunctionWithSignature(CatalogEntryType entryType,
   addFunction(entryType, std::move(name), std::move(functionSet), isInternal);
 }
 
-const function::Function* GCatalog::getFunctionWithSignature(
-    const std::string& signatureName) const {
+function::Function* GCatalog::getFunctionWithSignature(
+    const std::string& signatureName) {
   auto funcName =
       function::FunctionSignatureUtil::getFunctionName(signatureName);
   auto entry = getFunctionEntry(funcName);
   if (!entry) {
     THROW_CATALOG_EXCEPTION("cannot find function entry with name " + funcName);
   }
-  auto funcEntry = entry->constPtrCast<catalog::FunctionCatalogEntry>();
+  auto funcEntry = entry->ptrCast<catalog::FunctionCatalogEntry>();
   auto& functionSet = funcEntry->getFunctionSet();
   for (auto& func : functionSet) {
     if (func->signatureName == signatureName) {

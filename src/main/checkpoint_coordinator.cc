@@ -23,7 +23,6 @@
 #include <string>
 #include <utility>
 
-#include "neug/common/extension_state.h"
 #include "neug/storages/checkpoint.h"
 #include "neug/storages/checkpoint_manager.h"
 #include "neug/storages/graph_snapshot_store.h"
@@ -132,7 +131,6 @@ Status CheckpointCoordinator::CommitCowWrite(
         workspace.base_planning_generation() + 1;
 
     auto& graph = *workspace.graph();
-    ExtensionScope scope(graph.extensions().get());
     auto preflight = graph.ValidateCheckpointPreconditions();
     if (!preflight.ok()) {
       transaction.Abort();
@@ -230,7 +228,6 @@ Status CheckpointCoordinator::execute(
         [&](GraphSnapshotStore::CheckpointMaintenanceContext& maintenance)
             -> Status {
           auto& live_graph = maintenance.MutableCurrentSnapshot();
-          ExtensionScope scope(live_graph.extensions().get());
 
           auto preflight = live_graph.ValidateCheckpointPreconditions();
           if (!preflight.ok()) {

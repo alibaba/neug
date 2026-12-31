@@ -25,35 +25,20 @@
 #include <yaml-cpp/node/node.h>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <unordered_map>
-#include <unordered_set>
-#include <vector>
 
 #include "kuzu_fwd.h"
-#include "neug/common/extension_state.h"
 #include "neug/compiler/main/option_config.h"
 #include "neug/compiler/storage/buffer_manager/memory_manager.h"
 #include "neug/storages/graph/graph_entry.h"
 #include "neug/storages/graph/graph_stats.h"
+#include "neug/storages/module/module_factory.h"
 #include "neug/utils/api.h"
 #include "neug/utils/io/vfs/file_system.h"
 
 namespace neug {
-class ModuleFactory;
-namespace extension {
-/**
- * @brief Basic information for an extension.
- *
- * ExtensionInfo describes the metadata of an extension.
- * @field name        Unique name of the extension.
- * @field description Brief description of the extension's functionality.
- */
-struct ExtensionInfo {
-  std::string name;
-  std::string description;
-};
-
-}  // namespace extension
 namespace common {
 class FileSystem;
 }  // namespace common
@@ -70,6 +55,10 @@ struct Function;
 }
 
 namespace extension {
+struct ExtensionInfo {
+  std::string name;
+  std::string description;
+};
 struct ExtensionUtils;
 }  // namespace extension
 
@@ -82,9 +71,11 @@ struct ExtensionOption;
 class DatabaseManager;
 class ClientContext;
 
-// A published graph owns sealed runtime registrations. Query clones share
-// them and add schema/statistics for the pinned view.
-class NEUG_API MetadataManager : public ExtensionState {
+/**
+ * @brief Database class is the main class of Kuzu. It manages all database
+ * components.
+ */
+class NEUG_API MetadataManager {
   friend class EmbeddedShell;
   friend class ClientContext;
   friend class Connection;
@@ -95,10 +86,17 @@ class NEUG_API MetadataManager : public ExtensionState {
   friend struct extension::ExtensionUtils;
 
  public:
+  ModuleFactory modules;
+  std::mutex extensions_mutex;
+  std::unordered_map<std::string, extension::ExtensionInfo> extensions;
+
   MetadataManager(const MetadataManager&) = delete;
   MetadataManager& operator=(const MetadataManager&) = delete;
   MetadataManager();
-  ~MetadataManager() override;
+  /**
+   * @brief Destructs the database object.
+   */
+  virtual ~MetadataManager();
 
   catalog::Catalog* getCatalog() { return catalog.get(); }
 
@@ -109,34 +107,12 @@ class NEUG_API MetadataManager : public ExtensionState {
 
   std::shared_ptr<GraphStats> getGraphStats() const;
 
-  // A query clone shares sealed registrations. Only LOAD forks the maps.
-  std::shared_ptr<MetadataManager> forkForLoad() const;
-  void seal();
-  ModuleFactory& modules() const override { return *registrations_->modules; }
-  bool loaded(const std::string& name) const {
-    return registrations_->names.contains(name);
-  }
-  void markLoaded(const std::string& name);
-  void retainLibrary(std::shared_ptr<void> library);
-  void registerExtension(const extension::ExtensionInfo& info);
-  const auto& extensions() const { return registrations_->info; }
-
  private:
-  struct Registrations {
-    // Registered callbacks and their destructors may live in these libraries.
-    // Release the libraries last, including on a failed Init.
-    std::vector<std::shared_ptr<void>> libraries;
-    std::unordered_map<std::string, extension::ExtensionInfo> info;
-    std::unordered_set<std::string> names;
-    std::shared_ptr<ModuleFactory> modules;
-  };
   MetadataManager(std::unique_ptr<catalog::Catalog> catalog,
                   GraphStats statsManager,
                   std::shared_ptr<storage::MemoryManager> memoryManager,
-                  std::shared_ptr<neug::fsys::FileSystemRegistry> vfs,
-                  std::shared_ptr<Registrations> registrations);
+                  std::shared_ptr<neug::fsys::FileSystemRegistry> vfs);
 
-  std::shared_ptr<Registrations> registrations_;
   std::unique_ptr<catalog::Catalog> catalog;
   GraphStats statsManager;
   std::shared_ptr<storage::MemoryManager> memoryManager;

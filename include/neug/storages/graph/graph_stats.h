@@ -29,7 +29,9 @@
 #include "neug/storages/graph/graph_view.h"
 
 namespace neug {
-class ExtensionState;
+namespace main {
+class MetadataManager;
+}
 
 namespace catalog {
 class CatalogEntry;
@@ -47,10 +49,6 @@ class GraphStats {
   void UpdateView(const GraphView& view, uint64_t planning_generation) {
     view_ = &view;
     planning_generation_ = planning_generation;
-  }
-  const std::shared_ptr<ExtensionState>& extensions() const {
-    static const std::shared_ptr<ExtensionState> empty;
-    return view_ ? view_->extensions() : empty;
   }
   const Schema& schema() const { return view_->schema(); }
   uint64_t planning_generation() const { return planning_generation_; }

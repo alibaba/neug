@@ -12,6 +12,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -20,6 +21,7 @@
 
 #include "carquet/chunk_supplier.h"
 #include "carquet/sniffer.h"
+#include "neug/common/extension_scope.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/io/read/common/options.h"
 #include "neug/utils/io/read/common/row_expression_filter.h"
@@ -383,12 +385,21 @@ void readParallel(const reader::ReadSharedState& state,
   }
   const size_t concurrency = std::max<size_t>(
       1, std::min<size_t>(tasks.size(), std::thread::hardware_concurrency()));
+  // Row filters bind scalar functions in the worker. All futures join before
+  // this scan returns, so the database outlives every borrowed reference.
+  auto* caller = ExtensionScope::current();
+  auto* owner = caller ? &caller->metadata : nullptr;
   for (size_t begin = 0; begin < tasks.size(); begin += concurrency) {
     const size_t end = std::min(tasks.size(), begin + concurrency);
     std::vector<std::future<std::vector<std::shared_ptr<DataChunk>>>> futures;
     futures.reserve(end - begin);
     for (size_t i = begin; i < end; ++i) {
-      futures.emplace_back(std::async(std::launch::async, [&, task = tasks[i]] {
+      futures.emplace_back(std::async(std::launch::async, [&, owner,
+                                                           task = tasks[i]] {
+        std::optional<ExtensionScope> scope;
+        if (owner) {
+          scope.emplace(*owner);
+        }
         auto taskOptions = supplierOptions(options, physical);
         taskOptions.numThreads = 1;
         taskOptions.rowGroups = {task.rowGroup};

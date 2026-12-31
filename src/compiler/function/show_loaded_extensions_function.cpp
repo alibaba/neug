@@ -42,8 +42,8 @@ function_set ShowLoadedExtensionsFunction::getFunctionSet() {
                           neug::IStorageInterface& graph) {
     try {
       neug::execution::Context ctx;
-      const auto& ext_map =
-          neug::extension::ExtensionAPI::getLoadedExtensions();
+      const auto ext_map =
+          neug::extension::ExtensionAPI::getLoadedExtensionsSnapshot();
 
       neug::ValueColumnBuilder<std::string> name_builder;
       neug::ValueColumnBuilder<std::string> desc_builder;

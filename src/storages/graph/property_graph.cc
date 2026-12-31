@@ -26,7 +26,6 @@
 #include <tl/expected.hpp>
 #include <utility>
 
-#include "neug/common/extension_state.h"
 #include "neug/storages/checkpoint_manager.h"
 #include "neug/storages/checkpoint_manifest.h"
 #include "neug/storages/graph/cow_detach_state.h"
@@ -1629,12 +1628,8 @@ Status PropertyGraph::edge_triplet_check(label_t src_label, label_t dst_label,
 }
 
 std::shared_ptr<PropertyGraph> PropertyGraph::Clone() const {
-  // Clone and Rebind may call extension code before a query scope exists.
-  // Always use the source snapshot, even when the caller has another scope.
-  ExtensionScope scope(extensions_.get());
   auto cow_clone = std::make_shared<PropertyGraph>();
 
-  cow_clone->set_extensions(extensions_);
   cow_clone->schema_ = schema_.Clone();
 
   cow_clone->vertex_tables_.reserve(vertex_tables_.size());

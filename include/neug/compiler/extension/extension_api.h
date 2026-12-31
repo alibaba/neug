@@ -75,8 +75,10 @@ class NEUG_API ExtensionAPI {
   }
 
   static void registerExtension(const ExtensionInfo& info);
-  static const std::unordered_map<std::string, ExtensionInfo>&
-  getLoadedExtensions();
+  // Keep a distinct symbol from the old reference-returning
+  // getLoadedExtensions(). Its calling convention is incompatible.
+  static std::unordered_map<std::string, ExtensionInfo>
+  getLoadedExtensionsSnapshot();
 };
 
 }  // namespace extension

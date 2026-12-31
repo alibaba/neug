@@ -24,8 +24,6 @@
 #include "neug/utils/api.h"
 
 void neug::fts_ext::RegisterExtension() {
-  // A shared library can stay resident across opens. Register its factory
-  // in every database's staged catalog, even when dlopen skips constructors.
   ModuleFactory::instance().Register<FTSIndex>();
   neug::extension::ExtensionAPI::registerFunction<
       neug::fts_ext::FTSBM25Function>(

@@ -29,7 +29,7 @@ class DataExportOpr : public IOperator {
  public:
   DataExportOpr(const reader::FileSchema& schema,
                 std::shared_ptr<reader::EntrySchema> entry_schema,
-                const function::ExportFunction* exportFunction)
+                function::ExportFunction* exportFunction)
       : schema_(schema),
         entry_schema_(std::move(entry_schema)),
         exportFunction_(exportFunction) {}
@@ -44,7 +44,7 @@ class DataExportOpr : public IOperator {
  private:
   reader::FileSchema schema_;
   std::shared_ptr<reader::EntrySchema> entry_schema_;
-  const function::ExportFunction* exportFunction_;
+  function::ExportFunction* exportFunction_;
 };
 
 neug::result<neug::execution::Context> DataExportOpr::Eval(
@@ -70,7 +70,7 @@ neug::result<OpBuildResultT> DataExportOprBuilder::Build(
   auto signatureName = data_export_opr.extension_name();
   auto gCatalog = neug::main::MetadataRegistry::getCatalog();
   auto func = gCatalog->getFunctionWithSignature(signatureName);
-  auto writeFunc = func->constPtrCast<function::ExportFunction>();
+  auto writeFunc = func->ptrCast<function::ExportFunction>();
   auto fileSchema =
       ops::ReadStateBuilder::buildFileSchema(data_export_opr.file_schema());
   auto entrySchema =

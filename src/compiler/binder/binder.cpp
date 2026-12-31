@@ -279,7 +279,7 @@ std::unique_ptr<function::TableFuncBindData> Binder::getScanFuncBindData(
  * @param fileScanInfo
  * @return function::TableFunction
  */
-const function::TableFunction* Binder::getScanFunction(
+function::TableFunction* Binder::getScanFunction(
     const common::FileTypeInfo& typeInfo,
     const common::FileScanInfo& fileScanInfo) const {
   auto fileTypeStr = typeInfo.fileTypeStr;
@@ -292,8 +292,8 @@ const function::TableFunction* Binder::getScanFunction(
   auto catalog = clientContext->getCatalog();
   auto entry = catalog->getFunctionEntry(name);
   auto func = BuiltInFunctionsUtils::matchFunction(
-      name, inputTypes, entry->constPtrCast<FunctionCatalogEntry>());
-  return func->constPtrCast<function::TableFunction>();
+      name, inputTypes, entry->ptrCast<FunctionCatalogEntry>());
+  return func->ptrCast<function::TableFunction>();
 }
 
 std::shared_ptr<binder::NodeExpression> Binder::createChildNodeExpr(

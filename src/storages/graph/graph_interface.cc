@@ -518,13 +518,17 @@ result<size_t> ActivateStorageIndexes(
     PropertyGraph& graph, GraphView& view,
     IndexPlanningChangedCallback on_planning_changed) {
   auto activated = graph.ActivateIndexes();
-  if (activated && *activated > 0) {
-    view.Rebuild(graph);
-    if (on_planning_changed) {
-      on_planning_changed();
-    }
+  if (!activated) {
+    RETURN_ERROR(activated.error());
   }
-  return activated;
+  if (activated.value() == 0) {
+    return size_t{0};
+  }
+  view.Rebuild(graph);
+  if (on_planning_changed) {
+    on_planning_changed();
+  }
+  return activated.value();
 }
 
 }  // namespace neug

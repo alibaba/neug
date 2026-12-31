@@ -85,11 +85,9 @@ class CowGraphWorkspace {
   bool HasTransientMutation() const noexcept {
     return transient_mutation_changed_;
   }
-  bool HasLogicalRedo() const noexcept {
-    return logical_redo_.op_num() != 0 || logical_redo_.content_size() != 0;
-  }
   bool HasDurableMutation() const noexcept {
-    return bulk_mutation_changed_ || HasLogicalRedo();
+    return bulk_mutation_changed_ || logical_redo_.op_num() != 0 ||
+           logical_redo_.content_size() != 0;
   }
   bool PlanningChanged() const noexcept {
     return logical_redo_.schema_changed() || bulk_mutation_changed_ ||

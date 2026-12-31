@@ -95,8 +95,11 @@ def validate_packages(
                     "NOTICE.txt",
                 }
                 required.update(package.LIBRARIES[PLATFORMS[platform]])
+                # Older SDK manifests predate ABI-tagged native extensions.
+                abi = metadata.get("extension_abi")
+                tag = f"-abi{abi}" if abi is not None else ""
                 required.update(
-                    f"{runtime}/extension/{extension}/lib{extension}.neug_extension"
+                    f"{runtime}/extension/{extension}/lib{extension}{tag}.neug_extension"
                     for extension in metadata["extensions"]
                 )
                 if not required <= files:

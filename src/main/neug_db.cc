@@ -200,15 +200,14 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     checkpoint_mgr_.Open(config_.data_dir, recover_workspace);
     VLOG(1) << "Opening NeuGDB at " << checkpoint_mgr_.database_dir();
     neug::execution::PlanParser::get().init();
-    // Bootstrap this database before publishing its first graph snapshot.
-    auto metadata = std::make_shared<main::MetadataManager>();
-    extension_manager_ = std::make_unique<ExtensionManager>();
+    // Extensions register functions through the planner metadata registry.
+    initPlanner();
+    auto& metadata = planner_->metadata();
+    ExtensionScope scope(metadata);
+    extension_manager_ = std::make_unique<ExtensionManager>(metadata);
     // Register extension modules before openGraphAndIngestWals opens the graph.
-    extension_manager_->Open(config_, metadata);
-    metadata->seal();
-    ExtensionScope scope(metadata.get());
-    initPlanner(metadata);
-    timestamp_t initial_visibility_ts = openGraphAndIngestWals(metadata);
+    extension_manager_->Open(config_);
+    timestamp_t initial_visibility_ts = openGraphAndIngestWals();
     checkpoint_coordinator_ = std::make_unique<CheckpointCoordinator>(
         checkpoint_mgr_, *snapshot_store_, config_.memory_level,
         [this](const std::string& allocator_dir) {
@@ -237,8 +236,8 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     initQueryRuntime();
   } catch (...) {
     clearQueryRuntime();
-    planner_.reset();
     extension_manager_.reset();
+    planner_.reset();
     version_manager_.reset();
     checkpoint_coordinator_.reset();
     wal_writers_.reset();
@@ -279,6 +278,7 @@ void NeugDB::Close() {
     // Release every ExecutionSlot before a shutdown checkpoint consumes the
     // live graph. The manager stays reusable only if preparation fails before
     // that destructive phase and the caller retries Close().
+    ExtensionScope scope(planner_->metadata());
     closeAllConnections();
     if (config_.mode == DBMode::READ_WRITE && config_.checkpoint_on_close) {
       VLOG(1) << "Creating checkpoint on close...";
@@ -298,11 +298,11 @@ void NeugDB::Close() {
   clearQueryRuntime();
   checkpoint_coordinator_.reset();
   wal_writers_.reset();
-  planner_.reset();
 
   version_manager_.reset();
   snapshot_store_.reset();
   extension_manager_.reset();
+  planner_.reset();
   allocators_.clear();
   checkpoint_mgr_.Close();
   cleanupTemporaryWorkspace();
@@ -539,8 +539,7 @@ void NeugDB::reopenAllocators(const std::string& allocator_dir) {
   }
 }
 
-timestamp_t NeugDB::openGraphAndIngestWals(
-    const std::shared_ptr<main::MetadataManager>& metadata) {
+timestamp_t NeugDB::openGraphAndIngestWals() {
   max_thread_num_ = config_.max_thread_num;
   try {
     auto ckp = checkpoint_mgr_.Current();
@@ -561,7 +560,6 @@ timestamp_t NeugDB::openGraphAndIngestWals(
     }
     LOG(INFO) << "Opening graph from checkpoint " << ckp->manifest_path();
     auto graph = std::make_shared<PropertyGraph>();
-    graph->set_extensions(metadata);
     graph->Open(ckp, config_.memory_level);
 
     // Init allocators before ingesting wals
@@ -621,10 +619,9 @@ timestamp_t NeugDB::ingestWals(IWalParser& parser,
   return std::max(base_timestamp, parser.last_ts());
 }
 
-void NeugDB::initPlanner(
-    const std::shared_ptr<main::MetadataManager>& metadata) {
+void NeugDB::initPlanner() {
   if (config_.planner_kind == "gopt") {
-    planner_ = std::make_shared<GOptPlanner>(metadata);
+    planner_ = std::make_shared<GOptPlanner>();
   } else {
     THROW_INVALID_ARGUMENT_EXCEPTION("Invalid planner kind: " +
                                      config_.planner_kind);
@@ -660,8 +657,7 @@ void NeugDB::initQueryRuntime() {
   if (!planner_) {
     THROW_RUNTIME_ERROR("Planner is not initialized");
   }
-  auto global_query_cache =
-      std::make_shared<execution::GlobalQueryCache>(planner_);
+  auto global_query_cache = std::make_shared<execution::GlobalQueryCache>();
   auto connection_manager = std::make_unique<ConnectionManager>(*this, config_);
   CHECK(!global_query_cache_);
   CHECK(!connection_manager_);

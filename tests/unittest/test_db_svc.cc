@@ -38,9 +38,6 @@
 #include "../../src/server/brpc_transport.h"
 #include "bthread/bthread.h"
 #include "neug/common/types/value.h"
-#include "neug/compiler/extension/extension_api.h"
-#include "neug/compiler/extension/extension_manager.h"
-#include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/connection_manager.h"
 #include "neug/main/neug_db.h"
@@ -1342,120 +1339,23 @@ TEST_F(NeugDBServiceTest,
   connection->Close();
 }
 
-namespace {
-template <int Version>
-void InstallVersionFunction() {
-  auto* catalog = main::MetadataRegistry::getCatalog();
-  const std::string name = "snapshot_version";
-  if (catalog->containsFunction(name, false)) {
-    catalog->dropFunction(name);
-  }
-  function::function_set functions;
-  functions.emplace_back(std::make_unique<function::NeugScalarFunction>(
-      name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kInt64,
-      [](const std::vector<Value>&) {
-        // Resolve extension metadata at execution time as well as the
-        // function pointer bound while the pipeline was built.
-        const auto& info = extension::ExtensionAPI::getLoadedExtensions();
-        return Value::INT64(info.at("snapshot_probe").description ==
-                                    std::to_string(Version)
-                                ? Version
-                                : -1);
-      }));
-  catalog->addFunctionWithSignature(
-      catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
-      std::move(functions));
-  extension::ExtensionAPI::registerExtension(
-      {"snapshot_probe", std::to_string(Version)});
-}
-}  // namespace
-
-TEST_F(NeugDBServiceTest, ConcurrentLoadKeepsPinnedFunctionAndRuntimeCatalog) {
-  auto& extensions = db_->extension_manager();
-  extensions.RegisterTestExtension("probe_v1", InstallVersionFunction<1>);
-  auto registered = std::make_shared<std::promise<void>>();
-  auto ready = registered->get_future();
-  std::promise<void> publish;
-  extensions.RegisterTestExtension(
-      "probe_v2", [registered, resume = publish.get_future().share()] {
-        InstallVersionFunction<2>();
-        registered->set_value();
-        resume.wait_for(std::chrono::seconds(10));
-      });
-  TransportProbe probe;
-  auto service =
-      NeugDBServiceTestPeer::Create(*db_, config_, [&](ITpOperations& runtime) {
-        probe.service = &runtime;
-        return std::make_unique<ProbeTransport>(probe);
-      });
-  service->Start();
-  auto load = [&](const std::string& name) {
-    QueryRequest request;
-    request.query = "LOAD " + name;
-    request.access_mode = AccessMode::kUpdate;
-    return probe.service->ExecuteQuery(request);
-  };
-  ASSERT_TRUE(load("probe_v1"));
-  auto old = probe.service->BeginTransaction(TransactionMode::kReadOnly);
-  ASSERT_TRUE(old);
-  QueryRequest query;
-  query.query = "MATCH (n:person) RETURN snapshot_version(n.id) AS v LIMIT 1";
-  query.access_mode = AccessMode::kRead;
-  auto read_old = [&] {
-    return probe.service->ExecuteInTransaction(old->transaction_id, query);
-  };
-  auto first = read_old();
-  ASSERT_TRUE(first) << first.error().ToString();
-  ASSERT_EQ(first->GetInt64("v"), 1);
-  const auto generation = ReadPlanningGeneration(db_->graph_snapshot_store());
-  auto writer =
-      std::async(std::launch::async, [&] { return load("probe_v2"); });
-  // Stop Init between registering the replacement and returning to LOAD.
-  // Readers must see the complete old catalog during this interval.
-  const auto state = ready.wait_for(std::chrono::seconds(10));
-  auto during = read_old();
-  publish.set_value();
-  if (writer.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
-    probe.service->RollbackTransaction(old->transaction_id);
-    FAIL() << "LOAD blocked on a pinned read transaction";
-  }
-  auto replaced = writer.get();
-  ASSERT_EQ(state, std::future_status::ready);
-  ASSERT_TRUE(during) << during.error().ToString();
-  EXPECT_EQ(during->GetInt64("v"), 1);
-
-  ASSERT_TRUE(replaced) << replaced.error().ToString();
-  EXPECT_EQ(ReadPlanningGeneration(db_->graph_snapshot_store()),
-            generation + 1);
-  auto current = probe.service->ExecuteQuery(query);
-  ASSERT_TRUE(current) << current.error().ToString();
-  EXPECT_EQ(current->GetInt64("v"), 2);
-  auto pinned = read_old();
-  ASSERT_TRUE(pinned) << pinned.error().ToString();
-  EXPECT_EQ(pinned->GetInt64("v"), 1);
-  // Force a cache miss on the retired snapshot after publication.
-  query.query = "MATCH (n:person) RETURN snapshot_version(n.id) AS v LIMIT 2";
-  auto late = read_old();
-  ASSERT_TRUE(late) << late.error().ToString();
-  EXPECT_EQ(late->GetInt64("v"), 1);
-  ASSERT_TRUE(probe.service->CommitTransaction(old->transaction_id).ok());
-  auto fresh = probe.service->ExecuteQuery(query);
-  ASSERT_TRUE(fresh) << fresh.error().ToString();
-  EXPECT_EQ(fresh->GetInt64("v"), 2);
-  service->Stop();
-}
-
 TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
   neug::NeugDBService service(*db_, config_);
   auto slot = service.AcquireExecutionSlot();
   ASSERT_TRUE(slot);
 
+  const auto cache = db_->GetQueryCache();
+  const std::string query = "MATCH (n:person) RETURN count(n);";
+  const auto request = RequestSerializer::SerializeRequest(query, "read", {});
+  const auto old_generation =
+      ReadPlanningGeneration(db_->graph_snapshot_store());
+  ASSERT_TRUE(slot->ExecuteTransactionalRequest(request));
+  auto old_plan = cache->Lookup(old_generation, query);
+  ASSERT_NE(old_plan, nullptr);
+
   // Keep the old snapshot pinned while a DDL publishes a new schema.
   auto old_txn = slot->BeginSnapshotReadTransaction();
   ASSERT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
-  const auto old_generation =
-      ReadPlanningGeneration(db_->graph_snapshot_store());
-
   auto ddl_slot = service.AcquireExecutionSlot();
   ASSERT_TRUE(ddl_slot);
   auto ddl =
@@ -1464,39 +1364,97 @@ TEST_F(NeugDBServiceTest, QueryCacheSeparatesPlanningGenerations) {
           "schema", {}));
   ASSERT_TRUE(ddl) << ddl.error().ToString();
 
-  const auto query_cache = db_->GetQueryCache();
-  execution::LocalQueryCache local_cache(query_cache);
-  const std::string query = "MATCH (n:person) RETURN count(n);";
-
-  // Cache generation advances lazily when a newer published snapshot first
-  // requests a plan. Until then, an old pinned snapshot may still use the old
-  // generation cache without affecting queries on the new generation.
-  auto old_plan = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan) << old_plan.error().ToString();
-  auto old_plan_again = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan_again) << old_plan_again.error().ToString();
-  EXPECT_EQ(old_plan.value().get(), old_plan_again.value().get());
-
   auto new_txn = slot->BeginSnapshotReadTransaction();
   ASSERT_TRUE(new_txn.schema().is_vertex_label_valid("cache_gen_probe"));
   const auto new_generation =
       ReadPlanningGeneration(db_->graph_snapshot_store());
   ASSERT_EQ(new_generation, old_generation + 1);
-  auto new_plan = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan) << new_plan.error().ToString();
-  EXPECT_NE(old_plan.value().get(), new_plan.value().get());
-  auto new_plan_again = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan_again) << new_plan_again.error().ToString();
-  EXPECT_EQ(new_plan.value().get(), new_plan_again.value().get());
 
-  // Old snapshots continue to compile without global write-back. The local
-  // cache may retain that result until its generation changes.
-  auto old_plan_after_new = local_cache.Get(old_txn.statistic(), query);
-  ASSERT_TRUE(old_plan_after_new) << old_plan_after_new.error().ToString();
-  EXPECT_NE(old_plan.value().get(), old_plan_after_new.value().get());
-  auto new_plan_after_old = local_cache.Get(new_txn.statistic(), query);
-  ASSERT_TRUE(new_plan_after_old) << new_plan_after_old.error().ToString();
-  EXPECT_EQ(new_plan.value().get(), new_plan_after_old.value().get());
+  // A failed compile on the new snapshot must not advance L2.
+  const std::string invalid = "MATCH (n:cache_missing_label) RETURN count(n);";
+  EXPECT_FALSE(ddl_slot->ExecuteTransactionalRequest(
+      RequestSerializer::SerializeRequest(invalid, "read", {})));
+  EXPECT_EQ(cache->Lookup(new_generation, invalid), nullptr);
+  EXPECT_EQ(cache->Lookup(old_generation, query), old_plan);
+  EXPECT_EQ(cache->Lookup(new_generation, query), nullptr);
+
+  // The same slot must discard its warm L1 and write a new plan through L2.
+  ASSERT_TRUE(slot->ExecuteTransactionalRequest(request));
+  auto new_plan = cache->Lookup(new_generation, query);
+  ASSERT_NE(new_plan, nullptr);
+  EXPECT_NE(new_plan, old_plan);
+  EXPECT_EQ(cache->Lookup(old_generation, query), nullptr);
+  ASSERT_TRUE(ddl_slot->ExecuteTransactionalRequest(request));
+  EXPECT_EQ(cache->Lookup(new_generation, query), new_plan);
+  EXPECT_FALSE(old_txn.schema().is_vertex_label_valid("cache_gen_probe"));
+}
+
+TEST_F(NeugDBServiceTest, LateReaderUsesPinnedColumnAndPreservesNewSharedPlan) {
+  NeugDBService service(*db_, config_);
+  auto reader = service.AcquireExecutionSlot();
+  auto writer = service.AcquireExecutionSlot();
+  ASSERT_TRUE(reader);
+  ASSERT_TRUE(writer);
+
+  const auto cache = db_->GetQueryCache();
+  const auto old_generation =
+      ReadPlanningGeneration(db_->graph_snapshot_store());
+  const auto new_generation = old_generation + 1;
+  const std::string old_query = "MATCH (n:person {id: 1}) RETURN n.name;";
+  const std::string new_query = "MATCH (n:person {id: 1}) RETURN n.username;";
+  const auto request =
+      RequestSerializer::SerializeRequest(old_query, "read", {});
+
+  // Pause the real read after it pins its snapshot and misses L1 and L2.
+  std::promise<uint64_t> missed;
+  auto generation = missed.get_future();
+  std::promise<void> resume;
+  auto published = resume.get_future();
+  auto pending = std::async(std::launch::async, [&] {
+    SetQueryCacheMissHookForTest([&](uint64_t pinned) {
+      missed.set_value(pinned);
+      EXPECT_EQ(published.wait_for(kBthreadTestTimeout),
+                std::future_status::ready);
+    });
+    return reader->ExecuteTransactionalRequest(request);
+  });
+
+  // Always release the reader, even if an assertion in the writer fails.
+  std::shared_ptr<execution::PreparedQuery> new_plan;
+  auto publish = [&] {
+    ASSERT_EQ(generation.wait_for(kBthreadTestTimeout),
+              std::future_status::ready);
+    ASSERT_EQ(generation.get(), old_generation);
+    auto ddl =
+        writer->ExecuteTransactionalRequest(RequestSerializer::SerializeRequest(
+            "ALTER TABLE person RENAME name TO username;", "schema", {}));
+    ASSERT_TRUE(ddl) << ddl.error().ToString();
+    ASSERT_EQ(ReadPlanningGeneration(db_->graph_snapshot_store()),
+              new_generation);
+    auto read = writer->ExecuteTransactionalRequest(
+        RequestSerializer::SerializeRequest(new_query, "read", {}));
+    ASSERT_TRUE(read) << read.error().ToString();
+    new_plan = cache->Lookup(new_generation, new_query);
+    ASSERT_NE(new_plan, nullptr);
+  };
+  publish();
+  resume.set_value();
+  auto read = pending.get();
+  ASSERT_TRUE(read) << read.error().ToString();
+  QueryResponse response;
+  ASSERT_TRUE(response.ParseFromString(*read));
+  ASSERT_EQ(response.row_count(), 1u);
+  ASSERT_EQ(response.arrays_size(), 1);
+  ASSERT_EQ(response.arrays(0).string_array().values_size(), 1);
+  EXPECT_EQ(response.arrays(0).string_array().values(0), "marko");
+
+  EXPECT_EQ(cache->Lookup(new_generation, new_query), new_plan);
+  EXPECT_EQ(cache->Lookup(old_generation, old_query), nullptr);
+  EXPECT_EQ(cache->Lookup(new_generation, old_query), nullptr);
+  // The same slot must discard its old L1 entry on the next request.
+  auto retry = reader->ExecuteTransactionalRequest(request);
+  ASSERT_FALSE(retry);
+  EXPECT_EQ(retry.error().error_code(), StatusCode::ERR_SCHEMA_MISMATCH);
 }
 
 TEST_F(NeugDBServiceTest, TransactionalRequestBindsBooleanParameters) {

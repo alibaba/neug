@@ -39,7 +39,7 @@ class ReadStateBuilder {
 
 struct ReadSource {
   std::shared_ptr<ReadSharedState> state;
-  const function::ReadFunction* function = nullptr;
+  function::ReadFunction* function = nullptr;
 
   bool supports_supplier() const;
   std::shared_ptr<IDataChunkSupplier> create_supplier() const;

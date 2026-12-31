@@ -125,8 +125,8 @@ std::unique_ptr<BoundBaseScanSource> Binder::bindScanSource(
   }
 }
 
-std::shared_ptr<reader::EntrySchema> sniff(
-    const FileScanInfo& fileScanInfo, const function::TableFunction* func) {
+std::shared_ptr<reader::EntrySchema> sniff(const FileScanInfo& fileScanInfo,
+                                           function::TableFunction* func) {
   // Create FileSchema
   reader::FileSchema fileSchema;
   fileSchema.paths = fileScanInfo.filePaths;
@@ -135,7 +135,7 @@ std::shared_ptr<reader::EntrySchema> sniff(
   for (auto& option : fileScanInfo.options) {
     options.insert({option.first, option.second.to_string()});
   }
-  auto readFunction = func->constPtrCast<function::ReadFunction>();
+  auto readFunction = func->ptrCast<function::ReadFunction>();
   return readFunction->sniffFunc(fileSchema);
 }
 

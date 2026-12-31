@@ -133,16 +133,16 @@ class NEUG_API Catalog {
   // Get function entry by name.
   // Note we cannot cast to FunctionEntry here because result could also be a
   // MacroEntry.
-  const CatalogEntry* getFunctionEntry(const std::string& name,
-                                       bool useInternal = false) const;
+  CatalogEntry* getFunctionEntry(const std::string& name,
+                                 bool useInternal = false) const;
   // Get all function entries.
-  std::vector<const FunctionCatalogEntry*> getFunctionEntries() const;
+  std::vector<FunctionCatalogEntry*> getFunctionEntries() const;
 
   bool containsRule(const std::string& name) const;
   void addRule(
       std::string name,
       std::function<std::unique_ptr<optimizer::LogicalRule>()> ruleFactory);
-  std::vector<const RuleCatalogEntry*> getRuleEntries() const;
+  std::vector<RuleCatalogEntry*> getRuleEntries() const;
 
   // Add function with name.
   void addFunction(CatalogEntryType entryType, std::string name,
@@ -150,10 +150,6 @@ class NEUG_API Catalog {
 
   // Drop function with name.
   void dropFunction(const std::string& name);
-
-  std::unique_ptr<Catalog> forkForLoad() const;
-  void seal() { sealed_ = true; }
-  void checkRegistrationAllowed() const;
 
   void incrementVersion() { version++; }
   uint64_t getVersion() const { return version; }
@@ -183,7 +179,6 @@ class NEUG_API Catalog {
   std::shared_ptr<CatalogSet> internalSequences;
   std::shared_ptr<CatalogSet> internalFunctions;
 
-  bool sealed_ = false;
   uint64_t version;
 };
 

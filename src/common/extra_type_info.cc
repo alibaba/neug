@@ -38,7 +38,7 @@ ExtraTypeInfo& ExtraTypeInfo::operator=(const ExtraTypeInfo& other) {
   return *this;
 }
 
-bool ExtraTypeInfo::Equals(const ExtraTypeInfo* other_p) const {
+bool ExtraTypeInfo::Equals(ExtraTypeInfo* other_p) const {
   if (type == ExtraTypeInfoType::INVALID_TYPE_INFO ||
       type == ExtraTypeInfoType::STRING_TYPE_INFO ||
       type == ExtraTypeInfoType::GENERIC_TYPE_INFO) {
@@ -56,7 +56,7 @@ bool ExtraTypeInfo::Equals(const ExtraTypeInfo* other_p) const {
   return EqualsInternal(other_p);
 }
 
-bool ExtraTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool ExtraTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   return true;
 }
 
@@ -105,7 +105,7 @@ const std::string& StructTypeInfo::getFieldName(size_t idx) const {
   return field_names[idx];
 }
 
-bool StructTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool StructTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   auto& other = other_p->Cast<StructTypeInfo>();
   return child_types == other.child_types && field_names == other.field_names;
 }
@@ -119,7 +119,7 @@ ListTypeInfo::ListTypeInfo(DataType child_type_p)
 ListTypeInfo::ListTypeInfo(ExtraTypeInfoType info_type, DataType child_type_p)
     : ExtraTypeInfo(info_type), child_type(std::move(child_type_p)) {}
 
-bool ListTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool ListTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   auto& other = other_p->Cast<ListTypeInfo>();
   return child_type == other.child_type;
 }
@@ -130,7 +130,7 @@ ArrayTypeInfo::ArrayTypeInfo(DataType child_type_p, uint64_t num_elements_p)
     : ListTypeInfo(ExtraTypeInfoType::ARRAY_TYPE_INFO, std::move(child_type_p)),
       num_elements(num_elements_p) {}
 
-bool ArrayTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool ArrayTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   auto& other = other_p->Cast<ArrayTypeInfo>();
   return child_type == other.child_type && num_elements == other.num_elements;
 }
@@ -142,14 +142,14 @@ MapTypeInfo::MapTypeInfo(DataType key_type_p, DataType value_type_p)
       key_type(std::move(key_type_p)),
       value_type(std::move(value_type_p)) {}
 
-bool MapTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool MapTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   auto& other = other_p->Cast<MapTypeInfo>();
   return key_type == other.key_type && value_type == other.value_type;
 }
 
 // --- StringTypeInfo ---
 
-bool StringTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool StringTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   auto& other = other_p->Cast<StringTypeInfo>();
   return max_length == other.max_length;
 }
@@ -166,7 +166,7 @@ GNodeTypeInfo::GNodeTypeInfo(std::vector<std::string> field_names_p,
 
 GNodeTypeInfo::~GNodeTypeInfo() = default;
 
-bool GNodeTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool GNodeTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   return StructTypeInfo::EqualsInternal(other_p);
 }
 
@@ -182,7 +182,7 @@ GRelTypeInfo::GRelTypeInfo(std::vector<std::string> field_names_p,
 
 GRelTypeInfo::~GRelTypeInfo() = default;
 
-bool GRelTypeInfo::EqualsInternal(const ExtraTypeInfo* other_p) const {
+bool GRelTypeInfo::EqualsInternal(ExtraTypeInfo* other_p) const {
   return StructTypeInfo::EqualsInternal(other_p);
 }
 

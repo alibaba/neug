@@ -22,8 +22,6 @@
 
 #include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
 
-#include <iterator>
-
 namespace neug {
 namespace catalog {
 
@@ -31,8 +29,7 @@ FunctionCatalogEntry::FunctionCatalogEntry(CatalogEntryType entryType,
                                            std::string name,
                                            function::function_set functionSet)
     : CatalogEntry{entryType, std::move(name)},
-      functionSet(std::make_move_iterator(functionSet.begin()),
-                  std::make_move_iterator(functionSet.end())) {}
+      functionSet{std::move(functionSet)} {}
 
 }  // namespace catalog
 }  // namespace neug

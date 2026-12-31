@@ -63,9 +63,7 @@ Status SnapshotCowWriteTransaction::PrepareCommit() {
   }
 
   auto& logical_redo = workspace_.logical_redo();
-  // A catalog-only LOAD publishes a new snapshot and planning generation
-  // without making the runtime extension part of persistent database state.
-  if (!workspace_.HasTransientMutation() && !workspace_.HasLogicalRedo()) {
+  if (logical_redo.op_num() == 0 && logical_redo.content_size() == 0) {
     release(std::nullopt);
     return Status::OK();
   }
@@ -88,9 +86,7 @@ Status SnapshotCowWriteTransaction::PrepareCommit() {
     Abort();
     return prepared_result.error();
   }
-  if (workspace_.HasLogicalRedo()) {
-    logical_redo.finalize(timestamp());
-  }
+  logical_redo.finalize(timestamp());
   prepared_snapshot_.emplace(std::move(prepared_result).value());
   return Status::OK();
 }
@@ -109,8 +105,7 @@ bool SnapshotCowWriteTransaction::CommitPrepared() {
   // Abort only if no record bytes were written. An uncertain append must
   // fail-stop because recovery cannot safely discard partial WAL records.
   try {
-    if (workspace_.HasLogicalRedo() &&
-        !wal_writer_.append(logical_redo.data(), logical_redo.size())) {
+    if (!wal_writer_.append(logical_redo.data(), logical_redo.size())) {
       Abort();
       return false;
     }

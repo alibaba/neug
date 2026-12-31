@@ -27,7 +27,6 @@
 #include <string_view>
 
 #include <flat_hash_map.hpp>
-#include "neug/common/extension_state.h"
 #include "neug/common/extra_type_info.h"
 #include "neug/common/types/value.h"
 #include "neug/storages/allocators.h"
@@ -120,24 +119,6 @@ Status CowGraphStorage::DropIndex(const std::string& name) {
   RETURN_IF_NOT_OK(DropStorageIndex(graph_, mut_view_, name));
   logical_redo_.LogDropIndex(name);
   return Status::OK();
-}
-
-result<size_t> CowGraphStorage::ActivateExtensions(
-    std::shared_ptr<ExtensionState> extensions) {
-  const bool changed = graph_.extensions() != extensions;
-  // An index may be installed before view rebuilding or WAL encoding throws.
-  // Pin the library in the private graph before calling any plugin code.
-  graph_.set_extensions(std::move(extensions));
-  ExtensionScope scope(graph_.extensions().get());
-  auto result = ActivateIndexes();
-  if (result && changed) {
-    // A nonzero activation already rebuilt this view.
-    if (*result == 0) {
-      mut_view_.Rebuild(graph_);
-    }
-    workspace_.MarkTransientMutation();
-  }
-  return result;
 }
 
 result<size_t> CowGraphStorage::ActivateIndexes() {

@@ -31,4 +31,9 @@ std::string ExtensionManager::NormalizeExtensionName(std::string name) {
   return name;
 }
 
+bool ExtensionManager::IsLoaded(const std::string& name) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return loaded_extensions_.contains(NormalizeExtensionName(name));
+}
+
 }  // namespace neug

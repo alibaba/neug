@@ -26,7 +26,7 @@ namespace ops {
 class GDSAlgoOpr : public IOperator {
  public:
   GDSAlgoOpr(std::unique_ptr<function::CallFuncInputBase> algo_input,
-             const function::GDSAlgoFunction* algo_func);
+             function::GDSAlgoFunction* algo_func);
 
   ~GDSAlgoOpr() override = default;
 
@@ -39,7 +39,7 @@ class GDSAlgoOpr : public IOperator {
 
  private:
   std::unique_ptr<function::CallFuncInputBase> algo_input_;
-  const function::GDSAlgoFunction* algo_func_;
+  function::GDSAlgoFunction* algo_func_;
 };
 
 class GDSAlgoOprBuilder : public IOperatorBuilder {

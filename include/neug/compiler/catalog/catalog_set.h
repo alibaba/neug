@@ -35,9 +35,6 @@ namespace catalog {
 class NEUG_API CatalogSet {
  public:
   CatalogSet() = default;
-  // Copy the name index on LOAD. Existing immutable entries can be shared
-  // across snapshots, including extension-defined function subclasses.
-  std::shared_ptr<CatalogSet> fork();
   explicit CatalogSet(bool isInternal);
   bool containsEntry(const std::string& name);
   CatalogEntry* getEntry(const std::string& name);
@@ -74,7 +71,7 @@ class NEUG_API CatalogSet {
  private:
   std::shared_mutex mtx;
   common::oid_t nextOID = 0;
-  common::case_insensitive_map_t<std::shared_ptr<CatalogEntry>> entries;
+  common::case_insensitive_map_t<std::unique_ptr<CatalogEntry>> entries;
 };
 
 }  // namespace catalog

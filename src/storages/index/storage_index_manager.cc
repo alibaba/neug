@@ -451,8 +451,8 @@ static result<bool> ReplayPendingMutations(
   const auto& meta = index.GetMeta();
   if (IsHNSWIndex(meta)) {
     if (!vector_column || meta.schema.columns.size() != 1) {
-      RETURN_STATUS_ERROR(StatusCode::ERR_INTERNAL_ERROR,
-                          "Invalid VecColumn for pending HNSW index");
+      RETURN_ERROR(
+          Status::InternalError("Invalid VecColumn for pending HNSW index"));
     }
     // WAL has already restored the column and its final VID-to-slot mapping.
     // Historical upserts would repeatedly append the same final slot.
@@ -608,25 +608,25 @@ result<size_t> StorageIndexManager::ActivateIndexes(
       continue;
     }
     if (!dynamic_cast<StorageIndex*>(module.get())) {
-      RETURN_STATUS_ERROR(
+      RETURN_ERROR(Status(
           StatusCode::ERR_SCHEMA_MISMATCH,
-          "Module is not an index type: " + pending.descriptor.module_type);
+          "Module is not an index type: " + pending.descriptor.module_type));
     }
     std::unique_ptr<StorageIndex> index(
         static_cast<StorageIndex*>(module.release()));
     const auto& meta = pending.meta;
     auto label_it = columns.find(meta.schema.label_id);
     if (label_it == columns.end()) {
-      RETURN_STATUS_ERROR(StatusCode::ERR_INTERNAL_ERROR,
-                          "Invalid label for pending index: " + name);
+      RETURN_ERROR(
+          Status::InternalError("Invalid label for pending index: " + name));
     }
     std::vector<const ColumnBase*> bound_columns;
     bound_columns.reserve(meta.schema.columns.size());
     for (const auto& column : meta.schema.columns) {
       auto property_it = label_it->second.find(column.property_name);
       if (property_it == label_it->second.end() || !property_it->second) {
-        RETURN_STATUS_ERROR(StatusCode::ERR_INTERNAL_ERROR,
-                            "Invalid property for pending index: " + name);
+        RETURN_ERROR(Status::InternalError(
+            "Invalid property for pending index: " + name));
       }
       bound_columns.push_back(property_it->second);
     }
@@ -636,8 +636,8 @@ result<size_t> StorageIndexManager::ActivateIndexes(
       if (IsHNSWIndex(meta)) {
         auto* vec = dynamic_cast<const VecColumn*>(bound_columns.front());
         if (!vec) {
-          RETURN_STATUS_ERROR(StatusCode::ERR_INTERNAL_ERROR,
-                              "Invalid VecColumn for pending index: " + name);
+          RETURN_ERROR(Status::InternalError(
+              "Invalid VecColumn for pending index: " + name));
         }
         accessor = std::make_unique<VecColumnBackedIndexIDAccessor>(
             *vec->get_offset_accessor());
@@ -653,8 +653,8 @@ result<size_t> StorageIndexManager::ActivateIndexes(
           index->Rebind(IndexBindContext{std::move(bound_columns)}));
       auto vertices_it = vertex_sets.find(meta.schema.label_id);
       if (vertices_it == vertex_sets.end()) {
-        RETURN_STATUS_ERROR(StatusCode::ERR_INTERNAL_ERROR,
-                            "Invalid vertex set for pending index: " + name);
+        RETURN_ERROR(Status::InternalError(
+            "Invalid vertex set for pending index: " + name));
       }
       RETURN_STATUS_ERROR_IF_NOT_OK(index->BulkBuild(vertices_it->second));
       // BulkBuild reads the current graph after WAL replay, so it already
@@ -671,7 +671,7 @@ result<size_t> StorageIndexManager::ActivateIndexes(
       auto replayed =
           ReplayPendingMutations(*index, pending_mutations_, vector_column);
       if (!replayed) {
-        return tl::unexpected(replayed.error());
+        RETURN_ERROR(replayed.error());
       }
       dirty = replayed.value();
     }

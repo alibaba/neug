@@ -56,21 +56,21 @@ def _run_cold_process(script, *args):
     )
 
 
-def _open_for_recovery(path, preload):
-    """Expose just one installed extension to the recovering database before WAL replay."""
-    if not preload:
-        return Database(str(path), mode="w", checkpoint_on_close=False)
-
-    home = Path(os.environ["NEUG_EXTENSION_HOME_PYENV"]).resolve()
-    with TemporaryDirectory() as directory:
-        root = Path(directory) / "extension"
-        root.mkdir()
-        (root / preload).symlink_to(
-            home / "extension" / preload, target_is_directory=True
+def _recover(path, extension=None):
+    """Restrict startup discovery to the extension selected for WAL replay."""
+    if extension is None:
+        return Database(
+            path, mode="w", checkpoint_on_close=False, auto_load_extension=False
         )
-        with patch.dict(os.environ, NEUG_EXTENSION_HOME_PYENV=directory):
+
+    installed = Path(os.environ["NEUG_EXTENSION_HOME_PYENV"]).resolve() / "extension"
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp) / "extension"
+        root.mkdir()
+        (root / extension).symlink_to(installed / extension, target_is_directory=True)
+        with patch.dict(os.environ, NEUG_EXTENSION_HOME_PYENV=tmp):
             return Database(
-                str(path), mode="w", checkpoint_on_close=False, auto_load_extension=True
+                path, mode="w", checkpoint_on_close=False, auto_load_extension=True
             )
 
 
@@ -257,10 +257,9 @@ def test_index_optimize_tp_snapshot_and_wal(
     _run_cold_process(
         r"""
         import sys
-        from test_hnsw_index_tp import _open_for_recovery
-
+        from test_hnsw_index_tp import _recover
         preload = sys.argv[2] == "True"
-        db = _open_for_recovery(sys.argv[1], "vector_search" if preload else None)
+        db = _recover(sys.argv[1], "vector_search" if preload else None)
         conn = db.connect()
         states = dict(conn.execute("CALL show_indexes() RETURN name, state;"))
         assert states == {"item_hnsw": "active" if preload else "pending"}, states
@@ -988,19 +987,16 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
         import sys
         from neug import Database
 
-        from test_hnsw_index_tp import _open_for_recovery
-
+        from test_hnsw_index_tp import _recover
         preload = sys.argv[2]
         if preload == "other_db":
-            # A module registered in a different database must not be visible
-            # during recovery, even while that database is still open.
+            # Keep a second database open with both libraries already resident.
             loader = Database(sys.argv[1] + '-loader', mode='w')
             c = loader.connect()
             c.execute('LOAD vector_search;')
             c.execute('LOAD fts;')
             c.close()
-        selected = preload if preload in ("vector_search", "fts") else None
-        db = _open_for_recovery(sys.argv[1], selected)
+        db = _recover(sys.argv[1], preload if preload in ('fts', 'vector_search') else None)
         conn = db.connect()
         states = dict(conn.execute("CALL show_indexes() RETURN name, state;"))
         assert states == {'vec': 'active' if preload == 'vector_search' else 'pending',
@@ -1014,6 +1010,8 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
         def check_text():
             rows = list(conn.execute("MATCH(n:Item) RETURN n.id, bm25(n.text,'common') AS score ORDER BY score LIMIT 10;"))
             assert {r[0] for r in rows} == {0,1,2}, rows
+        if preload == "other_db":
+            loader.close()
         # Check the already-active index before loading the other extension.
         if preload == 'vector_search':
             check_vector()
@@ -1025,10 +1023,6 @@ def test_indexed_insert_cold_recovery_with_pending_indexes(
             [0,'common changed'], [1,'common inserted'], [2,'common inserted']]
         check_vector()
         check_text()
-        if preload == "other_db":
-            # Both libraries stayed resident while the second database
-            # registered its own factories and activated its pending indexes.
-            loader.close()
         # Persist repaired active-index mutations, then verify another open.
         conn.execute('CHECKPOINT;')
         conn.close()

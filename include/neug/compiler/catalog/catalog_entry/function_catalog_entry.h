@@ -40,9 +40,7 @@ class NEUG_API FunctionCatalogEntry : public CatalogEntry {
   //===--------------------------------------------------------------------===//
   // getters & setters
   //===--------------------------------------------------------------------===//
-  const function::registered_function_set& getFunctionSet() const {
-    return functionSet;
-  }
+  const function::function_set& getFunctionSet() const { return functionSet; }
 
   //===--------------------------------------------------------------------===//
   // serialization & deserialization
@@ -53,8 +51,8 @@ class NEUG_API FunctionCatalogEntry : public CatalogEntry {
     NEUG_UNREACHABLE;
   }
 
- private:
-  function::registered_function_set functionSet;
+ protected:
+  function::function_set functionSet;
 };
 
 }  // namespace catalog

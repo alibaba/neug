@@ -16,6 +16,7 @@
 #pragma once
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,9 @@
 #include "neug/utils/result.h"
 
 namespace neug {
+namespace main {
+class MetadataManager;
+}  // namespace main
 
 enum class ExplainMode {
   kNone,
@@ -77,7 +81,12 @@ struct QueryAnalysis {
  */
 class IGraphPlanner {
  public:
-  IGraphPlanner() {}
+  IGraphPlanner() = default;
+
+  // Planner stubs used only to compile cache tests have no database.
+  virtual main::MetadataManager& metadata() const {
+    throw std::logic_error("Planner does not own a database registry");
+  }
 
   virtual std::string type() const = 0;
 
@@ -91,14 +100,6 @@ class IGraphPlanner {
   virtual result<std::pair<physical::PhysicalPlan, std::string>> compilePlan(
       const std::string& query, const Schema* schema,
       const GraphStats& stats) = 0;
-
-  // Compile a named projection against the same pinned snapshot as the cache
-  // lookup. Planners without graph traversal support can still handle Cypher.
-  virtual result<physical::Subgraph> compileProjectedGraph(
-      const std::string&, const GraphStats&) const {
-    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
-                        "Graph reads require the GOpt planner"));
-  }
 
   // Classifies schema-independent query properties without compiling a plan.
   // Access-mode inference cannot distinguish insert from general update

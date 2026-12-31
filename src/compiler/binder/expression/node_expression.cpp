@@ -35,8 +35,8 @@ NodeExpression::~NodeExpression() = default;
 void NodeExpression::setEntries(std::vector<SchemaEntry*> entries_) {
   entries = std::move(entries_);
   auto extraTypeInfo = getDataType().getExtraTypeInfoRef();
-  auto nodeTypeInfo = dynamic_cast<const common::GNodeTypeInfo*>(extraTypeInfo);
-  if (!nodeTypeInfo || !nodeTypeInfo->getNodeType()) {
+  auto nodeTypeInfo = dynamic_cast<common::GNodeTypeInfo*>(extraTypeInfo);
+  if (!nodeTypeInfo) {
     return;
   }
   // update node labels using new entries
@@ -44,10 +44,10 @@ void NodeExpression::setEntries(std::vector<SchemaEntry*> entries_) {
   for (auto entry : entries) {
     nodeEntries.emplace_back(dynamic_cast<VertexSchema*>(entry));
   }
-  // Other expressions can still reference the previous type.
-  setExtraTypeInfo(std::make_shared<common::GNodeTypeInfo>(
-      nodeTypeInfo->field_names, nodeTypeInfo->child_types,
-      std::make_shared<gopt::GNodeType>(nodeEntries)));
+  auto nodeType = nodeTypeInfo->getNodeType();
+  if (nodeType) {
+    nodeType->setNodeTables(std::move(nodeEntries));
+  }
 }
 
 std::shared_ptr<Expression> NodeExpression::getPrimaryKey(

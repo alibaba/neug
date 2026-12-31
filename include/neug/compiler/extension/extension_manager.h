@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -43,37 +42,41 @@ struct ExtensionEntry {
 };
 
 class ExtensionManager {
+ private:
+  struct LoadedExtension;
+
  public:
   using InitFunc = void (*)();
-  using Metadata = std::shared_ptr<main::MetadataManager>;
 
-#ifdef NEUG_BUILD_TEST
-  void RegisterTestExtension(const std::string& name,
-                             std::function<void()> init) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    test_initializers_[name] = std::move(init);
-  }
-#endif
+  explicit ExtensionManager(main::MetadataManager& owner) : owner_(owner) {}
+
+  struct LoadResult {
+    std::string canonical_name;
+    bool newly_loaded;
+  };
 
   /// Load installed extensions when enabled, logging failures without throwing.
-  void Open(const NeugDBConfig& config, Metadata& bootstrap);
+  void Open(const NeugDBConfig& config);
 
   Status InstallExtension(const std::string& name,
                           const std::string& repository = {});
-  // Returns a sealed candidate. The caller publishes it with the graph.
-  result<Metadata> LoadExtension(const std::string& name, const Metadata& base);
+  result<LoadResult> LoadExtension(const std::string& name);
   Status UninstallExtension(const std::string& name);
+  bool IsLoaded(const std::string& name) const;
 
  private:
-  Status Initialize(const std::string& canonical_name,
-                    main::MetadataManager& staged);
+  struct LoadedExtension {
+    std::string library_path;
+    void* handle = nullptr;
+    InitFunc init = nullptr;
+  };
 
   static std::string NormalizeExtensionName(std::string name);
 
-  std::mutex mutex_;
-#ifdef NEUG_BUILD_TEST
-  std::unordered_map<std::string, std::function<void()>> test_initializers_;
-#endif
+  // The database's planner owns the registration target for this manager.
+  main::MetadataManager& owner_;
+  mutable std::mutex mutex_;
+  std::unordered_map<std::string, LoadedExtension> loaded_extensions_;
 };
 
 }  // namespace neug

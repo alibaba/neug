@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <memory>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include "neug/utils/api.h"
@@ -25,7 +26,7 @@
 namespace neug {
 
 /**
- * @brief Singleton registry for Module implementations.
+ * @brief Database-local registry for Module implementations.
  *
  * Maps module_type strings to creator functions for type-erased
  * deserialization from checkpoint files. Use NEUG_REGISTER_MODULE macro
@@ -36,17 +37,14 @@ class NEUG_API ModuleFactory {
   /// Creator function: returns a default-constructed Module instance.
   using Creator = std::function<std::unique_ptr<Module>()>;
 
-  // Only fork() can copy registrations for a new snapshot.
+  ModuleFactory() = default;
   ModuleFactory(const ModuleFactory&) = delete;
   ModuleFactory& operator=(const ModuleFactory&) = delete;
 
   /**
-   * @brief Access the active snapshot or process defaults during startup.
+   * @brief Use the active database registry, or built-ins outside a database.
    */
   static ModuleFactory& instance();
-  static std::shared_ptr<ModuleFactory> builtins();
-  std::shared_ptr<ModuleFactory> fork() const;
-  void seal() { sealed_ = true; }
 
   /**
    * @brief Register creator for module_type.
@@ -64,9 +62,8 @@ class NEUG_API ModuleFactory {
   std::unique_ptr<Module> Create(const std::string& module_type) const;
 
  private:
-  static ModuleFactory& defaults();
-  ModuleFactory() = default;
-  bool sealed_ = false;
+  static ModuleFactory& builtins();
+  mutable std::shared_mutex mutex_;
   std::unordered_map<std::string, Creator> creators_;
 };
 

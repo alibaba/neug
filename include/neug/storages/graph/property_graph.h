@@ -44,7 +44,6 @@
 
 namespace neug {
 
-class ExtensionState;
 struct CowDetachState;
 class StorageIndexManager;
 /**
@@ -208,14 +207,6 @@ class NEUG_API PropertyGraph {
    *
    * @since v0.1.0
    */
-  // Runtime extensions follow graph publication and stay out of checkpoints.
-  const std::shared_ptr<ExtensionState>& extensions() const {
-    return extensions_;
-  }
-  void set_extensions(std::shared_ptr<ExtensionState> extensions) {
-    extensions_ = std::move(extensions);
-  }
-
   const Schema& schema() const;
 
   /**
@@ -701,8 +692,6 @@ class NEUG_API PropertyGraph {
   void erase_edge_table(uint32_t index);
 
   std::shared_ptr<Checkpoint> ckp_;
-  // Keep this before index_manager_: plugin destructors need their library.
-  std::shared_ptr<ExtensionState> extensions_;
   Schema schema_;
   std::vector<std::shared_ptr<std::mutex>> v_mutex_;
   std::vector<VertexTable> vertex_tables_;

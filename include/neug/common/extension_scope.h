@@ -12,35 +12,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #pragma once
 
 #include "neug/utils/api.h"
 
 namespace neug {
 class ModuleFactory;
+namespace main {
+class MetadataManager;
+}
 
-// The graph carries an extension snapshot through ordinary COW publication.
-// Storage only consumes its module factories. The owner of the snapshot
-// decides which additional registrations to retain and how to build them.
-class NEUG_API ExtensionState {
+// Legacy extension entry points take no database argument. Restore the
+// caller's registries after nested work. The planner owns both registries.
+class NEUG_API ExtensionScope final {
  public:
-  virtual ~ExtensionState() = default;
-  virtual ModuleFactory& modules() const = 0;
-};
-
-// The extension ABI has no context argument. Bind it to the pinned snapshot
-// only for the duration of a synchronous call, restoring nested callers.
-class NEUG_API ExtensionScope {
- public:
-  explicit ExtensionScope(ExtensionState* state);
+  explicit ExtensionScope(main::MetadataManager& owner);
   ~ExtensionScope();
   ExtensionScope(const ExtensionScope&) = delete;
   ExtensionScope& operator=(const ExtensionScope&) = delete;
 
-  static ExtensionState* current();
+  static ExtensionScope* current();
+  main::MetadataManager& metadata;
+  ModuleFactory& modules;
 
  private:
-  ExtensionState* previous_;
+  static void set(ExtensionScope* scope);
+  ExtensionScope* previous_;
 };
 }  // namespace neug

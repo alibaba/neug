@@ -151,6 +151,7 @@ cd "${WORKSPACE_DIR}"
 # Extensions are built into the root build tree (<repo>/build/extension/<name>/),
 # not into tools/python_bind/build (which only holds wheel intermediates).
 EXT_DIR="build/extension"
+EXT_SUFFIX="-abi$(cat NEUG_EXTENSION_ABI).neug_extension"
 PACKAGE_DIR="/tmp/extension_packages"
 mkdir -p ${PACKAGE_DIR}
 
@@ -159,7 +160,7 @@ EXT_FILES=""
 for ext in $(echo ${EXTENSIONS} | tr ';' ' '); do
     EXT_PATH="${EXT_DIR}"
     if [ -d "${EXT_PATH}" ]; then
-        EXT_FILE=$(find "${EXT_PATH}" -name "lib${ext}.neug_extension" | head -1)
+        EXT_FILE=$(find "${EXT_PATH}" -name "lib${ext}${EXT_SUFFIX}" | head -1)
         if [ -n "${EXT_FILE}" ] && [ -f "${EXT_FILE}" ]; then
             EXT_FILES="${EXT_FILES} ${EXT_FILE}"
             echo "Found extension file: ${EXT_FILE}"
@@ -201,7 +202,7 @@ for ext_file in ${EXT_FILES}; do
     
     # Compute SHA256 checksum
     # Generate checksum filename: {original_name}.sha256
-    # e.g., libjson.neug_extension.sha256
+    # Keep the ABI tag in the checksum filename.
     checksum_file="${PACKAGE_DIR}/${original_name}.sha256"
     
     # Use compute_sha256.py script
@@ -257,8 +258,9 @@ auth = oss2.Auth(access_key_id, access_key_secret)
 bucket = oss2.Bucket(auth, endpoint, bucket_name)
 
 # Upload each extension package and its checksum file
-extension_files = glob.glob(os.path.join(package_dir, '*.neug_extension'))
-checksum_files = glob.glob(os.path.join(package_dir, '*.sha256'))
+suffix = '${EXT_SUFFIX}'
+extension_files = glob.glob(os.path.join(package_dir, 'lib*' + suffix))
+checksum_files = [path + '.sha256' for path in extension_files]
 
 if not extension_files:
     print("No extension files found to upload")
@@ -267,15 +269,7 @@ if not extension_files:
 # Upload extension files
 for ext_file in extension_files:
     filename = os.path.basename(ext_file)
-    # Extract extension name from filename (e.g., libjson.neug_extension -> json)
-    # Remove 'lib' prefix and '.neug_extension' suffix
-    if filename.startswith('lib') and filename.endswith('.neug_extension'):
-        ext_name = filename[3:-len('.neug_extension')]
-    else:
-        # Fallback: try to extract from filename
-        ext_name = filename.replace('.neug_extension', '').replace('lib', '')
-    # Construct OSS path: neug/extensions/v{version}/{platform}/{extension_name}/{filename}
-    # Example: neug/extensions/v0.4.1/linux-x86_64/json/libjson.neug_extension
+    ext_name = filename[3:-len(suffix)]
     oss_path = f"neug/extensions/v{version}/{platform}/{ext_name}/{filename}"
     
     print(f"Uploading {filename} to oss://{bucket_name}/{oss_path}")
@@ -292,12 +286,7 @@ for ext_file in extension_files:
 # Upload checksum files
 for checksum_file in checksum_files:
     filename = os.path.basename(checksum_file)
-    # Extract extension name from checksum filename (e.g., libjson.neug_extension.sha256 -> json)
-    if filename.startswith('lib') and filename.endswith('.neug_extension.sha256'):
-        ext_name = filename[3:-len('.neug_extension.sha256')]
-    else:
-        ext_name = filename.replace('.neug_extension.sha256', '').replace('lib', '')
-    # Construct OSS path for checksum file
+    ext_name = filename[3:-len(suffix + '.sha256')]
     oss_path = f"neug/extensions/v{version}/{platform}/{ext_name}/{filename}"
     
     print(f"Uploading {filename} to oss://{bucket_name}/{oss_path}")

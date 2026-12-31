@@ -34,19 +34,18 @@ namespace neug {
 namespace function {
 
 static void validateNonEmptyCandidateFunctions(
-    std::vector<const AggregateFunction*>& candidateFunctions,
+    std::vector<AggregateFunction*>& candidateFunctions,
     const std::string& name, const std::vector<DataType>& inputTypes,
-    bool isDistinct, const function::registered_function_set& set);
+    bool isDistinct, const function::function_set& set);
 static void validateNonEmptyCandidateFunctions(
-    std::vector<const Function*>& candidateFunctions, const std::string& name,
-    const std::vector<DataType>& inputTypes,
-    const function::registered_function_set& set);
+    std::vector<Function*>& candidateFunctions, const std::string& name,
+    const std::vector<DataType>& inputTypes, const function::function_set& set);
 
-const Function* BuiltInFunctionsUtils::matchFunction(
+Function* BuiltInFunctionsUtils::matchFunction(
     const std::string& name, const std::vector<DataType>& inputTypes,
     const catalog::FunctionCatalogEntry* functionEntry) {
   auto& functionSet = functionEntry->getFunctionSet();
-  std::vector<const Function*> candidateFunctions;
+  std::vector<Function*> candidateFunctions;
   uint32_t minCost = UINT32_MAX;
   for (auto& function : functionSet) {
     auto func = function.get();
@@ -71,13 +70,13 @@ const Function* BuiltInFunctionsUtils::matchFunction(
   return candidateFunctions[0];
 }
 
-const AggregateFunction* BuiltInFunctionsUtils::matchAggregateFunction(
+AggregateFunction* BuiltInFunctionsUtils::matchAggregateFunction(
     const std::string& name, const std::vector<common::DataType>& inputTypes,
     bool isDistinct, const catalog::FunctionCatalogEntry* functionEntry) {
   auto& functionSet = functionEntry->getFunctionSet();
-  std::vector<const AggregateFunction*> candidateFunctions;
+  std::vector<AggregateFunction*> candidateFunctions;
   for (auto& function : functionSet) {
-    auto aggregateFunction = function->constPtrCast<AggregateFunction>();
+    auto aggregateFunction = function->ptrCast<AggregateFunction>();
     auto cost =
         getAggregateFunctionCost(inputTypes, isDistinct, aggregateFunction);
     if (cost == UINT32_MAX) {
@@ -336,10 +335,10 @@ uint32_t BuiltInFunctionsUtils::castArray(DataTypeId targetTypeID) {
   }
 }
 
-const Function* BuiltInFunctionsUtils::getBestMatch(
-    std::vector<const Function*>& functionsToMatch) {
+Function* BuiltInFunctionsUtils::getBestMatch(
+    std::vector<Function*>& functionsToMatch) {
   NEUG_ASSERT(functionsToMatch.size() > 1);
-  const Function* result = nullptr;
+  Function* result = nullptr;
   auto cost = UNDEFINED_CAST_COST;
   for (auto& function : functionsToMatch) {
     auto currentCost = 0u;
@@ -364,7 +363,7 @@ const Function* BuiltInFunctionsUtils::getBestMatch(
 }
 
 uint32_t BuiltInFunctionsUtils::getFunctionCost(
-    const std::vector<DataType>& inputTypes, const Function* function) {
+    const std::vector<DataType>& inputTypes, Function* function) {
   if (function->isVarLength) {
     NEUG_ASSERT(function->parameterTypes.size() == 1);
     return matchVarLengthParameters(inputTypes,
@@ -375,7 +374,7 @@ uint32_t BuiltInFunctionsUtils::getFunctionCost(
 
 uint32_t BuiltInFunctionsUtils::getAggregateFunctionCost(
     const std::vector<DataType>& inputTypes, bool isDistinct,
-    const AggregateFunction* function) {
+    AggregateFunction* function) {
   if (inputTypes.size() != function->parameterTypes.size() ||
       isDistinct != function->isDistinct) {
     return UINT32_MAX;
@@ -421,9 +420,9 @@ uint32_t BuiltInFunctionsUtils::matchVarLengthParameters(
 }
 
 void BuiltInFunctionsUtils::validateSpecialCases(
-    std::vector<const Function*>& candidateFunctions, const std::string& name,
+    std::vector<Function*>& candidateFunctions, const std::string& name,
     const std::vector<DataType>& inputTypes,
-    const function::registered_function_set& set) {
+    const function::function_set& set) {
   if (name == AddFunction::name) {
     auto targetType0 = candidateFunctions[0]->parameterTypes[0].id();
     auto targetType1 = candidateFunctions[0]->parameterTypes[1].id();
@@ -460,9 +459,9 @@ static std::string getFunctionMatchFailureMsg(
 }
 
 void validateNonEmptyCandidateFunctions(
-    std::vector<const AggregateFunction*>& candidateFunctions,
+    std::vector<AggregateFunction*>& candidateFunctions,
     const std::string& name, const std::vector<DataType>& inputTypes,
-    bool isDistinct, const function::registered_function_set& set) {
+    bool isDistinct, const function::function_set& set) {
   if (candidateFunctions.empty()) {
     std::string supportedInputsString;
     for (auto& function : set) {
@@ -478,9 +477,9 @@ void validateNonEmptyCandidateFunctions(
 }
 
 void validateNonEmptyCandidateFunctions(
-    std::vector<const Function*>& candidateFunctions, const std::string& name,
+    std::vector<Function*>& candidateFunctions, const std::string& name,
     const std::vector<DataType>& inputTypes,
-    const function::registered_function_set& set) {
+    const function::function_set& set) {
   if (candidateFunctions.empty()) {
     std::string supportedInputsString;
     for (auto& function : set) {

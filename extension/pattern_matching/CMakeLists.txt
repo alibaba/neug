@@ -49,7 +49,7 @@ target_link_libraries(neug_pattern_matching_extension PRIVATE
 )
 
 # Runtime test: link only Neug + gtest; extension code runs exclusively from
-# libpattern_matching.neug_extension after LOAD. Embedding the same extension
+# libpattern_matching-abi2.neug_extension after LOAD. Embedding the same extension
 # sources into the test binary and also dlopening the .so duplicates globals
 # (e.g. GraphDataCache) and breaks RTTI across the DSO boundary, which showed
 # up as a segfault right after CALL INITIALIZE() returned.

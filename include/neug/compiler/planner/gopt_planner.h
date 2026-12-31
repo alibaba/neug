@@ -25,9 +25,7 @@ namespace neug {
  */
 class GOptPlanner : public neug::IGraphPlanner {
  public:
-  explicit GOptPlanner(std::shared_ptr<main::MetadataManager> initial =
-                           std::make_shared<main::MetadataManager>())
-      : database(std::move(initial)) {}
+  main::MetadataManager& metadata() const override { return *database; }
 
   inline std::string type() const override { return "gopt"; }
 
@@ -37,14 +35,14 @@ class GOptPlanner : public neug::IGraphPlanner {
 
   QueryAnalysis analyzeQuery(const std::string& query) const override;
 
-  result<physical::Subgraph> compileProjectedGraph(
-      const std::string& name, const GraphStats& stats) const override;
+  physical::Subgraph compileProjectedGraph(
+      const ProjectedGraphEntry& entry, const Schema& schema,
+      const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const;
 
  private:
-  // Standalone planners can be used without a graph snapshot.
-  std::shared_ptr<main::MetadataManager> database;
+  std::unique_ptr<main::MetadataManager> database =
+      std::make_unique<main::MetadataManager>();
 
- private:
   // return string pattern of update operators
   const common::case_insensitve_set_t& getUpdateOpTokens() const;
   const common::case_insensitve_set_t& getSchemaOpTokens() const;

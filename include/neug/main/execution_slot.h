@@ -48,6 +48,8 @@ namespace neug {
 // maintenance; true: before each retry execution attempt.
 NEUG_API void SetInsertRetryHookForTest(std::function<void(bool)> hook,
                                         bool maintenance_unavailable = false);
+// Runs once on the calling thread after both caches miss, before compilation.
+NEUG_API void SetQueryCacheMissHookForTest(std::function<void(uint64_t)> hook);
 #endif
 
 class GraphSnapshotStore;
@@ -177,11 +179,8 @@ class ExecutionSlot {
 
   SnapshotReadTransaction BeginSnapshotReadTransaction() const;
 
-  result<std::shared_ptr<execution::CacheValue>> PrepareGraphRead(
-      const SnapshotReadTransaction& tx, std::string_view name) {
-    return pipeline_cache_.Get(tx.statistic(), name,
-                               execution::PlanKind::kGraphRead);
-  }
+  result<std::shared_ptr<execution::PreparedGraphRead>> PrepareGraphRead(
+      const SnapshotReadTransaction& transaction, std::string_view name);
 
   MvccInsertTransaction BeginMvccInsertTransaction();
 
@@ -276,7 +275,7 @@ class ExecutionSlot {
                 const NeugDBConfig& config_, int slot_id)
       : snapshot_store_(snapshot_store),
         planner_(planner),
-        pipeline_cache_(global_query_cache),
+        plan_cache_(global_query_cache),
         version_manager_(vm),
         alloc_(alloc),
         execution_strategy_(execution_strategy),
@@ -310,7 +309,7 @@ class ExecutionSlot {
     int32_t num_threads;
   };
 
-  result<std::shared_ptr<execution::CacheValue>> prepareQuery(
+  result<std::shared_ptr<execution::PreparedQuery>> prepareQuery(
       const GraphStats& stats, const std::string& query, int32_t num_threads,
       QueryCacheMode cache_mode = QueryCacheMode::kShared);
 
@@ -323,11 +322,11 @@ class ExecutionSlot {
   Status CommitExplicitTransaction(TransactionContext& transaction_context);
   Status executeExplicitCopy(SnapshotCowWriteTransaction& transaction,
                              const AnalyzedQuery& query,
-                             execution::CacheValue& prepared_query,
+                             execution::PreparedQuery& prepared_query,
                              QueryResponse& response);
   Status executeExplicitCopy(CurrentCowWriteTransaction& transaction,
                              const AnalyzedQuery& query,
-                             execution::CacheValue& prepared_query,
+                             execution::PreparedQuery& prepared_query,
                              QueryResponse& response);
 
   Status validatePlan(AccessMode mode, const physical::ExecutionFlag& flags,
@@ -340,7 +339,7 @@ class ExecutionSlot {
 
   Status executePreparedQuery(IStorageInterface& storage,
                               const AnalyzedQuery& query,
-                              execution::CacheValue& prepared_query,
+                              execution::PreparedQuery& prepared_query,
                               QueryResponse& response);
 
   Status executeAutoCommitQuery(const std::string& query,
@@ -350,7 +349,7 @@ class ExecutionSlot {
 
   GraphSnapshotStore& snapshot_store_;
   std::shared_ptr<IGraphPlanner> planner_;
-  execution::LocalQueryCache pipeline_cache_;
+  execution::LocalQueryCache plan_cache_;
   IVersionManager& version_manager_;
   Allocator& alloc_;
   const QueryExecutionStrategy execution_strategy_;

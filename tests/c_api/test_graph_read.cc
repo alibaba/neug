@@ -2,18 +2,12 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
-#include <stdexcept>
 #include <thread>
-#include <type_traits>
-#include <utility>
 #include <vector>
 
 #include "../../src/c_api/c_api_internal.h"
-#include "neug/common/extra_type_info.h"
-#include "neug/compiler/extension/extension_api.h"
-#include "neug/compiler/extension/extension_manager.h"
-#include "neug/compiler/function/neug_scalar_function.h"
-#include "neug/compiler/main/metadata_registry.h"
+#include "neug/common/extension_scope.h"
+#include "neug/main/execution_slot.h"
 #include "neug/storages/graph/property_graph.h"
 #include "test_helpers.h"
 
@@ -211,7 +205,44 @@ TEST_F(CApiTest, GraphReadBindsPredicatesAndSplitsRuns) {
   EXPECT_EQ(after.edges.front().weight, 1.0);
 }
 
-TEST_F(CApiTest, GraphReadPlanRebindsAfterCommitAndRollback) {
+TEST_F(CApiTest, GraphReadAndCypherShareBothCachesWithoutNameCollisions) {
+  Contacts();
+  Query(
+      "CALL project_graph('RETURN 1', ['Person'], ['[Person,KNOWS,Person]'])");
+  options.read_only = 1;
+  ASSERT_NO_FATAL_FAILURE(Reopen());
+  Query("RETURN 1");
+  ASSERT_EQ(Integer(Cell()), 1);
+
+  auto read = [&](neug_connection* conn, bool expect_miss) {
+    bool missed = false;
+    neug::SetQueryCacheMissHookForTest([&](uint64_t) { missed = true; });
+    auto check_scope = [](const neug_graph_view*, void* data,
+                          neug_error**) -> neug_status {
+      auto* scope = neug::ExtensionScope::current();
+      EXPECT_NE(scope, nullptr);
+      if (scope)
+        EXPECT_EQ(&scope->metadata, data);
+      return NEUG_OK;
+    };
+    auto* owner = &db->impl->GetPlanner()->metadata();
+    auto status = neug_connection_read_graph(conn, S("RETURN 1"), {}, {},
+                                             check_scope, owner, &error);
+    neug::SetQueryCacheMissHookForTest({});
+    C_OK(status);
+    EXPECT_EQ(missed, expect_miss);
+  };
+  ASSERT_NO_FATAL_FAILURE(read(connection, true));
+  ASSERT_NO_FATAL_FAILURE(read(connection, false));
+  neug_connection* other = nullptr;
+  C_OK(neug_db_connect(db, &other, &error));
+  read(other, false);  // This connection has an empty L1.
+  C_OK(neug_connection_destroy(&other, &error));
+  Query("RETURN 1");
+  EXPECT_EQ(Integer(Cell()), 1);
+}
+
+TEST_F(CApiTest, GraphReadTracksCommittedDataAndSchemaAcrossRollbacks) {
   Contacts();
   Query("MATCH (n:Person {id:1}) RETURN id(n)");
   const auto root = Integer(Cell());
@@ -283,218 +314,6 @@ TEST_F(CApiTest, SharedProjectionKeepsParametersAndWeightsLocalToEachRead) {
   reader(connection, true);
   concurrent.join();
   C_OK(neug_connection_destroy(&other, &error));
-}
-
-// The lookup and the overload list must both protect shared definitions.
-// A const vector of unique_ptr<Function> would still expose a writable pointer.
-using Lookup = decltype(
-    std::declval<neug::catalog::GCatalog&>().getFunctionWithSignature(""));
-using Overload =
-    decltype(std::declval<const neug::catalog::FunctionCatalogEntry&>()
-                 .getFunctionSet()
-                 .front()
-                 .get());
-static_assert(std::is_same_v<Lookup, const neug::function::Function*>);
-static_assert(std::is_same_v<Overload, const neug::function::Function*>);
-
-void InstallCacheFilter(neug::DataTypeId type) {
-  auto* catalog = neug::main::MetadataRegistry::getCatalog();
-  const std::string name = "cache_test_filter";
-  if (catalog->containsFunction(name, false)) {
-    catalog->dropFunction(name);
-  }
-  neug::function::function_set functions;
-  functions.push_back(std::make_unique<neug::function::NeugScalarFunction>(
-      name, std::vector<neug::DataTypeId>{type}, neug::DataTypeId::kBoolean,
-      [](const std::vector<neug::Value>& args) {
-        return neug::Value::BOOLEAN(args.at(0).type().id() ==
-                                    neug::DataTypeId::kInt64);
-      }));
-  catalog->addFunctionWithSignature(
-      neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, name,
-      std::move(functions));
-}
-
-TEST_F(CApiTest, GraphReadRebindsReplacedScalarFunctionWithoutGraphDDL) {
-  Contacts();
-  Query("MATCH (n:Person {id:1}) RETURN id(n)");
-  const auto root = Integer(Cell());
-  auto& extensions = db->impl->extension_manager();
-  extensions.RegisterTestExtension(
-      "filter_v1", [] { InstallCacheFilter(neug::DataTypeId::kInt64); });
-  extensions.RegisterTestExtension(
-      "filter_v2", [] { InstallCacheFilter(neug::DataTypeId::kDouble); });
-  Query("LOAD filter_v1");
-  Query(
-      "CALL project_graph('social', ['Person'], "
-      "{'[Person,KNOWS,Person]':'cache_test_filter(r.since)'})");
-  Walk before(root, NEUG_OUTGOING);
-  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
-                                  &before, &error));
-  ASSERT_EQ(before.edges.size(), 1u);
-
-  Query("LOAD filter_v2");
-  Walk after(root, NEUG_OUTGOING);
-  C_OK(neug_connection_read_graph(connection, S("social"), {}, {}, Walk::Read,
-                                  &after, &error));
-  EXPECT_TRUE(after.edges.empty());
-}
-
-static_assert(std::is_same_v<decltype(std::declval<const neug::DataType&>()
-                                          .getExtraTypeInfoRef()),
-                             const neug::ExtraTypeInfo*>);
-static_assert(std::is_same_v<decltype(std::declval<const neug::DataType&>()
-                                          .getExtraTypeInfoSPtr()),
-                             std::shared_ptr<const neug::ExtraTypeInfo>>);
-static_assert(
-    std::is_same_v<decltype(std::declval<const neug::catalog::Catalog&>()
-                                .getRuleEntries())::value_type,
-                   const neug::catalog::RuleCatalogEntry*>);
-
-TEST_F(CApiTest, FailedLoadCannotMutateAnExistingNestedType) {
-  auto& extensions = db->impl->extension_manager();
-  auto retained = std::make_shared<neug::ListTypeInfo>(neug::DataType::INT64);
-  extensions.RegisterTestExtension("install_nested", [retained] {
-    auto list = neug::DataType(neug::DataTypeId::kList, retained);
-    auto* catalog = neug::main::MetadataRegistry::getCatalog();
-    auto nested = neug::DataType::List(list);
-    catalog->createType("nested", nested);
-    neug::function::function_set functions;
-    auto filter = std::make_unique<neug::function::NeugScalarFunction>(
-        "nested_filter", std::vector<neug::DataTypeId>{neug::DataType::LIST},
-        neug::DataType::BOOLEAN, [](const std::vector<neug::Value>&) {
-          return neug::Value::BOOLEAN(true);
-        });
-    filter->parameterTypes.front() = nested;
-    functions.push_back(std::move(filter));
-    catalog->addFunctionWithSignature(
-        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY, "nested_filter",
-        std::move(functions));
-  });
-  Query("LOAD install_nested");
-  const auto expected =
-      neug::DataType::List(neug::DataType::List(neug::DataType::INT64));
-  auto generation = [&] {
-    neug::SnapshotGuard pin(db->impl->graph_snapshot_store());
-    return pin.get().planning_generation();
-  };
-  const auto before_generation = generation();
-  const auto original = std::dynamic_pointer_cast<neug::main::MetadataManager>(
-      db->impl->graph().extensions());
-  ASSERT_NE(original, nullptr);
-  auto before = original->getCatalog()->getType("nested");
-  ASSERT_EQ(before, expected);
-
-  extensions.RegisterTestExtension("fail_nested", [retained, expected] {
-    // Even the original author may have retained a writable child pointer.
-    // Mutate it during a later Init and also replace the local lookup result.
-    auto* catalog = neug::main::MetadataRegistry::getCatalog();
-    auto local = catalog->getType("nested");
-    retained->child_type = neug::DataType::DOUBLE;
-    local.setExtraTypeInfo(std::make_shared<neug::ListTypeInfo>(
-        neug::DataType::List(neug::DataType::DOUBLE)));
-    EXPECT_NE(local, expected);
-    EXPECT_EQ(catalog->getType("nested"), expected);
-    throw std::runtime_error("injected failure after editing nested type");
-  });
-  QueryError(S("LOAD fail_nested"));
-  EXPECT_EQ(retained->child_type.id(), neug::DataTypeId::kDouble);
-  EXPECT_EQ(before, expected);
-  EXPECT_EQ(original->getCatalog()->getType("nested"), expected);
-  const auto* entry = original->getCatalog()
-                          ->getFunctionEntry("nested_filter")
-                          ->constPtrCast<neug::catalog::FunctionCatalogEntry>();
-  EXPECT_EQ(entry->getFunctionSet().front()->parameterTypes.front(), expected);
-  EXPECT_EQ(db->impl->graph().extensions(), original);
-  EXPECT_EQ(generation(), before_generation);
-  EXPECT_FALSE(original->loaded("fail_nested"));
-}
-
-TEST_F(CApiTest, FailedLoadDiscardsRegistrationsAndAllowsRetry) {
-  Contacts();
-  auto& extensions = db->impl->extension_manager();
-  extensions.RegisterTestExtension(
-      "filter_v1", [] { InstallCacheFilter(neug::DataTypeId::kInt64); });
-  Query("LOAD filter_v1");
-  Query("MATCH (n:Person {id:1}) RETURN id(n)");
-  const auto root = Integer(Cell());
-  Query(
-      "CALL project_graph('retry_graph', ['Person'], "
-      "{'[Person,KNOWS,Person]':'cache_test_filter(r.since)'})");
-  auto check_projection = [&](size_t count) {
-    Walk walk(root, NEUG_OUTGOING);
-    C_OK(neug_connection_read_graph(connection, S("retry_graph"), {}, {},
-                                    Walk::Read, &walk, &error));
-    EXPECT_EQ(walk.edges.size(), count);
-  };
-  check_projection(1);
-  auto generation = [&] {
-    neug::SnapshotGuard pin(db->impl->graph_snapshot_store());
-    return pin.get().planning_generation();
-  };
-  const char* query =
-      "MATCH (n:Person) WHERE cache_test_filter(n.age) RETURN count(n)";
-  Query(query);
-  ASSERT_EQ(Integer(Cell()), 2);
-  const auto original = std::dynamic_pointer_cast<neug::main::MetadataManager>(
-      db->impl->graph().extensions());
-  ASSERT_NE(original, nullptr);
-  EXPECT_ANY_THROW(original->getCatalog()->dropFunction("cache_test_filter"));
-  EXPECT_ANY_THROW(original->getCatalog()->createType(
-      "sealed_probe", neug::common::DataType::Varchar()));
-  ASSERT_FALSE(original->getCatalog()->containsType("sealed_probe"));
-  const auto version = generation();
-  auto* entry = original->getCatalog()->getFunctionEntry("cache_test_filter");
-  extensions.RegisterTestExtension("retry_filter", [] {
-    InstallCacheFilter(neug::DataTypeId::kDouble);
-    neug::main::MetadataRegistry::getCatalog()->createType(
-        "retry_type", neug::common::DataType::Varchar());
-    neug::extension::ExtensionAPI::registerExtension(
-        {"retry_filter", "registration before failure"});
-    throw std::runtime_error("injected Init failure");
-  });
-  QueryError(S("LOAD retry_filter"));
-  check_projection(1);
-  EXPECT_EQ(generation(), version);
-  ASSERT_EQ(db->impl->graph().extensions(), original);
-  EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
-            entry);
-  EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
-  EXPECT_FALSE(original->loaded("retry_filter"));
-  EXPECT_FALSE(original->extensions().contains("retry_filter"));
-  Query(query);
-  EXPECT_EQ(Integer(Cell()), 2);
-
-  extensions.RegisterTestExtension("retry_filter", [] {
-    InstallCacheFilter(neug::DataTypeId::kDouble);
-    neug::main::MetadataRegistry::getCatalog()->createType(
-        "retry_type", neug::common::DataType::Varchar());
-    neug::extension::ExtensionAPI::registerExtension(
-        {"retry_filter", "successful retry"});
-  });
-  Query("LOAD retry_filter");
-  check_projection(0);
-  const auto current = std::dynamic_pointer_cast<neug::main::MetadataManager>(
-      db->impl->graph().extensions());
-  ASSERT_NE(current, nullptr);
-  ASSERT_NE(current, original);
-  ASSERT_TRUE(current->loaded("retry_filter"));
-  EXPECT_FALSE(original->getCatalog()->containsType("retry_type"));
-  ASSERT_TRUE(current->getCatalog()->containsType("retry_type"));
-  EXPECT_EQ(current->getCatalog()->getType("retry_type").id(),
-            neug::DataTypeId::kVarchar);
-  EXPECT_EQ(current->extensions().at("retry_filter").description,
-            "successful retry");
-  EXPECT_NE(current->getCatalog()->getFunctionEntry("cache_test_filter"),
-            entry);
-  EXPECT_EQ(original->getCatalog()->getFunctionEntry("cache_test_filter"),
-            entry);
-  EXPECT_EQ(generation(), version + 1);
-  Query(query);
-  EXPECT_EQ(Integer(Cell()), 0);
-  Query("LOAD RETRY_FILTER");
-  EXPECT_EQ(db->impl->graph().extensions(), current);
-  EXPECT_EQ(generation(), version + 1);
 }
 
 TEST_F(CApiTest, GraphReadPlanDoesNotSurviveDropAndRecreate) {

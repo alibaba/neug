@@ -55,7 +55,6 @@ class CowGraphStorage : public StorageUpdateInterface,
   Status DropGraphEntry(const std::string& name) override;
   result<CreatedIndex> CreateIndex(std::unique_ptr<IndexMeta> meta) override;
   Status DropIndex(const std::string& name) override;
-  result<size_t> ActivateExtensions(std::shared_ptr<ExtensionState> extensions);
   result<size_t> ActivateIndexes() override;
   result<std::vector<OptimizeIndexResult>> OptimizeIndexes(
       const IndexOptions& options) override;

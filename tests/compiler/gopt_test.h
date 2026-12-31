@@ -23,7 +23,6 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <sstream>
 
 #include <gtest/gtest.h>
@@ -176,7 +175,7 @@ class GOptTest : public ::testing::Test {
   void SetUp() override {
     database = std::make_unique<main::MetadataManager>();
     ctx = std::make_unique<main::ClientContext>(database.get());
-    scope.emplace(database.get());
+    scope = std::make_unique<ExtensionScope>(*database);
   }
 
   void TearDown() override {
@@ -407,7 +406,7 @@ class GOptTest : public ::testing::Test {
 
  protected:
   std::unique_ptr<main::MetadataManager> database;
-  std::optional<ExtensionScope> scope;
+  std::unique_ptr<ExtensionScope> scope;
   std::unique_ptr<main::MetadataManager> currentQueryDatabase;
   std::unique_ptr<main::ClientContext> ctx;
   Schema currentSchema;

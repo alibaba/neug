@@ -36,16 +36,16 @@ class BuiltInFunctionsUtils {
  public:
   // TODO(Ziyi): We should have a unified interface for matching table,
   // aggregate and scalar functions.
-  static NEUG_API const Function* matchFunction(
+  static NEUG_API Function* matchFunction(
       const std::string& name,
       const catalog::FunctionCatalogEntry* catalogEntry) {
     return matchFunction(name, {}, catalogEntry);
   }
-  static NEUG_API const Function* matchFunction(
+  static NEUG_API Function* matchFunction(
       const std::string& name, const std::vector<common::DataType>& inputTypes,
       const catalog::FunctionCatalogEntry* functionEntry);
 
-  static const AggregateFunction* matchAggregateFunction(
+  static AggregateFunction* matchAggregateFunction(
       const std::string& name, const std::vector<common::DataType>& inputTypes,
       bool isDistinct, const catalog::FunctionCatalogEntry* functionEntry);
 
@@ -88,11 +88,10 @@ class BuiltInFunctionsUtils {
 
   static uint32_t castArray(common::DataTypeId targetTypeID);
 
-  static const Function* getBestMatch(std::vector<const Function*>& functions);
+  static Function* getBestMatch(std::vector<Function*>& functions);
 
   static uint32_t getFunctionCost(
-      const std::vector<common::DataType>& inputTypes,
-      const Function* function);
+      const std::vector<common::DataType>& inputTypes, Function* function);
   static uint32_t matchParameters(
       const std::vector<common::DataType>& inputTypes,
       const std::vector<common::DataType>& targetTypes);
@@ -101,12 +100,12 @@ class BuiltInFunctionsUtils {
       common::DataTypeId targetTypeID);
   static uint32_t getAggregateFunctionCost(
       const std::vector<common::DataType>& inputTypes, bool isDistinct,
-      const AggregateFunction* function);
+      AggregateFunction* function);
 
   static void validateSpecialCases(
-      std::vector<const Function*>& candidateFunctions, const std::string& name,
+      std::vector<Function*>& candidateFunctions, const std::string& name,
       const std::vector<common::DataType>& inputTypes,
-      const function::registered_function_set& set);
+      const function::function_set& set);
 };
 
 }  // namespace function

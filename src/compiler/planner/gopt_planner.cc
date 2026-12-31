@@ -31,26 +31,13 @@ limitations under the License.
 
 namespace neug {
 
-result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
-    const std::string& name, const GraphStats& stats) const {
-  const auto& schema = stats.schema();
-  auto entry = schema.GetGraphEntry(name);
-  if (!entry) {
-    RETURN_ERROR(entry.error());
-  }
-  ExtensionScope scope(stats.extensions() ? stats.extensions().get()
-                                          : database.get());
-  auto* metadata = main::MetadataRegistry::getMetadata();
-  auto query_database = metadata->clone(&schema, stats);
+physical::Subgraph GOptPlanner::compileProjectedGraph(
+    const ProjectedGraphEntry& entry, const Schema& schema,
+    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
+  ExtensionScope scope(metadata());
+  auto query_database = database->clone(&schema, stats);
   main::ClientContext context(query_database.get());
-  auto bound = graph::GDSFunction::bindGraphEntry(
-      context, **entry, [](const EdgeSchema& edge) {
-        if (edge.oe_strategy == EdgeStrategy::kNone ||
-            edge.ie_strategy == EdgeStrategy::kNone) {
-          THROW_NOT_SUPPORTED_EXCEPTION(
-              "Graph traversal requires both CSR directions");
-        }
-      });
+  auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);
@@ -66,10 +53,8 @@ result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
     RETURN_ERROR(Status(StatusCode::ERR_INVALID_SCHEMA, "Schema is null"));
   }
 
-  ExtensionScope scope(stats.extensions() ? stats.extensions().get()
-                                          : database.get());
-  auto* metadata = main::MetadataRegistry::getMetadata();
-  auto queryDatabase = metadata->clone(schema, stats);
+  ExtensionScope scope(metadata());
+  auto queryDatabase = database->clone(schema, stats);
   main::ClientContext queryContext(queryDatabase.get());
 
   if (queryDatabase->getCatalog() == nullptr) {

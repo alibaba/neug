@@ -80,9 +80,8 @@ std::shared_ptr<Expression> ExpressionBinder::bindComparisonExpression(
   auto entry = catalog->getFunctionEntry(functionName);
   auto function = BuiltInFunctionsUtils::matchFunction(
                       functionName, childrenTypes,
-                      entry->constPtrCast<catalog::FunctionCatalogEntry>())
-                      ->constPtrCast<ScalarFunction>()
-                      ->copy();
+                      entry->ptrCast<catalog::FunctionCatalogEntry>())
+                      ->ptrCast<ScalarFunction>();
   expression_vector childrenAfterCast;
   for (auto i = 0u; i < children.size(); ++i) {
     if (children[i]->dataType != combinedType) {
@@ -94,7 +93,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindComparisonExpression(
   if (function->bindFunc) {
     // Resolve exec and select function if necessary
     // Only used for decimal at the moment. See `bindDecimalCompare`.
-    function->bindFunc({childrenAfterCast, function.get(), nullptr,
+    function->bindFunc({childrenAfterCast, function, nullptr,
                         std::vector<std::string>{} /* optionalParams */});
   }
   auto bindData =
@@ -102,7 +101,7 @@ std::shared_ptr<Expression> ExpressionBinder::bindComparisonExpression(
   auto uniqueExpressionName = ScalarFunctionExpression::getUniqueName(
       function->name, childrenAfterCast);
   return std::make_shared<ScalarFunctionExpression>(
-      expressionType, std::move(function), std::move(bindData),
+      expressionType, function->copy(), std::move(bindData),
       std::move(childrenAfterCast), uniqueExpressionName);
 }
 

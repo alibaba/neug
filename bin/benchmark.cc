@@ -20,7 +20,9 @@
 
 #include <glog/logging.h>
 
+#include "neug/common/extension_scope.h"
 #include "neug/common/types/value.h"
+#include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/common/context.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/plan_parser.h"
@@ -281,6 +283,7 @@ int main(int argc, char** argv) {
               << ", repeat: " << query_num;
 
     auto query_str = parse_query(unit.query_pb_path);
+    neug::ExtensionScope scope(compiler->metadata());
     auto stats = txn.statistic();
     const auto res =
         compiler->compilePlan(query_str, &txn.view().schema(), stats);

@@ -12,7 +12,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "neug/common/extension_scope.h"
 #include "neug/common/types/graph_types.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/execution/expression/predicates.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/graph_interface.h"
@@ -30,17 +32,7 @@ class GraphRead {
 
   ~GraphRead() { connection_.reading_graph = false; }
 
-  SnapshotReadTransaction Begin() const {
-    return connection_.impl->execution_slot_->BeginSnapshotReadTransaction();
-  }
-
-  std::shared_ptr<const execution::CacheValue> Prepare(
-      const SnapshotReadTransaction& tx, std::string_view name) const {
-    auto plan = connection_.impl->execution_slot_->PrepareGraphRead(tx, name);
-    if (!plan)
-      CheckStatus(plan.error());
-    return *plan;
-  }
+  ExecutionSlot& slot() const { return *connection_.impl->execution_slot_; }
 
  private:
   neug_connection& connection_;
@@ -242,13 +234,13 @@ struct Nodes {
     return size_t{v} + std::countr_one(rejected >> (v % 64));
   }
 
-  NEUG_ALWAYS_INLINE bool Contains(vid_t v) const {
+  bool Contains(vid_t v) const {
     // A vertex has the same projection membership when enumerated, used
     // as a row root, or encountered as the endpoint of any relation.
     return vertices.valid(v) && (filter.all || MatchesFilter(v));
   }
 
-  NEUG_ALWAYS_INLINE bool MatchesFilter(vid_t v) const {
+  bool MatchesFilter(vid_t v) const {
     auto* page = cache ? cache->Find(v) : nullptr;
     if (page) {
       if (auto hit = page->Lookup(v))
@@ -474,7 +466,7 @@ struct EdgeCursor {
     return incoming ? *relation->source : *relation->target;
   }
 
-  NEUG_ALWAYS_INLINE bool Matches() const {
+  bool Matches() const {
     const vid_t neighbor = *it;
     if (!Neighbors().Contains(neighbor))
       return false;
@@ -581,17 +573,18 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     }
 
     GraphRead read(*connection);
-    auto tx = read.Begin();
-    const auto& schema = tx.schema();
-    const auto plan = read.Prepare(tx, name);
-    neug::ExtensionScope scope(plan->extensions.get());
-    const auto& subgraph = std::get<physical::Subgraph>(plan->plan);
-    auto params = execution::parseJsonParameters(plan->params_type, json);
+    auto tx = read.slot().BeginSnapshotReadTransaction();
+    ExtensionScope scope(connection->database->GetPlanner()->metadata());
+    auto plan = read.slot().PrepareGraphRead(tx, name);
+    if (!plan)
+      CheckStatus(plan.error());
+    auto params = execution::parseJsonParameters((*plan)->params_type, json);
     if (!params)
       CheckStatus(params.error());
     {
       StorageReadInterface storage(tx.view(), tx.timestamp());
-      const neug_graph_view graph(storage, schema, subgraph, *params, weight);
+      const neug_graph_view graph(storage, tx.schema(), (*plan)->subgraph,
+                                  *params, weight);
       result = callback(&graph, user_data, error);
     }
     if (result != NEUG_OK) {

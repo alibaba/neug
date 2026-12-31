@@ -25,10 +25,13 @@
 #include <string>
 #include <utility>
 
+#include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
-#include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/planner/gopt_planner.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
+#include "neug/execution/execute/plan_parser.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/execution/utils/opr_timer.h"
 #include "neug/generated/proto/response/response.pb.h"
 #include "neug/main/checkpoint_coordinator.h"
@@ -52,6 +55,14 @@
 namespace neug {
 #ifdef NEUG_BUILD_TEST
 namespace {
+thread_local std::function<void(uint64_t)> query_cache_miss_hook;
+
+void InvokeQueryCacheMissHook(uint64_t generation) {
+  if (auto hook = std::exchange(query_cache_miss_hook, {})) {
+    hook(generation);
+  }
+}
+
 struct InsertRetryTestState {
   std::function<void(bool)> hook;
   bool maintenance_unavailable = false;
@@ -87,6 +98,10 @@ void SetInsertRetryHookForTest(std::function<void(bool)> hook,
   auto& state = GetInsertRetryTestState();
   state.hook = std::move(hook);
   state.maintenance_unavailable = maintenance_unavailable;
+}
+
+void SetQueryCacheMissHookForTest(std::function<void(uint64_t)> hook) {
+  query_cache_miss_hook = std::move(hook);
 }
 #endif
 
@@ -128,16 +143,16 @@ void ExecutionSlotLease::reset() noexcept {
 
 namespace {
 
-Status executePreparedPipeline(execution::CacheValue& prepared_query,
+Status executePreparedPipeline(execution::PreparedQuery& prepared_query,
                                ExplainMode explain_mode,
                                const execution::ParamsMap& parameters,
                                IStorageInterface& storage,
                                neug::QueryResponse& response) {
   response.mutable_schema()->CopyFrom(prepared_query.result_schema);
-  auto& pipeline = std::get<execution::Pipeline>(prepared_query.plan);
 
   if (explain_mode == ExplainMode::kExplain) {
-    auto tree_result = pipeline.explain_tree(storage, parameters);
+    auto tree_result =
+        prepared_query.pipeline.explain_tree(storage, parameters);
     if (!tree_result) {
       return tree_result.error();
     }
@@ -154,8 +169,8 @@ Status executePreparedPipeline(execution::CacheValue& prepared_query,
     timer = std::make_unique<execution::OprTimer>();
   }
 
-  auto context =
-      pipeline.Execute(storage, execution::Context(), parameters, timer.get());
+  auto context = prepared_query.pipeline.Execute(storage, execution::Context(),
+                                                 parameters, timer.get());
   if (!context) {
     return context.error();
   }
@@ -200,7 +215,7 @@ Status executeCheckpoint(ExplainMode explain_mode,
 }
 
 Status validateQueryAnalysis(const QueryAnalysis& analysis,
-                             const execution::CacheValue& prepared_query) {
+                             const execution::PreparedQuery& prepared_query) {
   if (analysis.checkpoint() != prepared_query.flags.checkpoint()) {
     return Status::InternalError(
         "Lightweight query analysis does not match the compiled plan.");
@@ -271,6 +286,7 @@ SnapshotCowWriteTransaction ExecutionSlot::BeginSnapshotCowWriteTransaction() {
 
 result<SnapshotCowWriteTransaction>
 ExecutionSlot::TryBeginSnapshotCowWriteTransaction() {
+  ExtensionScope scope(planner_->metadata());
   if (db_config_.mode == DBMode::READ_ONLY) {
     RETURN_ERROR(Status(StatusCode::ERR_INVALID_ARGUMENT,
                         "Write transactions are not allowed on a read-only "
@@ -290,6 +306,7 @@ ExecutionSlot::TryBeginSnapshotCowWriteTransaction() {
 
 result<CurrentCowWriteTransaction>
 ExecutionSlot::BeginCurrentCowWriteTransaction() {
+  ExtensionScope scope(planner_->metadata());
   if (execution_strategy_ != QueryExecutionStrategy::kDirect) {
     RETURN_ERROR(Status(
         StatusCode::ERR_NOT_SUPPORTED,
@@ -312,7 +329,7 @@ ExecutionSlot::BeginInPlaceCompactionTransaction() {
                                       version_manager_, ts);
 }
 
-result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
+result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
     const GraphStats& stats, const std::string& query, int32_t num_threads,
     QueryCacheMode cache_mode) {
   if (num_threads == 0) {
@@ -324,10 +341,63 @@ result<std::shared_ptr<execution::CacheValue>> ExecutionSlot::prepareQuery(
                         "Number of threads must be greater than 0"));
   }
 
-  if (cache_mode == QueryCacheMode::kBypassShared) {
-    return pipeline_cache_.CompileUncached(stats, query);
+  const bool shared = cache_mode == QueryCacheMode::kShared;
+  const auto generation = stats.planning_generation();
+  if (shared) {
+    if (auto plan = plan_cache_.Lookup(generation, query)) {
+      return plan;
+    }
+#ifdef NEUG_BUILD_TEST
+    InvokeQueryCacheMissHook(generation);
+#endif
   }
-  return pipeline_cache_.Get(stats, query);
+
+  // Admission and capacity retries can yield before we build the pipeline.
+  // Bind at the point of use, including retries on another worker.
+  ExtensionScope scope(planner_->metadata());
+  auto compiled = execution::CompileQuery(*planner_, stats, query);
+  if (!compiled || !shared) {
+    return compiled;
+  }
+  // Another slot may have published a plan while this slot was compiling.
+  return plan_cache_.InsertOrGet(generation, query, std::move(*compiled));
+}
+
+result<std::shared_ptr<execution::PreparedGraphRead>>
+ExecutionSlot::PrepareGraphRead(const SnapshotReadTransaction& transaction,
+                                std::string_view name) {
+  const auto stats = transaction.statistic();
+  const auto generation = stats.planning_generation();
+  if (auto plan =
+          plan_cache_.Lookup<execution::PreparedGraphRead>(generation, name)) {
+    return plan;
+  }
+
+#ifdef NEUG_BUILD_TEST
+  InvokeQueryCacheMissHook(generation);
+#endif
+  const auto& schema = stats.schema();
+  auto entry = schema.GetGraphEntry(std::string(name));
+  if (!entry) {
+    RETURN_ERROR(entry.error());
+  }
+  const auto* planner = dynamic_cast<const GOptPlanner*>(planner_.get());
+  if (!planner) {
+    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
+                        "Graph reads require the GOpt planner"));
+  }
+  auto subgraph = planner->compileProjectedGraph(
+      **entry, schema, stats, [](const EdgeSchema& edge) {
+        if (edge.oe_strategy == EdgeStrategy::kNone ||
+            edge.ie_strategy == EdgeStrategy::kNone) {
+          THROW_NOT_SUPPORTED_EXCEPTION(
+              "Graph traversal requires both CSR directions");
+        }
+      });
+  auto params = execution::PlanParser::parse_params_type(subgraph);
+  return plan_cache_.InsertOrGet(generation, name,
+                                 std::make_shared<execution::PreparedGraphRead>(
+                                     std::move(subgraph), std::move(params)));
 }
 
 Status ExecutionSlot::validateAdminRequest(const AdminRequest& request,
@@ -397,28 +467,29 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
     response.set_row_count(0);
     return Status::OK();
   }
-  // Serialize LOAD with other writers. The extension name, functions and
-  // activated indexes become visible together at transaction publication.
-  auto stage = [&](auto& txn) -> Status {
-    auto base = std::dynamic_pointer_cast<main::MetadataManager>(
-        txn.statistic().extensions());
-    auto loaded = extension_manager_.LoadExtension(info.name, base);
-    if (!loaded) {
-      return loaded.error();
-    }
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateExtensions(*loaded);
-    return activated ? Status::OK() : activated.error();
-  };
+  auto load_result = extension_manager_.LoadExtension(info.name);
+  if (!load_result) {
+    return load_result.error();
+  }
   if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
     auto txn = CurrentCowWriteTransaction::Begin(
         CurrentGraphWriteGuard::Acquire(version_manager_, snapshot_store_),
         alloc_, snapshot_store_, *wal_writer_);
-    RETURN_IF_NOT_OK(stage(txn));
+    auto storage = txn.OpenStorage();
+    auto activated = storage.ActivateIndexes();
+    if (!activated) {
+      txn.Abort();
+      return activated.error();
+    }
     RETURN_IF_NOT_OK(txn.Commit());
   } else {
     auto txn = BeginSnapshotCowWriteTransaction();
-    RETURN_IF_NOT_OK(stage(txn));
+    auto storage = txn.OpenStorage();
+    auto activated = storage.ActivateIndexes();
+    if (!activated) {
+      txn.Abort();
+      return activated.error();
+    }
     if (!txn.Commit()) {
       return Status(StatusCode::ERR_WAL_WRITE_FAIL,
                     "Failed to commit extension index activation");
@@ -478,8 +549,8 @@ result<QueryResult> ExecutionSlot::ExecuteQuery(
 
 Status ExecutionSlot::executePreparedQuery(
     IStorageInterface& storage, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
-  ExtensionScope scope(prepared_query.extensions.get());
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
+  ExtensionScope scope(planner_->metadata());
   RETURN_IF_NOT_OK(validateQueryAnalysis(query.analysis, prepared_query));
   RETURN_IF_NOT_OK(
       validatePlan(query.access_mode, prepared_query.flags,
@@ -497,6 +568,7 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
     const std::string& query_string, AccessMode requested_mode,
     const rapidjson::Value& parameters, int32_t num_threads,
     TransactionContext& transaction_context) {
+  ExtensionScope scope(planner_->metadata());
   CHECK(transaction_context.IsActive());
   try {
     const auto start = std::chrono::high_resolution_clock::now();
@@ -523,10 +595,10 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
     const AnalyzedQuery query{query_string, analysis, resolved_mode, parameters,
                               num_threads};
     QueryResponse response;
-    auto prepare_query =
-        [this, &query](
-            const GraphStats& stats, QueryCacheMode cache_mode,
-            bool read_only) -> result<std::shared_ptr<execution::CacheValue>> {
+    auto prepare_query = [this, &query](const GraphStats& stats,
+                                        QueryCacheMode cache_mode,
+                                        bool read_only)
+        -> result<std::shared_ptr<execution::PreparedQuery>> {
       auto prepared =
           prepareQuery(stats, query.text, query.num_threads, cache_mode);
       if (NEUG_UNLIKELY(!prepared)) {
@@ -591,7 +663,7 @@ result<QueryResult> ExecutionSlot::ExecuteQueryInTransaction(
 
 Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
                                           const AnalyzedQuery&,
-                                          execution::CacheValue&,
+                                          execution::PreparedQuery&,
                                           QueryResponse&) {
   return Status(StatusCode::ERR_NOT_SUPPORTED,
                 "COPY FROM in an explicit transaction is supported only "
@@ -600,7 +672,7 @@ Status ExecutionSlot::executeExplicitCopy(SnapshotCowWriteTransaction&,
 
 Status ExecutionSlot::executeExplicitCopy(
     CurrentCowWriteTransaction& transaction, const AnalyzedQuery& query,
-    execution::CacheValue& prepared_query, QueryResponse& response) {
+    execution::PreparedQuery& prepared_query, QueryResponse& response) {
   const bool copy_temp = prepared_query.flags.create_temp_table();
   auto storage = transaction.OpenBulkStorage();
   if (!copy_temp) {
@@ -611,6 +683,7 @@ Status ExecutionSlot::executeExplicitCopy(
 
 Status ExecutionSlot::CommitExplicitTransaction(
     TransactionContext& transaction_context) {
+  ExtensionScope scope(planner_->metadata());
   CHECK(transaction_context.IsActive());
   if (transaction_context.IsReadOnly()) {
     return transaction_context.Commit();
@@ -635,6 +708,7 @@ Status ExecutionSlot::executeAutoCommitQuery(const std::string& query,
                                              const rapidjson::Value& parameters,
                                              int32_t num_threads,
                                              QueryResponse& response) {
+  ExtensionScope scope(planner_->metadata());
   const auto start = std::chrono::high_resolution_clock::now();
   const auto analysis = planner_->analyzeQuery(query);
   const auto access_mode = requested_mode == AccessMode::kUnKnown

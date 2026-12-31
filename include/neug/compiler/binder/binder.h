@@ -432,7 +432,7 @@ class NEUG_API Binder {
                                 const std::string& newName,
                                 std::shared_ptr<Expression> expression);
 
-  const function::TableFunction* getScanFunction(
+  function::TableFunction* getScanFunction(
       const common::FileTypeInfo& typeInfo,
       const common::FileScanInfo& fileScanInfo) const;
 

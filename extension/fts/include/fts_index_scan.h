@@ -94,7 +94,7 @@ class FTSIndexScanOptimizer final : public optimizer::LogicalRule {
       std::shared_ptr<planner::LogicalOperator> op) override;
 
  private:
-  const function::TableFunction* GetIndexScanFunction(
+  function::TableFunction* GetIndexScanFunction(
       catalog::Catalog& catalog) const;
 
   void RewriteProjection(

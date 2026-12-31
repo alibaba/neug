@@ -46,7 +46,30 @@ Example: Download PARQUET Extension
 INSTALL PARQUET;
 ```
 
+### Upgrading installed extensions
+
+After upgrading from v0.4.1, reinstall each native extension for the new
+runtime. For example, use the following commands for full-text search.
+
+```cypher
+INSTALL fts;
+LOAD fts;
+```
+
+NeuG looks for `libfts-abi2.neug_extension`. Both automatic discovery and
+`LOAD` skip the older `libfts.neug_extension` before opening the library.
+If only the older file exists, automatic discovery logs an error and continues
+opening the database. Explicit `LOAD` reports the missing compatible file.
+Install a matching build or rebuild from source. Renaming the old file leaves
+its one-time index registration behavior unchanged.
+
 ### Load Extension
+
+Each open database has its own functions and index factories. If two databases use
+the same extension, load it in both. When reopening a database, set
+`auto_load_extension=True` to discover installed extensions before recovery.
+Otherwise, indexes that require an unloaded extension stay pending until you run
+`LOAD` in that database.
 
 The `LOAD` command loads the dynamic library from `$EXTENSION_HOME/extension/<extension_name>` (or `<python_wheel_install_home>/extension/<extension_name>` if `EXTENSION_HOME` is not set) into the current database for use in subsequent queries.
 
@@ -76,7 +99,7 @@ Example output:
 
 ### Uninstall Extensions
 
-The `UNINSTALL` command removes the downloaded dynamic library from the local installation directory. This permanently deletes the extension files from your system.
+The `UNINSTALL` command deletes the library for the current native extension ABI. It leaves files for other versions in the same installation directory.
 
 ```cypher
 UNINSTALL <extension_name>;

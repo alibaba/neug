@@ -19,12 +19,16 @@ namespace neug {
 namespace extension {
 
 void ExtensionAPI::registerExtension(const ExtensionInfo& info) {
-  main::MetadataRegistry::getMetadata()->registerExtension(info);
+  auto* owner = main::MetadataRegistry::getMetadata();
+  std::lock_guard<std::mutex> lock(owner->extensions_mutex);
+  owner->extensions[info.name] = info;
 }
 
-const std::unordered_map<std::string, ExtensionInfo>&
-ExtensionAPI::getLoadedExtensions() {
-  return main::MetadataRegistry::getMetadata()->extensions();
+std::unordered_map<std::string, ExtensionInfo>
+ExtensionAPI::getLoadedExtensionsSnapshot() {
+  auto* owner = main::MetadataRegistry::getMetadata();
+  std::lock_guard<std::mutex> lock(owner->extensions_mutex);
+  return owner->extensions;
 }
 
 }  // namespace extension
