@@ -167,7 +167,7 @@ runs:
     shell: bash
     run: |
       set -euo pipefail
-      test -f "${GITHUB_WORKSPACE}/build/extension/test_out_of_tree/libtest_out_of_tree-abi$(cat NEUG_EXTENSION_ABI).neug_extension"
+      test -f "${GITHUB_WORKSPACE}/build/extension/v$(cat NEUG_VERSION)/test_out_of_tree/libtest_out_of_tree.neug_extension"
 
   - name: Run Extension C++ Test
     if: inputs.extensions != ''

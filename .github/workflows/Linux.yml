@@ -16,7 +16,6 @@ on:
       - tests/**
       - CMakeLists.txt
       - NEUG_VERSION
-      - NEUG_EXTENSION_ABI
       - .gitmodules
       - scripts/**
       - .github/workflows/Linux.yml
@@ -46,7 +45,6 @@ on:
       - tests/**
       - CMakeLists.txt
       - NEUG_VERSION
-      - NEUG_EXTENSION_ABI
       - .gitmodules
       - scripts/**
       - .github/workflows/Linux.yml
@@ -138,7 +136,7 @@ jobs:
       with:
         filters: |
           extension:
-            - 'NEUG_EXTENSION_ABI'
+            - 'NEUG_VERSION'
             - '.github/actions/test-cpp/**'
             - '.github/actions/test-python/**'
             - 'CMakeLists.txt'
@@ -165,7 +163,7 @@ jobs:
             - 'tools/python_bind/tests/resources/graphalytics/**'
             - 'tools/python_bind/example/complex_test.py'
           wheel:
-            - 'NEUG_EXTENSION_ABI'
+            - 'NEUG_VERSION'
             - 'tools/python_bind/setup.py'
             - 'tools/python_bind/pyproject.toml'
             - 'tools/python_bind/Makefile'
@@ -174,7 +172,6 @@ jobs:
             - '.github/actions/package-wheel/**'
             - '.github/actions/test-python/**'
           npm:
-            - 'NEUG_EXTENSION_ABI'
             - '.github/actions/checkout-nodejs-sdk/**'
             - 'tools/CMakeLists.txt'
             - 'include/neug/c/**'

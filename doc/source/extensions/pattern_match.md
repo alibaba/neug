@@ -228,7 +228,7 @@ python3 tools/python_bind/example/pattern_match_demo.py
 
 ## Using the Locally Built Extension
 
-The build above produces `build/extension/pattern_matching/libpattern_matching-abi2.neug_extension`. `LOAD pattern_matching;` resolves to `<home>/extension/pattern_matching/libpattern_matching-abi2.neug_extension`, where `<home>` comes from the `NEUG_EXTENSION_HOME_PYENV` environment variable.
+The build above produces `build/extension/v<NeuG version>/pattern_matching/libpattern_matching.neug_extension`. `LOAD pattern_matching;` resolves to `<home>/extension/v<NeuG version>/pattern_matching/libpattern_matching.neug_extension`, where `<home>` comes from the `NEUG_EXTENSION_HOME_PYENV` environment variable.
 
 When you use the in-repo Python bindings this is automatic: importing `neug` discovers `neug_py_bind` under the build tree and sets `NEUG_EXTENSION_HOME_PYENV` to `<repo>/build` for you, so `LOAD pattern_matching;` picks up the freshly built library with no extra setup:
 
@@ -238,7 +238,7 @@ from neug.database import Database
 
 db = Database("/tmp/demo_db", "w")
 conn = db.connect()
-conn.execute("LOAD pattern_matching;")  # loads build/extension/pattern_matching/...
+conn.execute("LOAD pattern_matching;")  # loads the current version under build/extension/
 ```
 
 If your build tree lives elsewhere, point the loader at it before importing `neug`:

@@ -51,27 +51,30 @@ If `BUILD_EXTENSIONS` names an extension that is neither built-in nor registered
 The shared library is written to:
 
 ```text
-<build>/extension/<name>/lib<name>-abi2.neug_extension
+<build>/extension/v<NeuG version>/<name>/lib<name>.neug_extension
 ```
 
-At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
+At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/extension/v<NeuG version>/<name>/`. Point that home at your NeuG build directory (or copy/symlink the artifact into the directory used by your installed NeuG), then:
 
 ```cypher
 LOAD my_ext;
 ```
 
-The root `NEUG_EXTENSION_ABI` file defines the native extension ABI. The CMake
-helper adds the current tag (`-abi2`) to the filename. Keep this tag when
-packaging the library. Linux repositories may additionally use
-`lib<name>-cxx11abi-abi2.neug_extension` for the libstdc++ C++11 variant.
-Both variants install locally under the normal ABI-tagged name.
+CMake derives `NEUG_EXTENSION_DIR` from the complete `NEUG_VERSION` string.
+Build each plugin with the same headers and libraries as the core. The
+loader checks the directory before opening the library. It never searches
+older or unversioned directories. Development builds can share a version,
+so rebuild extensions when switching revisions or use separate build homes.
 
-Rebuild older extensions against the matching NeuG runtime. Changing a
-filename cannot update a library's registration behavior. If your extension
-called `ExtensionAPI::getLoadedExtensions()`, switch to
-`ExtensionAPI::getLoadedExtensionsSnapshot()` and rebuild. The new function
-returns a copy of the current database's entries. It uses a distinct symbol so
-an older binary expecting a reference cannot bind to the new implementation.
+Publish the binary and its checksum under
+`v<version>/<platform>/extension/<name>/` in the extension repository.
+This path avoids collisions with older untagged packages. Linux repositories
+may also contain `lib<name>-cxx11abi.neug_extension` for the libstdc++ C++11
+variant. Both variants install locally as `lib<name>.neug_extension`.
+
+When porting an older plugin, replace `ExtensionAPI::getLoadedExtensions()`
+with `ExtensionAPI::getLoadedExtensionsSnapshot()`. The latter returns a
+copy of the current database's entries.
 
 Register functions and index factories in `Init` for each database. Both
 Cypher `LOAD` and C++ `db.extension_manager().LoadExtension(...)` run the

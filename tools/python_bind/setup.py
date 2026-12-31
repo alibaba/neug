@@ -36,7 +36,6 @@ from setuptools import find_packages  # noqa: H301
 from setuptools import setup
 from setuptools.command.build_ext import build_ext
 from setuptools.command.build_py import build_py as _build_py
-from setuptools.command.install_lib import install_lib as _install_lib
 
 if sys.version_info >= (3, 12):
     from setuptools import Command  # noqa: F811
@@ -161,29 +160,18 @@ class CMakeBuild(build_ext):
             shutil.copy2(src, extdir, follow_symlinks=True)
             print(f"[CMakeBuild] copied {src.name} -> {extdir}")
 
-        # Mirror <repo>/build/extension/<name>/* into <extdir>/extension/<name>/
-        # so they get packaged into the wheel. Triggered by CI_INSTALL_EXTENSIONS
-        # (which the wheel-build CI sets); InstallLib's copy then becomes
-        # idempotent because the source dir already exists in build_lib.
-        ext_names = [
-            n.strip()
-            for n in os.environ.get("CI_INSTALL_EXTENSIONS", "").split(";")
-            if n.strip()
-        ]
-        if not ext_names:
-            return
-        ext_src_root = build_dir / "extension"
-        abi = (Path(repo_root) / "NEUG_EXTENSION_ABI").read_text().strip()
-        for name in ext_names:
-            src_dir = ext_src_root / name
-            if not src_dir.is_dir():
+        # setuptools copies this build tree into the wheel. Select exact
+        # paths so stale libraries in the CMake tree cannot enter the package.
+        for extension in os.environ.get("CI_INSTALL_EXTENSIONS", "").split(";"):
+            name = extension.strip()
+            if not name:
                 continue
-            dst_dir = extdir / "extension" / name
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            library = src_dir / f"lib{name}-abi{abi}.neug_extension"
-            if library.is_file():
-                shutil.copy2(library, dst_dir, follow_symlinks=True)
-            print(f"[CMakeBuild] copied extension/{name}/ -> {dst_dir}")
+            path = (
+                Path("extension") / f"v{version}" / name / f"lib{name}.neug_extension"
+            )
+            (extdir / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(build_dir / path, extdir / path)
+            print(f"[CMakeBuild] copied {path}")
 
     def _cmake_build_in_root(self, build_dir: Path) -> None:
         build_dir.mkdir(parents=True, exist_ok=True)
@@ -370,56 +358,6 @@ class BuildExtFirst(_build_py):
         return super().run()
 
 
-class InstallLib(_install_lib):
-    """Copy only extensions compatible with this build.
-
-    CMake writes native extensions to build_lib/extension/<name>/.
-    Only runs when CI_INSTALL_EXTENSIONS is set (semicolon-separated, e.g. json;parquet).
-    Copies only the listed extensions so the wheel gets site-packages/extension/...
-    """
-
-    def run(self):
-        super().run()
-        # Only copy extensions when INSTALL_EXTENSIONS is set (e.g. json;parquet)
-        install_extensions = os.environ.get("CI_INSTALL_EXTENSIONS", "").strip()
-        print(
-            f"[InstallLib] INSTALL_EXTENSIONS={repr(install_extensions)} "
-            f"build_dir={self.build_dir!r} install_dir={self.install_dir!r}"
-        )
-        sys.stdout.flush()
-        if not install_extensions:
-            print("[InstallLib] Skip extension copy (INSTALL_EXTENSIONS empty)")
-            sys.stdout.flush()
-            return
-        names = [n.strip() for n in install_extensions.split(";") if n.strip()]
-        if not names:
-            print("[InstallLib] Skip extension copy (no names after split)")
-            sys.stdout.flush()
-            return
-        ext_src_base = os.path.join(self.build_dir, "extension")
-        ext_dst_base = os.path.join(self.install_dir, "extension")
-        print(
-            f"[InstallLib] ext_src_base={ext_src_base!r} exists={os.path.isdir(ext_src_base)}"
-        )
-        sys.stdout.flush()
-        if not os.path.isdir(ext_src_base):
-            print("[InstallLib] Skip (extension source dir missing)")
-            sys.stdout.flush()
-            return
-        abi = (Path(repo_root) / "NEUG_EXTENSION_ABI").read_text().strip()
-        for name in names:
-            src = os.path.join(ext_src_base, name)
-            if not os.path.isdir(src):
-                continue
-            dst = os.path.join(ext_dst_base, name)
-            os.makedirs(dst, exist_ok=True)
-            library = Path(src) / f"lib{name}-abi{abi}.neug_extension"
-            if library.is_file():
-                shutil.copy2(library, dst)
-            print(f"[InstallLib] Copied extension: {name} -> {dst}")
-            sys.stdout.flush()
-
-
 setup(
     name="neug",
     version=version,
@@ -457,6 +395,5 @@ setup(
         "build_py": BuildExtFirst,
         "build_ext": CMakeBuild,
         "build_proto": BuildProto,
-        "install_lib": InstallLib,
     },
 )

@@ -198,7 +198,7 @@ static std::string getExtensionRootDir() {
   if (base.empty()) {
     base = "/tmp";
   }
-  return base + "/extension";
+  return base + "/" NEUG_EXTENSION_DIR;
 }
 
 static std::string getUserExtensionDir(const std::string& extension_name) {
@@ -210,7 +210,8 @@ static std::string getUserExtensionDir(const std::string& extension_name) {
 static std::string missingExtensionMessage(const std::string& name) {
   return "Compatible extension " + ExtensionUtils::getExtensionFileName(name) +
          " not found. INSTALL " + name +
-         " or rebuild the extension for this NeuG ABI. Do not rename an older "
+         " or rebuild the extension for NeuG " NEUG_VERSION_STRING
+         ". Do not reuse an older "
          "library.";
 }
 
@@ -646,7 +647,7 @@ Status uninstall_extension(const std::string& extension_name) {
                   "Cannot uninstall extension: " + extension_name +
                       " since it has not been installed.");
   }
-  // Keep files installed for other ABIs in the same extension home.
+  // Only remove the current version's directory if it is empty.
   std::filesystem::remove(extDir, ec);
   LOG(INFO) << "[Admin] Extension: " << extension_name
             << " has been uninstalled";

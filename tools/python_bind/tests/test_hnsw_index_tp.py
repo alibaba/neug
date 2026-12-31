@@ -63,11 +63,17 @@ def _recover(path, extension=None):
             path, mode="w", checkpoint_on_close=False, auto_load_extension=False
         )
 
-    installed = Path(os.environ["NEUG_EXTENSION_HOME_PYENV"]).resolve() / "extension"
+    # Match the build's exact version, including any prerelease suffix.
+    repo = Path(__file__).resolve().parents[3]
+    version = (repo / "NEUG_VERSION").read_text().strip()
+    relative = Path("extension") / f"v{version}" / extension
+    installed = Path(os.environ["NEUG_EXTENSION_HOME_PYENV"]).resolve() / relative
+    library = installed / f"lib{extension}.neug_extension"
+    assert library.is_file(), f"Missing extension for WAL recovery: {library}"
     with TemporaryDirectory() as tmp:
-        root = Path(tmp) / "extension"
-        root.mkdir()
-        (root / extension).symlink_to(installed / extension, target_is_directory=True)
+        selected = Path(tmp) / relative
+        selected.parent.mkdir(parents=True)
+        selected.symlink_to(installed, target_is_directory=True)
         with patch.dict(os.environ, NEUG_EXTENSION_HOME_PYENV=tmp):
             return Database(
                 path, mode="w", checkpoint_on_close=False, auto_load_extension=True

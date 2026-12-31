@@ -36,6 +36,7 @@ class ReleaseChecks(unittest.TestCase):
         *,
         archive_variant="lite",
         archive_extensions=None,
+        extension_root="extension/v1.2.3",
         **overrides,
     ):
         platform = platform_id
@@ -50,11 +51,9 @@ class ReleaseChecks(unittest.TestCase):
             files["proto/error.proto"] = b"test protocol"
             files["NOTICE.txt"] = b"test notice"
             runtime = "bin" if release.PLATFORMS[platform] == "Windows" else "lib"
-            abi = overrides.get("extension_abi")
-            tag = f"-abi{abi}" if abi is not None else ""
             for extension in extensions:
                 files[
-                    f"{runtime}/extension/{extension}/lib{extension}{tag}.neug_extension"
+                    f"{runtime}/{extension_root}/{extension}/lib{extension}.neug_extension"
                 ] = b"test extension"
         metadata = {
             "version": "1.2.3",
@@ -153,10 +152,6 @@ class ReleaseChecks(unittest.TestCase):
         release.validate_packages(
             self.assets, "v1.2.3", [platform], self.commit, "full"
         )
-        self.make_archive(platform, archive_variant="full", extension_abi=2)
-        release.validate_packages(
-            self.assets, "v1.2.3", [platform], self.commit, "full"
-        )
         self.make_archive(platform, archive_variant="full", extensions=["httpfs"])
         with self.assertRaisesRegex(RuntimeError, "Incomplete full C API package"):
             release.validate_packages(
@@ -184,6 +179,25 @@ class ReleaseChecks(unittest.TestCase):
             self.assets, "v1.2.3", self.platforms, self.commit, "full", expected
         )
         for platform in self.platforms:
+            for path in ("extension", "extension/v1.2.2"):
+                with self.subTest(platform=platform, extension_root=path):
+                    self.make_archive(
+                        platform,
+                        archive_variant="full",
+                        archive_extensions=expected[platform],
+                        extension_root=path,
+                    )
+                    with self.assertRaisesRegex(
+                        RuntimeError, "Incomplete full C API package"
+                    ):
+                        release.validate_packages(
+                            self.assets,
+                            "v1.2.3",
+                            self.platforms,
+                            self.commit,
+                            "full",
+                            expected,
+                        )
             for extensions in ([], ["gds"], ["gds", "httpfs", "fts"], ["gds", "gds"]):
                 with self.subTest(platform=platform, extensions=extensions):
                     # The payload and all checksums agree with the wrong manifest.
