@@ -160,6 +160,9 @@ std::shared_ptr<Expression> ExpressionBinder::bindScalarFunctionExpression(
     }
   } else {
     if (function->bindFunc) {
+      // A custom binder can choose argument casts from mutable extension
+      // settings even when the arguments are properties and never fold.
+      context->canCacheProjection_ = false;
       bindData = function->bindFunc(bindInput);
     } else {
       bindData =

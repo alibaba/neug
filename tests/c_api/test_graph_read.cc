@@ -9,6 +9,7 @@
 #include "neug/common/extension_scope.h"
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/function/rewrite_function.h"
 #include "neug/compiler/function/scalar_function.h"
 #include "neug/main/execution_slot.h"
@@ -314,16 +315,9 @@ struct GraphReadRewriteFlag {
   }
 };
 
-TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
-  Contacts();
-  {
-    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
-    neug::extension::ExtensionAPI::registerFunction<GraphReadRewriteFlag>(
-        neug::catalog::CatalogEntryType::REWRITE_FUNCTION_ENTRY);
-  }
-  Query(
-      "CALL project_graph('people', {'Person':'GRAPH_READ_REWRITE_FLAG(0)'}, "
-      "['[Person,KNOWS,Person]'])");
+void ExpectGraphHasNodes(neug_connection* connection, const char* projection,
+                         bool expected) {
+  neug_error* error = nullptr;
   auto first_node = [](const neug_graph_view* graph, void* data,
                        neug_error** err) {
     neug_node_cursor cursor{};
@@ -334,13 +328,65 @@ TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
     return neug_graph_nodes_next(&cursor, &node, static_cast<uint8_t*>(data),
                                  err);
   };
+  uint8_t present = !expected;
+  C_OK(neug_connection_read_graph(connection, S(projection), {}, {}, first_node,
+                                  &present, &error));
+  EXPECT_EQ(present, expected);
+}
+
+TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
+  Contacts();
+  {
+    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    neug::extension::ExtensionAPI::registerFunction<GraphReadRewriteFlag>(
+        neug::catalog::CatalogEntryType::REWRITE_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('people', {'Person':'GRAPH_READ_REWRITE_FLAG(0)'}, "
+      "['[Person,KNOWS,Person]'])");
   for (bool enabled : {true, false}) {
     GraphReadRewriteFlag::enabled = enabled;
-    uint8_t present = !enabled;
-    C_OK(neug_connection_read_graph(connection, S("people"), {}, {}, first_node,
-                                    &present, &error));
-    EXPECT_EQ(present, enabled);
+    ExpectGraphHasNodes(connection, "people", enabled);
   }
+}
+
+struct GraphReadTypeProbe {
+  static constexpr const char* name = "GRAPH_READ_IS_INT64";
+  static inline neug::DataTypeId param_type = neug::DataTypeId::kInt64;
+
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    auto function = std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>& args) {
+          return neug::Value::BOOLEAN(args.at(0).type().id() ==
+                                      DataTypeId::kInt64);
+        });
+    function->bindFunc = [](const neug::function::ScalarBindFuncInput&) {
+      return std::make_unique<neug::function::FunctionBindData>(
+          std::vector<neug::DataType>{param_type}, DataTypeId::kBoolean);
+    };
+    neug::function::function_set functions;
+    functions.emplace_back(std::move(function));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadRebindsCustomScalarArgumentTypesOnEveryRead) {
+  Contacts();
+  {
+    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    neug::extension::ExtensionAPI::registerFunction<GraphReadTypeProbe>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  GraphReadTypeProbe::param_type = neug::DataTypeId::kInt64;
+  Query(
+      "CALL project_graph('people', {'Person':'GRAPH_READ_IS_INT64(n.age)'}, "
+      "['[Person,KNOWS,Person]'])");
+  ExpectGraphHasNodes(connection, "people", true);
+  // Only the binder reads this setting. Execution inspects the actual argument.
+  GraphReadTypeProbe::param_type = neug::DataTypeId::kDouble;
+  ExpectGraphHasNodes(connection, "people", false);
 }
 
 TEST_F(CApiTest, GraphReadTracksCommittedDataAndSchemaAcrossRollbacks) {
