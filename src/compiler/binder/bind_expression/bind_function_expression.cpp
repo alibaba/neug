@@ -160,6 +160,9 @@ std::shared_ptr<Expression> ExpressionBinder::bindScalarFunctionExpression(
     }
   } else {
     if (function->bindFunc) {
+      // A custom binder can choose argument casts from mutable extension
+      // settings even when the arguments are properties and never fold.
+      context->canCacheProjection_ = false;
       bindData = function->bindFunc(bindInput);
     } else {
       bindData =
@@ -206,6 +209,9 @@ std::shared_ptr<Expression> ExpressionBinder::bindRewriteFunctionExpression(
   auto function = match->constPtrCast<RewriteFunction>();
   NEUG_ASSERT(function->rewriteFunc != nullptr);
   auto input = RewriteFunctionBindInput(context, this, children);
+  // A rewrite can read mutable extension state and return a literal or a
+  // different expression tree without ever going through foldExpression().
+  context->canCacheProjection_ = false;
   return function->rewriteFunc(input);
 }
 

@@ -27,8 +27,10 @@
 
 #include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/planner/gopt_planner.h"
 #include "neug/execution/common/operators/retrieve/sink.h"
 #include "neug/execution/execute/ops/admin/extension.h"
+#include "neug/execution/execute/plan_parser.h"
 #include "neug/execution/execute/query_plan.h"
 #include "neug/execution/utils/opr_timer.h"
 #include "neug/generated/proto/response/response.pb.h"
@@ -54,6 +56,12 @@ namespace neug {
 #ifdef NEUG_BUILD_TEST
 namespace {
 thread_local std::function<void(uint64_t)> query_cache_miss_hook;
+
+void InvokeQueryCacheMissHook(uint64_t generation) {
+  if (auto hook = std::exchange(query_cache_miss_hook, {})) {
+    hook(generation);
+  }
+}
 
 struct InsertRetryTestState {
   std::function<void(bool)> hook;
@@ -336,13 +344,11 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
   const bool shared = cache_mode == QueryCacheMode::kShared;
   const auto generation = stats.planning_generation();
   if (shared) {
-    if (auto plan = pipeline_cache_.Lookup(generation, query)) {
+    if (auto plan = plan_cache_.Lookup(generation, query)) {
       return plan;
     }
 #ifdef NEUG_BUILD_TEST
-    if (auto hook = std::exchange(query_cache_miss_hook, {})) {
-      hook(generation);
-    }
+    InvokeQueryCacheMissHook(generation);
 #endif
   }
 
@@ -354,7 +360,55 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
     return compiled;
   }
   // Another slot may have published a plan while this slot was compiling.
-  return pipeline_cache_.InsertOrGet(generation, query, std::move(*compiled));
+  return plan_cache_.InsertOrGet(generation, query, std::move(*compiled));
+}
+
+result<std::shared_ptr<execution::PreparedGraphRead>>
+ExecutionSlot::PrepareGraphRead(const SnapshotReadTransaction& transaction,
+                                std::string_view name) {
+  const auto stats = transaction.statistic();
+  const auto generation = stats.planning_generation();
+  if (auto plan =
+          plan_cache_.Lookup<execution::PreparedGraphRead>(generation, name)) {
+    return plan;
+  }
+
+#ifdef NEUG_BUILD_TEST
+  InvokeQueryCacheMissHook(generation);
+#endif
+  const auto& schema = stats.schema();
+  auto entry = schema.GetGraphEntry(std::string(name));
+  if (!entry) {
+    RETURN_ERROR(entry.error());
+  }
+  const auto* planner = dynamic_cast<const GOptPlanner*>(planner_.get());
+  if (!planner) {
+    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
+                        "Graph reads require the GOpt planner"));
+  }
+  struct MissingCsrDirection : std::exception {};
+  auto check_directions = [](const EdgeSchema& edge) {
+    if (edge.oe_strategy == EdgeStrategy::kNone ||
+        edge.ie_strategy == EdgeStrategy::kNone) {
+      throw MissingCsrDirection{};
+    }
+  };
+  bool cacheable = false;
+  physical::Subgraph subgraph;
+  try {
+    subgraph = planner->compileProjectedGraph(**entry, schema, stats,
+                                              check_directions, cacheable);
+  } catch (const MissingCsrDirection&) {
+    RETURN_ERROR(Status(StatusCode::ERR_NOT_SUPPORTED,
+                        "Graph traversal requires both CSR directions"));
+  }
+  auto params = execution::PlanParser::parse_params_type(subgraph);
+  auto plan = std::make_shared<execution::PreparedGraphRead>(
+      std::move(subgraph), std::move(params));
+  if (!cacheable) {
+    return plan;
+  }
+  return plan_cache_.InsertOrGet(generation, name, std::move(plan));
 }
 
 Status ExecutionSlot::validateAdminRequest(const AdminRequest& request,
