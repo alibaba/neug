@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <rapidjson/document.h>
 
@@ -178,6 +179,9 @@ class ExecutionSlot {
 
   SnapshotReadTransaction BeginSnapshotReadTransaction() const;
 
+  result<std::shared_ptr<execution::PreparedGraphRead>> PrepareGraphRead(
+      const SnapshotReadTransaction& transaction, std::string_view name);
+
   MvccInsertTransaction BeginMvccInsertTransaction();
 
   SnapshotCowWriteTransaction BeginSnapshotCowWriteTransaction();
@@ -271,7 +275,7 @@ class ExecutionSlot {
                 const NeugDBConfig& config_, int slot_id)
       : snapshot_store_(snapshot_store),
         planner_(planner),
-        pipeline_cache_(global_query_cache),
+        plan_cache_(global_query_cache),
         version_manager_(vm),
         alloc_(alloc),
         execution_strategy_(execution_strategy),
@@ -345,7 +349,7 @@ class ExecutionSlot {
 
   GraphSnapshotStore& snapshot_store_;
   std::shared_ptr<IGraphPlanner> planner_;
-  execution::LocalQueryCache pipeline_cache_;
+  execution::LocalQueryCache plan_cache_;
   IVersionManager& version_manager_;
   Allocator& alloc_;
   const QueryExecutionStrategy execution_strategy_;

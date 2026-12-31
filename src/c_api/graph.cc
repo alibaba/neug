@@ -7,16 +7,18 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
 
+#include "neug/common/extension_scope.h"
 #include "neug/common/types/graph_types.h"
-#include "neug/compiler/planner/gopt_planner.h"
-#include "neug/execution/execute/plan_parser.h"
+#include "neug/execution/execute/query_plan.h"
 #include "neug/execution/expression/predicates.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/graph_interface.h"
+#include "neug/utils/platform.h"
 
 namespace neug::capi {
 
@@ -30,9 +32,7 @@ class GraphRead {
 
   ~GraphRead() { connection_.reading_graph = false; }
 
-  SnapshotReadTransaction Begin() const {
-    return connection_.impl->execution_slot_->BeginSnapshotReadTransaction();
-  }
+  ExecutionSlot& slot() const { return *connection_.impl->execution_slot_; }
 
  private:
   neug_connection& connection_;
@@ -379,13 +379,6 @@ struct neug_graph_view {
 
 namespace {
 
-void CheckDirections(const EdgeSchema& edge) {
-  Require(edge.oe_strategy != EdgeStrategy::kNone &&
-              edge.ie_strategy != EdgeStrategy::kNone,
-          "Graph traversal requires both CSR directions",
-          NEUG_ERROR_NOT_SUPPORTED);
-}
-
 // Copy the cursor, never the row. The public C storage requires no C++
 // construction, heap allocation or aliasing of a foreign struct.
 struct EdgeCursor {
@@ -397,8 +390,10 @@ struct EdgeCursor {
   const Relation* relation;
   NbrIterator it;
 
-  static EdgeCursor Open(const neug_graph_view* graph, int64_t node,
-                         uint8_t direction) {
+  // Keep the cursor in registers on the complete-row path. Only the
+  // fallback needs to materialize it in the caller's storage.
+  static NEUG_ALWAYS_INLINE EdgeCursor Open(const neug_graph_view* graph,
+                                            int64_t node, uint8_t direction) {
     Require(graph && direction <= NEUG_INCOMING, "Invalid graph or direction");
     const auto [label, id] = decode_unique_vertex_id(node);
     const auto& root = graph->nodes[label];
@@ -568,7 +563,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     Require(!impl.HasActiveTransaction(),
             "Graph read requires an idle connection", NEUG_ERROR_ILLEGAL_STATE);
     Require(callback, "Graph callback is NULL");
-    const auto name = Text(projection, false);
+    const auto name = TextView(projection, false);
     Require(!name.empty(), "Projection name is empty");
     const auto weight = Text(weight_property, false);
     rapidjson::Document json(rapidjson::kObjectType);
@@ -578,25 +573,18 @@ neug_status neug_connection_read_graph(neug_connection* connection,
     }
 
     GraphRead read(*connection);
-    auto tx = read.Begin();
-    const auto& schema = tx.schema();
-    auto entry = schema.GetGraphEntry(name);
-    if (!entry)
-      CheckStatus(entry.error());
-    auto planner = std::dynamic_pointer_cast<GOptPlanner>(
-        connection->database->GetPlanner());
-    Require(planner != nullptr, "Graph reads require the GOpt planner",
-            NEUG_ERROR_NOT_SUPPORTED);
-    ExtensionScope scope(planner->metadata());
-    auto subgraph = planner->compileProjectedGraph(
-        **entry, schema, tx.statistic(), CheckDirections);
-    auto params = execution::parseJsonParameters(
-        execution::PlanParser::parse_params_type(subgraph), json);
+    auto tx = read.slot().BeginSnapshotReadTransaction();
+    ExtensionScope scope(connection->database->GetPlanner()->metadata());
+    auto plan = read.slot().PrepareGraphRead(tx, name);
+    if (!plan)
+      CheckStatus(plan.error());
+    auto params = execution::parseJsonParameters((*plan)->params_type, json);
     if (!params)
       CheckStatus(params.error());
     {
       StorageReadInterface storage(tx.view(), tx.timestamp());
-      const neug_graph_view graph(storage, schema, subgraph, *params, weight);
+      const neug_graph_view graph(storage, tx.schema(), (*plan)->subgraph,
+                                  *params, weight);
       result = callback(&graph, user_data, error);
     }
     if (result != NEUG_OK) {

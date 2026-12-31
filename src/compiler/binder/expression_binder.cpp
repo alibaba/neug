@@ -105,6 +105,11 @@ std::shared_ptr<Expression> ExpressionBinder::foldExpression(
     const std::shared_ptr<Expression>& expression) const {
   auto value = evaluator::ExpressionEvaluatorUtils::evaluateConstantExpression(
       expression, context);
+  // Constant arguments do not guarantee that a scalar function returns the
+  // same value on the next read. Record the call before it becomes a literal.
+  if (expression->expressionType == ExpressionType::FUNCTION) {
+    context->canCacheProjection_ = false;
+  }
   auto result = createLiteralExpression(value);
   // Fold result should preserve the alias original expression. E.g.
   // RETURN 2, 1 + 1 AS x
