@@ -156,8 +156,8 @@ std::filesystem::path GetExecutablePath() {
 
 std::string FindBuildRoot() {
   auto directory = GetExecutablePath().parent_path();
-  const auto extension_path =
-      std::filesystem::path("extension/fts/libfts" NEUG_EXTENSION_SUFFIX);
+  const auto extension_path = std::filesystem::path(
+      NEUG_EXTENSION_DIR "/fts/libfts" NEUG_EXTENSION_SUFFIX);
   for (int i = 0; i < 8; ++i) {
     if (std::filesystem::exists(directory / extension_path)) {
       return directory.string();
@@ -233,13 +233,13 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
   EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
 }
 
-TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
+TEST(FTSExtensionTest, UpgradeSkipsOtherVersionsAndActivatesPendingIndex) {
   const auto root = FindBuildRoot();
   ASSERT_FALSE(root.empty());
   TemporaryDatabaseDirectory data, home;
-  const auto dir = home.path() / "extension/fts";
+  const auto dir = home.path() / NEUG_EXTENSION_DIR "/fts";
   std::filesystem::create_directories(dir);
-  const auto library = std::filesystem::path(root) / "extension/fts" /
+  const auto library = std::filesystem::path(root) / NEUG_EXTENSION_DIR "/fts" /
                        "libfts" NEUG_EXTENSION_SUFFIX;
   {
     ScopedEnvironmentVariable original("NEUG_EXTENSION_HOME_PYENV", root);
@@ -257,8 +257,14 @@ TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
   // and mask the upgrade error if the test used a corrupt file instead.
   ScopedEnvironmentVariable upgraded("NEUG_EXTENSION_HOME_PYENV",
                                      home.path().string());
-  const auto legacy = dir / "libfts.neug_extension";
-  std::filesystem::create_symlink(library, legacy);
+  const auto legacy = home.path() / "extension/fts/libfts.neug_extension";
+  const auto tagged = home.path() / "extension/fts/libfts-abi2.neug_extension";
+  const auto otherVersion =
+      home.path() / "extension/v0.0.0/fts/libfts.neug_extension";
+  for (const auto& path : {legacy, tagged, otherVersion}) {
+    std::filesystem::create_directories(path.parent_path());
+    std::filesystem::create_symlink(library, path);
+  }
   NeugDBConfig config(data.path().string(), 1);
   config.auto_load_extension = true;
   NeugDB reopened;
@@ -295,6 +301,8 @@ TEST(FTSExtensionTest, UpgradeSkipsUntaggedLibraryAndActivatesPendingIndex) {
   ASSERT_EQ(hits->length(), 1);
   EXPECT_EQ(hits->response().arrays(0).int64_array().values(0), 1);
   EXPECT_TRUE(std::filesystem::exists(legacy));
+  EXPECT_TRUE(std::filesystem::exists(tagged));
+  EXPECT_TRUE(std::filesystem::exists(otherVersion));
 }
 
 TEST(FTSExtensionTest, JiebaOptionSupportsChineseSearch) {

@@ -30,7 +30,7 @@ function(set_extension_properties target_name output_name extension_name)
         message(STATUS "Extension ${extension_name} output directory (standalone): ${output_dir}")
     endif()
     
-    set(extension_dir "${output_dir}/extension/${extension_name}")
+    set(extension_dir "${output_dir}/${NEUG_EXTENSION_DIR}/${extension_name}")
     file(MAKE_DIRECTORY "${extension_dir}")
     message(STATUS "Setting LIBRARY_OUTPUT_DIRECTORY for ${target_name} to: ${extension_dir}")
     if(WIN32)
@@ -40,7 +40,7 @@ function(set_extension_properties target_name output_name extension_name)
         # RPATH on Windows; imports resolve via the default DLL search order
         # (already-loaded modules first, then the DLL's own directory and
         # PATH), so keep libneug.dll discoverable there. The cross-platform
-        # ABI-tagged naming is preserved so Python/Node
+        # versioned directory is shared so Python/Node
         # bindings can locate extensions uniformly.
         set_target_properties(${target_name}
                 PROPERTIES
@@ -55,8 +55,8 @@ function(set_extension_properties target_name output_name extension_name)
     # macOS dyld uses @loader_path, Linux uses $ORIGIN. Multiple paths: semicolon-separated.
     if(APPLE)
         set(_ext_rpath 
-            "@loader_path/../../neug/.dylibs"
-            "@loader_path/../.."
+            "@loader_path/../../../neug/.dylibs"
+            "@loader_path/../../.."
             "@loader_path")
         # Keep the build-time dependency discoverable by delocate. During wheel
         # repair delocate copies mimalloc into neug/.dylibs, rewrites the load
@@ -65,7 +65,7 @@ function(set_extension_properties target_name output_name extension_name)
             list(APPEND _ext_rpath "$<TARGET_FILE_DIR:mimalloc>")
         endif()
     else()
-        set(_ext_rpath "$ORIGIN/../..")
+        set(_ext_rpath "$ORIGIN/../../..")
     endif()
     set_target_properties(${target_name}
             PROPERTIES

@@ -95,13 +95,13 @@ def validate_packages(
                     "NOTICE.txt",
                 }
                 required.update(package.LIBRARIES[PLATFORMS[platform]])
-                # Older SDK manifests predate ABI-tagged native extensions.
-                abi = metadata.get("extension_abi")
-                tag = f"-abi{abi}" if abi is not None else ""
-                required.update(
-                    f"{runtime}/extension/{extension}/lib{extension}{tag}.neug_extension"
+                extension_dir = f"{runtime}/extension/v{metadata['version']}"
+                libraries = {
+                    f"{extension_dir}/{extension}/lib{extension}.neug_extension"
                     for extension in metadata["extensions"]
-                )
+                }
+                if libraries != {f for f in files if f.endswith(".neug_extension")}:
+                    raise RuntimeError(f"Incomplete full C API package: {name}")
                 if not required <= files:
                     raise RuntimeError(f"Incomplete full C API package: {name}")
             elif files != package.payload(PLATFORMS[platform]):

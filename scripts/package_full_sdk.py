@@ -59,7 +59,7 @@ def bundle_linux(runtime, binaries, build_library_dir):
             [
                 "patchelf",
                 "--set-rpath",
-                "$ORIGIN/../..:$ORIGIN/../../neug.libs:$ORIGIN",
+                "$ORIGIN/../../..:$ORIGIN/../../../neug.libs:$ORIGIN",
                 binary,
             ],
             check=True,
@@ -69,8 +69,7 @@ def bundle_linux(runtime, binaries, build_library_dir):
 def package_sdk(source, build, directory, platform, extensions, commit):
     system = PLATFORMS[platform]
     version = (source / "NEUG_VERSION").read_text().strip()
-    extension_abi = int((source / "NEUG_EXTENSION_ABI").read_text().strip())
-    suffix = f"-abi{extension_abi}.neug_extension"
+    suffix = ".neug_extension"
     name, checksum = asset_names(version, [platform], "full")
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temporary:
@@ -98,7 +97,7 @@ def package_sdk(source, build, directory, platform, extensions, commit):
             if not re.fullmatch(r"[a-z][a-z0-9_]*", name_without_prefix):
                 raise ValueError(f"Invalid extension name: {name_without_prefix}")
             filename = f"lib{name_without_prefix}{suffix}"
-            relpath = Path("extension") / name_without_prefix / filename
+            relpath = Path("extension") / f"v{version}" / name_without_prefix / filename
             destination = runtime / relpath
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(build / relpath, destination)
@@ -148,7 +147,6 @@ def package_sdk(source, build, directory, platform, extensions, commit):
             "source_commit": commit,
             "source_has_local_changes": False,
             "extensions": extensions,
-            "extension_abi": extension_abi,
             "files": files,
         }
         (stage / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")

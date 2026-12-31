@@ -66,8 +66,8 @@ std::filesystem::path GetExecutablePath() {
 
 std::string FindBuildRoot() {
   auto dir = GetExecutablePath().parent_path();
-  const std::string target =
-      "extension/pattern_matching/libpattern_matching" NEUG_EXTENSION_SUFFIX;
+  const std::string target = NEUG_EXTENSION_DIR
+      "/pattern_matching/libpattern_matching" NEUG_EXTENSION_SUFFIX;
   for (int i = 0; i < 8; ++i) {
     if (std::filesystem::exists(dir / target))
       return dir.string();

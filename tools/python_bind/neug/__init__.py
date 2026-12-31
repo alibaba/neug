@@ -233,13 +233,13 @@ except ImportError as e:
             f"NeuG is not installed. Install via pip or build from source: {e}"
         ) from e
 
-# Resolve where loaded extensions live (loader appends /extension/<name>/):
+# Resolve where loaded extensions live (loader appends /extension/v<NeuG version>/<name>/):
 #  - dev (root build): _bind_dir is <root_build>/tools/python_bind/, but
-#    extensions are written by cmake to <root_build>/extension/<name>/, so the
+#    extensions are written by cmake to <root_build>/extension/v<NeuG version>/<name>/, so the
 #    extension home is two dirs up from _bind_dir.
 #  - wheel install: _bind_dir is None (neug_py_bind*.so sits at site-packages
 #    root, not in the neug/ package). CI copies extensions to
-#    <site-packages>/extension/<name>/, matching parent-of-__init__.
+#    <site-packages>/extension/v<NeuG version>/<name>/, matching parent-of-__init__.
 #  - legacy lib.<plat>-* fallback: extensions used to be colocated with the .so.
 #  - caller override: if NEUG_EXTENSION_HOME_PYENV is already set, keep it.
 #    This lets release tests force extensions to install next to the pip

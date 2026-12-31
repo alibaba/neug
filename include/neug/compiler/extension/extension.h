@@ -89,7 +89,10 @@ struct NEUG_API ExtensionUtils {
   static constexpr const char* OFFICIAL_EXTENSION_REPO =
       "https://graphscope.oss-cn-beijing.aliyuncs.com/neug/extensions/";
 
-  static constexpr const char* EXTENSION_FILE_REPO_PATH = "v{}/{}/{}/{}";
+  // The previous flat repository also contained untagged libraries. Keep
+  // their URLs distinct even when a development build reuses a release version.
+  static constexpr const char* EXTENSION_FILE_REPO_PATH =
+      "v{}/{}/extension/{}/{}";
 
   static constexpr const char* SHARED_LIB_REPO = "v{}/{}/common/{}";
 
