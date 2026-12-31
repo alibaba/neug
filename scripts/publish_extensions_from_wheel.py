@@ -190,12 +190,13 @@ def publish_from_artifacts(
     ``artifacts_root`` holds one subdirectory per downloaded artifact, named
     ``extension-packages-<platform>-*``. A platform may carry a default and a
     cxx11abi variant; both share the same logical extension directory on OSS and
-    are told apart only by the ``-cxx11abi`` filename suffix. The platform ->
-    oss_platform mapping is taken from the ci-plan matrix rather than parsed out
-    of directory names. With ``skip_upload`` the resolved object keys are printed
-    instead of pushed, so the layout can be verified without OSS credentials.
+    are told apart by the ``-cxx11abi`` tag before the native ABI suffix.
+    The CI matrix supplies the OSS platform and the expected extensions.
+    With ``skip_upload``, validate and print the keys without OSS credentials.
     """
-    published = []
+    # Check the entire release before the first upload. A stale artifact from
+    # one Linux build can leave only the other libstdc++ variant available.
+    batches = []
     for entry in matrix:
         platform = entry["platform"]
         oss_platform = entry["oss_platform"]
@@ -213,6 +214,33 @@ def publish_from_artifacts(
                 variants[abi][extension] = (path, checksum)
         if not any(variants.values()):
             raise RuntimeError(f"No extension artifacts for platform {platform}")
+        if "extensions" in entry:
+            expected = set(parse_extensions(entry["extensions"]))
+            required = (
+                ["default", "cxx11abi"]
+                if platform.startswith("linux-")
+                else ["default"]
+            )
+            for abi in required:
+                missing = expected.difference(variants[abi])
+                if missing:
+                    raise RuntimeError(
+                        f"{platform} {abi} missing {EXTENSION_SUFFIX} artifacts: "
+                        + ", ".join(sorted(missing))
+                    )
+        for files in variants.values():
+            for path, checksum in files.values():
+                if not checksum.is_file():
+                    raise RuntimeError(f"Missing checksum: {checksum}")
+                if (
+                    hashlib.sha256(path.read_bytes()).hexdigest()
+                    != checksum.read_text().strip()
+                ):
+                    raise RuntimeError(f"Checksum mismatch: {path}")
+        batches.append((platform, oss_platform, variants))
+
+    published = []
+    for platform, oss_platform, variants in batches:
         for files in variants.values():
             if not files:
                 continue
