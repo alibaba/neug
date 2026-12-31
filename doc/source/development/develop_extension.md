@@ -60,6 +60,16 @@ At runtime, name-based `LOAD <name>` resolves under `$NEUG_EXTENSION_HOME_PYENV/
 LOAD my_ext;
 ```
 
-Build the extension against the NeuG runtime you load it into.
+Build the extension against the NeuG runtime you load it into. If your extension
+called `ExtensionAPI::getLoadedExtensions()`, switch to
+`ExtensionAPI::getLoadedExtensionsSnapshot()` and rebuild. The new function
+returns a copy of the current database's entries. It uses a distinct symbol so
+an older binary expecting a reference cannot bind to the new implementation.
+
+Register functions and index factories in `Init` for each database. Both
+Cypher `LOAD` and C++ `db.extension_manager().LoadExtension(...)` run the
+initializer in the owning database's scope. If a worker needs to look up a
+function, capture the calling database's metadata and establish an
+`ExtensionScope` on that worker. Join the worker before the database can close.
 
 In [lite builds](dev_guide.md#lite-builds), `INSTALL`, `LOAD`, and `UNINSTALL` return `ERR_NOT_SUPPORTED`.

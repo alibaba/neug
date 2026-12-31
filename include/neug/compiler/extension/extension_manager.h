@@ -32,6 +32,9 @@
 namespace neug {
 
 struct NeugDBConfig;
+namespace main {
+class MetadataManager;
+}
 
 struct ExtensionEntry {
   const char* name;
@@ -44,6 +47,8 @@ class ExtensionManager {
 
  public:
   using InitFunc = void (*)();
+
+  explicit ExtensionManager(main::MetadataManager& owner) : owner_(owner) {}
 
   struct LoadResult {
     std::string canonical_name;
@@ -68,6 +73,8 @@ class ExtensionManager {
 
   static std::string NormalizeExtensionName(std::string name);
 
+  // The database's planner owns the registration target for this manager.
+  main::MetadataManager& owner_;
   mutable std::mutex mutex_;
   std::unordered_map<std::string, LoadedExtension> loaded_extensions_;
 };

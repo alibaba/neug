@@ -132,6 +132,7 @@ static inline int dlclose(void* handle) {
 #include "gds_extension.h"
 #endif
 
+#include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/config.h"
 #include "neug/execution/extension/extension.h"
@@ -752,6 +753,9 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
   std::string userLibPath = userExtDir + "/" + fileName;
   if (std::filesystem::exists(userLibPath)) {
     LOG(INFO) << "[Admin] Loading extension from user install: " << userLibPath;
+    // Direct C++ callers may have no scope or a different database's scope.
+    // Bind before dlopen so library constructors and Init see the same owner.
+    ExtensionScope scope(owner_);
     // Keep extension dependencies in their own scope to avoid symbol
     // conflicts with other loaded libraries.
     // neug symbols are still resolvable because ensureNeugSymbolsGlobal()
@@ -804,6 +808,7 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
 #else
 
 void ExtensionManager::Open(const NeugDBConfig& config) {
+  ExtensionScope scope(owner_);
 #ifdef NEUG_BUILTIN_FTS
   fts_ext::RegisterExtension();
   loaded_extensions_.emplace(fts_ext::kExtensionCatalogName, LoadedExtension{});
