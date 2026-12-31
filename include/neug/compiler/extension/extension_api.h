@@ -28,18 +28,6 @@
 namespace neug {
 namespace extension {
 
-/**
- * @brief Basic information for an extension.
- *
- * ExtensionInfo describes the metadata of an extension.
- * @field name        Unique name of the extension.
- * @field description Brief description of the extension's functionality.
- */
-struct ExtensionInfo {
-  std::string name;
-  std::string description;
-};
-
 class NEUG_API ExtensionAPI {
  public:
   template <typename T>
@@ -87,12 +75,10 @@ class NEUG_API ExtensionAPI {
   }
 
   static void registerExtension(const ExtensionInfo& info);
-  static const std::unordered_map<std::string, ExtensionInfo>&
-  getLoadedExtensions();
-
- private:
-  static std::unordered_map<std::string, ExtensionInfo> loaded_extensions_;
-  static std::mutex extensions_mutex_;
+  // Keep a distinct symbol from the old reference-returning
+  // getLoadedExtensions(). Its calling convention is incompatible.
+  static std::unordered_map<std::string, ExtensionInfo>
+  getLoadedExtensionsSnapshot();
 };
 
 }  // namespace extension

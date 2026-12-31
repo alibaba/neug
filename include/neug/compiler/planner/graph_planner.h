@@ -16,6 +16,7 @@
 #pragma once
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,9 @@
 #include "neug/utils/result.h"
 
 namespace neug {
+namespace main {
+class MetadataManager;
+}  // namespace main
 
 enum class ExplainMode {
   kNone,
@@ -77,7 +81,12 @@ struct QueryAnalysis {
  */
 class IGraphPlanner {
  public:
-  IGraphPlanner() {}
+  IGraphPlanner() = default;
+
+  // Planner stubs used only to compile cache tests have no database.
+  virtual main::MetadataManager& metadata() const {
+    throw std::logic_error("Planner does not own a database registry");
+  }
 
   virtual std::string type() const = 0;
 

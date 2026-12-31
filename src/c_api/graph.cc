@@ -587,6 +587,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
         connection->database->GetPlanner());
     Require(planner != nullptr, "Graph reads require the GOpt planner",
             NEUG_ERROR_NOT_SUPPORTED);
+    ExtensionScope scope(planner->metadata());
     auto subgraph = planner->compileProjectedGraph(
         **entry, schema, tx.statistic(), CheckDirections);
     auto params = execution::parseJsonParameters(

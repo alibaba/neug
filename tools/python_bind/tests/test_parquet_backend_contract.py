@@ -637,6 +637,22 @@ def test_reader_preserves_projection_and_filter_semantics(
     assert rows == expected
 
 
+def test_scalar_predicate_uses_database_scope_in_parallel_scan(connection):
+    path = DATASET_DIR / "tinysnb/parquet/vPerson.parquet"
+
+    def scan(parallel):
+        return list(
+            connection.execute(
+                f"LOAD FROM {cypher_path(path)} (parallel={parallel}) "
+                "WHERE upper(fName) = 'ALICE' RETURN ID, fName ORDER BY ID"
+            )
+        )
+
+    serial = scan("false")
+    assert serial == [[0, "Alice"]]
+    assert scan("true") == serial
+
+
 def test_writer_preserves_options_and_nested_values(connection, tmp_path):
     path = tmp_path / "writer_contract.parquet"
     connection.execute(

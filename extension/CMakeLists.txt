@@ -40,7 +40,7 @@ function(set_extension_properties target_name output_name extension_name)
         # RPATH on Windows; imports resolve via the default DLL search order
         # (already-loaded modules first, then the DLL's own directory and
         # PATH), so keep libneug.dll discoverable there. The cross-platform
-        # "lib<name>.neug_extension" naming is preserved so Python/Node
+        # ABI-tagged naming is preserved so Python/Node
         # bindings can locate extensions uniformly.
         set_target_properties(${target_name}
                 PROPERTIES
@@ -48,7 +48,7 @@ function(set_extension_properties target_name output_name extension_name)
                 ARCHIVE_OUTPUT_DIRECTORY "${extension_dir}"
                 OUTPUT_NAME ${output_name}
                 PREFIX "lib"
-                SUFFIX ".neug_extension"
+                SUFFIX "${NEUG_EXTENSION_SUFFIX}"
         )
         return()
     endif()
@@ -72,7 +72,7 @@ function(set_extension_properties target_name output_name extension_name)
             LIBRARY_OUTPUT_DIRECTORY "${extension_dir}"
             OUTPUT_NAME ${output_name}
             PREFIX "lib"
-            SUFFIX ".neug_extension"
+            SUFFIX "${NEUG_EXTENSION_SUFFIX}"
             BUILD_WITH_INSTALL_RPATH true
             INSTALL_RPATH "${_ext_rpath}"
     )

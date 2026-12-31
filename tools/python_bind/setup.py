@@ -170,16 +170,19 @@ class CMakeBuild(build_ext):
             for n in os.environ.get("CI_INSTALL_EXTENSIONS", "").split(";")
             if n.strip()
         ]
+        if not ext_names:
+            return
         ext_src_root = build_dir / "extension"
+        abi = (Path(repo_root) / "NEUG_EXTENSION_ABI").read_text().strip()
         for name in ext_names:
             src_dir = ext_src_root / name
             if not src_dir.is_dir():
                 continue
             dst_dir = extdir / "extension" / name
             dst_dir.mkdir(parents=True, exist_ok=True)
-            for f in src_dir.glob("*.neug_extension"):
-                if f.is_file():
-                    shutil.copy2(f, dst_dir, follow_symlinks=True)
+            library = src_dir / f"lib{name}-abi{abi}.neug_extension"
+            if library.is_file():
+                shutil.copy2(library, dst_dir, follow_symlinks=True)
             print(f"[CMakeBuild] copied extension/{name}/ -> {dst_dir}")
 
     def _cmake_build_in_root(self, build_dir: Path) -> None:
@@ -368,7 +371,7 @@ class BuildExtFirst(_build_py):
 
 
 class InstallLib(_install_lib):
-    """Ensure extension/* (e.g. extension/json/libjson.neug_extension) is copied.
+    """Copy only extensions compatible with this build.
 
     CMake writes native extensions to build_lib/extension/<name>/.
     Only runs when CI_INSTALL_EXTENSIONS is set (semicolon-separated, e.g. json;parquet).
@@ -403,17 +406,16 @@ class InstallLib(_install_lib):
             print("[InstallLib] Skip (extension source dir missing)")
             sys.stdout.flush()
             return
+        abi = (Path(repo_root) / "NEUG_EXTENSION_ABI").read_text().strip()
         for name in names:
             src = os.path.join(ext_src_base, name)
             if not os.path.isdir(src):
                 continue
             dst = os.path.join(ext_dst_base, name)
             os.makedirs(dst, exist_ok=True)
-            for f in os.listdir(src):
-                s = os.path.join(src, f)
-                d = os.path.join(dst, f)
-                if f.endswith(".neug_extension") and os.path.isfile(s):
-                    shutil.copy2(s, d)
+            library = Path(src) / f"lib{name}-abi{abi}.neug_extension"
+            if library.is_file():
+                shutil.copy2(library, dst)
             print(f"[InstallLib] Copied extension: {name} -> {dst}")
             sys.stdout.flush()
 

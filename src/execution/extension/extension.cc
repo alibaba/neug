@@ -132,6 +132,7 @@ static inline int dlclose(void* handle) {
 #include "gds_extension.h"
 #endif
 
+#include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/config.h"
 #include "neug/execution/extension/extension.h"
@@ -202,6 +203,15 @@ static std::string getExtensionRootDir() {
 
 static std::string getUserExtensionDir(const std::string& extension_name) {
   return getExtensionRootDir() + "/" + extension_name;
+}
+
+// Legacy binaries can register factories in static constructors. Checking a
+// symbol after dlopen would already have run that code in the first database.
+static std::string missingExtensionMessage(const std::string& name) {
+  return "Compatible extension " + ExtensionUtils::getExtensionFileName(name) +
+         " not found. INSTALL " + name +
+         " or rebuild the extension for this NeuG ABI. Do not rename an older "
+         "library.";
 }
 
 // Promote libneug.so to RTLD_GLOBAL so that extensions loaded via dlopen
@@ -622,16 +632,22 @@ Status uninstall_extension(const std::string& extension_name) {
   LOG(INFO) << "[Admin] UNINSTALL extension: " << extension_name;
   std::string extDir = getUserExtensionDir(extension_name);
   std::error_code ec;
-  if (!std::filesystem::exists(extDir)) {
-    return Status(StatusCode::ERR_IO_ERROR,
-                  "Cannot uninstall extension: " + extension_name +
-                      " since it has not been installed.");
-  }
-  if (!std::filesystem::remove_all(extDir, ec)) {
+  const auto library = std::filesystem::path(extDir) /
+                       ExtensionUtils::getExtensionFileName(extension_name);
+  // remove() unlinks a dangling symlink even when its target is gone.
+  const bool removed = std::filesystem::remove(library, ec);
+  if (ec) {
     return Status(StatusCode::ERR_IO_ERROR,
                   "An error occurred while uninstalling extension: " +
                       extension_name + ". Error: " + ec.message());
   }
+  if (!removed) {
+    return Status(StatusCode::ERR_IO_ERROR,
+                  "Cannot uninstall extension: " + extension_name +
+                      " since it has not been installed.");
+  }
+  // Keep files installed for other ABIs in the same extension home.
+  std::filesystem::remove(extDir, ec);
   LOG(INFO) << "[Admin] Extension: " << extension_name
             << " has been uninstalled";
   return Status::OK();
@@ -675,7 +691,7 @@ void ExtensionManager::Open(const NeugDBConfig& config) {
           } else {
             const auto status = std::filesystem::status(library, entry_error);
             if (status.type() == std::filesystem::file_type::not_found) {
-              error = "Extension library file does not exist";
+              error = extension::missingExtensionMessage(name);
             } else if (entry_error) {
               error = entry_error.message();
             } else if (!std::filesystem::is_regular_file(status)) {
@@ -752,6 +768,9 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
   std::string userLibPath = userExtDir + "/" + fileName;
   if (std::filesystem::exists(userLibPath)) {
     LOG(INFO) << "[Admin] Loading extension from user install: " << userLibPath;
+    // Direct C++ callers may have no scope or a different database's scope.
+    // Bind before dlopen so library constructors and Init see the same owner.
+    ExtensionScope scope(owner_);
     // Keep extension dependencies in their own scope to avoid symbol
     // conflicts with other loaded libraries.
     // neug symbols are still resolvable because ensureNeugSymbolsGlobal()
@@ -793,17 +812,15 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
     return LoadResult{canonical_name, true};
   }
 
-  // Not found
-  LOG(ERROR) << "[Admin] Extension " << userLibPath
-             << " not found in user install or wheel package";
   RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
-                      "Extension " + userLibPath +
-                          " not found in user install or wheel package"));
+                      extension::missingExtensionMessage(canonical_name) +
+                          " Searched " + userExtDir));
 }
 
 #else
 
 void ExtensionManager::Open(const NeugDBConfig& config) {
+  ExtensionScope scope(owner_);
 #ifdef NEUG_BUILTIN_FTS
   fts_ext::RegisterExtension();
   loaded_extensions_.emplace(fts_ext::kExtensionCatalogName, LoadedExtension{});

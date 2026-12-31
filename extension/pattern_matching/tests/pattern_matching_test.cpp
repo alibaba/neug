@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <neug/main/neug_db.h>
+#include <neug/version.h>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -66,7 +67,7 @@ std::filesystem::path GetExecutablePath() {
 std::string FindBuildRoot() {
   auto dir = GetExecutablePath().parent_path();
   const std::string target =
-      "extension/pattern_matching/libpattern_matching.neug_extension";
+      "extension/pattern_matching/libpattern_matching" NEUG_EXTENSION_SUFFIX;
   for (int i = 0; i < 8; ++i) {
     if (std::filesystem::exists(dir / target))
       return dir.string();
@@ -173,7 +174,7 @@ class PatternMatchingTest : public ::testing::Test {
   static void SetUpTestSuite() {
     const std::string build_root = FindBuildRoot();
     ASSERT_FALSE(build_root.empty())
-        << "Could not locate libpattern_matching.neug_extension near "
+        << "Could not locate libpattern_matching" NEUG_EXTENSION_SUFFIX " near "
         << GetExecutablePath();
     setenv("NEUG_EXTENSION_HOME_PYENV", build_root.c_str(), 1);
   }

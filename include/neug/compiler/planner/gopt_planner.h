@@ -25,10 +25,7 @@ namespace neug {
  */
 class GOptPlanner : public neug::IGraphPlanner {
  public:
-  GOptPlanner() : IGraphPlanner() {
-    database = std::make_unique<neug::main::MetadataManager>();
-    neug::main::MetadataRegistry::registerMetadata(database.get());
-  }
+  main::MetadataManager& metadata() const override { return *database; }
 
   inline std::string type() const override { return "gopt"; }
 
@@ -43,9 +40,9 @@ class GOptPlanner : public neug::IGraphPlanner {
       const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const;
 
  private:
-  std::unique_ptr<neug::main::MetadataManager> database;
+  std::unique_ptr<main::MetadataManager> database =
+      std::make_unique<main::MetadataManager>();
 
- private:
   // return string pattern of update operators
   const common::case_insensitve_set_t& getUpdateOpTokens() const;
   const common::case_insensitve_set_t& getSchemaOpTokens() const;

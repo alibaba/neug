@@ -36,7 +36,7 @@ if(NOT WIN32)
         LIBRARY_OUTPUT_DIRECTORY "${_extension_output_root}/extension/vec_index"
         OUTPUT_NAME vec_index
         PREFIX "lib"
-        SUFFIX ".neug_extension"
+        SUFFIX "${NEUG_EXTENSION_SUFFIX}"
         BUILD_WITH_INSTALL_RPATH true
         INSTALL_RPATH "${_test_vec_index_rpath}")
 endif()

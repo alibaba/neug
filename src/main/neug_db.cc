@@ -202,7 +202,9 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     neug::execution::PlanParser::get().init();
     // Extensions register functions through the planner metadata registry.
     initPlanner();
-    extension_manager_ = std::make_unique<ExtensionManager>();
+    auto& metadata = planner_->metadata();
+    ExtensionScope scope(metadata);
+    extension_manager_ = std::make_unique<ExtensionManager>(metadata);
     // Register extension modules before openGraphAndIngestWals opens the graph.
     extension_manager_->Open(config_);
     timestamp_t initial_visibility_ts = openGraphAndIngestWals();
@@ -234,8 +236,8 @@ bool NeugDB::Open(const NeugDBConfig& config) {
     initQueryRuntime();
   } catch (...) {
     clearQueryRuntime();
-    planner_.reset();
     extension_manager_.reset();
+    planner_.reset();
     version_manager_.reset();
     checkpoint_coordinator_.reset();
     wal_writers_.reset();
@@ -276,6 +278,7 @@ void NeugDB::Close() {
     // Release every ExecutionSlot before a shutdown checkpoint consumes the
     // live graph. The manager stays reusable only if preparation fails before
     // that destructive phase and the caller retries Close().
+    ExtensionScope scope(planner_->metadata());
     closeAllConnections();
     if (config_.mode == DBMode::READ_WRITE && config_.checkpoint_on_close) {
       VLOG(1) << "Creating checkpoint on close...";
@@ -295,11 +298,11 @@ void NeugDB::Close() {
   clearQueryRuntime();
   checkpoint_coordinator_.reset();
   wal_writers_.reset();
-  planner_.reset();
 
   version_manager_.reset();
   snapshot_store_.reset();
   extension_manager_.reset();
+  planner_.reset();
   allocators_.clear();
   checkpoint_mgr_.Close();
   cleanupTemporaryWorkspace();

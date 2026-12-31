@@ -24,7 +24,6 @@ runs:
   steps:
 
   - name: Stage Native Artifacts
-    if: runner.os == 'Windows'
     shell: bash
     env:
       ARTIFACT_PLATFORM: ${{ inputs.artifact_platform }}
@@ -34,10 +33,15 @@ runs:
       stage_dir="tools/nodejs_bind/build/Release/${ARTIFACT_PLATFORM//-/_}"
       mkdir -p "$stage_dir"
       cp build/tools/nodejs_bind/neug_node_bind.node "$stage_dir/"
-      cp build/tools/nodejs_bind/neug.dll "$stage_dir/"
+      case "$RUNNER_OS" in
+        Windows) cp build/tools/nodejs_bind/neug.dll "$stage_dir/" ;;
+        Linux) cp build/src/libneug.so "$stage_dir/" ;;
+        macOS) cp build/src/libneug.dylib "$stage_dir/" ;;
+      esac
+      suffix="-abi$(cat NEUG_EXTENSION_ABI).neug_extension"
       for extension in ${EXTENSIONS//;/ }; do
         mkdir -p "$stage_dir/extension/$extension"
-        cp "build/extension/$extension/lib$extension.neug_extension" "$stage_dir/extension/$extension/"
+        cp "build/extension/$extension/lib$extension$suffix" "$stage_dir/extension/$extension/"
       done
 
   # Windows does not build bulk_loader; use the same dataset helper as upstream.
@@ -128,9 +132,10 @@ runs:
       if [ -d "$extension_dir" ]; then
         if [[ "$RUNNER_OS" == Linux && -n "$EXTENSIONS" ]]; then
           mkdir -p "$GITHUB_WORKSPACE/npm_extension_packages"
+          suffix="-abi$(cat "$GITHUB_WORKSPACE/NEUG_EXTENSION_ABI").neug_extension"
           for extension in ${EXTENSIONS//;/ }; do
-            source="$extension_dir/$extension/lib$extension.neug_extension"
-            target="$GITHUB_WORKSPACE/npm_extension_packages/lib$extension-cxx11abi.neug_extension"
+            source="$extension_dir/$extension/lib$extension$suffix"
+            target="$GITHUB_WORKSPACE/npm_extension_packages/lib$extension-cxx11abi$suffix"
             cp "$source" "$target"
           done
           python - <<'PYCODE'

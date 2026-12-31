@@ -755,6 +755,4 @@ Status FTSIndex::AppendImpl(index_id_t index_id, const IndexValues& values) {
   }
 }
 
-NEUG_REGISTER_MODULE(FTSIndex);
-
 }  // namespace neug::fts_ext
