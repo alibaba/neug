@@ -83,3 +83,48 @@ function, capture the calling database's metadata and establish an
 `ExtensionScope` on that worker. Join the worker before the database can close.
 
 In [lite builds](dev_guide.md#lite-builds), `INSTALL`, `LOAD`, and `UNINSTALL` return `ERR_NOT_SUPPORTED`.
+
+## Database and compilation lifetimes
+
+Each successful `NeugDB::Open()` creates one `MetadataManager` for the
+database's function, type and rule registries, extension registrations,
+module factories, memory manager and file systems. `PrepareForServing()`
+keeps these registrations. After `Close()`, reopening starts with fresh
+registries and follows `auto_load_extension`. A retained `GetPlanner()`
+handle keeps its original registries alive. It does not pin a graph.
+
+For example, a reader may pin a graph where `person.name` exists before
+another transaction renames it to `username`. When the reader compiles
+`RETURN n.name AS display_name`, its catalog still resolves `name`.
+The alias belongs to that query. The next reader sees `username`.
+Both readers can use the same registered functions.
+
+### Updating C++ integrations
+
+Rebuild C++ applications and native extensions with matching headers and
+libraries. The layouts of `NeugDB`, `MetadataManager` and the planner have
+changed. The C and Rust APIs are unchanged. NeuG selects native extensions
+by the exact NeuG version. When switching between development builds with
+the same version, rebuild the extensions with the core or use separate
+extension homes.
+
+- For a scoped lookup, keep `auto scope = db.extension_manager().EnterScope();`
+  alive for the duration of the lookup. It restores the previous database on
+  exit. This replaces `IGraphPlanner::metadata()`.
+- Obtain `GraphStats` from the pinned transaction with `txn.statistic()`.
+  Construct a new value for each view. The default constructor and
+  `UpdateView()` have been removed. Pass it to `compilePlan(query, stats)`
+  or `compileProjectedGraph(name, stats, validateEdge)`. The latter returns
+  `result<physical::Subgraph>`. Keep the transaction alive through compilation.
+  The schema, projected graph definition, statistics and planning generation
+  all come from that view. For graph reads, `ExecutionSlot` passes a
+  fourth argument that receives the compiler's cacheability decision.
+  Projections that depend on values computed at bind time are recompiled
+  for each read.
+- The planner constructs a `CompilationContext` with a local catalog view.
+  Physical plan conversion reads that view through a `const Catalog&`.
+  Extension code can continue to use `ClientContext::getCatalog()` and
+  `ClientContext::getMemoryManager()`. Both return borrowed pointers.
+  `ClientContext::getGraphStats()` now returns a const reference. Keep these
+  borrows within the compilation. A cached Cypher plan can execute after both
+  contexts have been destroyed.

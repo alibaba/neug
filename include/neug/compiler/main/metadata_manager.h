@@ -22,36 +22,19 @@
 
 #pragma once
 
-#include <yaml-cpp/node/node.h>
-#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
-#include "kuzu_fwd.h"
-#include "neug/compiler/main/option_config.h"
 #include "neug/compiler/storage/buffer_manager/memory_manager.h"
-#include "neug/storages/graph/graph_entry.h"
-#include "neug/storages/graph/graph_stats.h"
 #include "neug/storages/module/module_factory.h"
 #include "neug/utils/api.h"
 #include "neug/utils/io/vfs/file_system.h"
 
 namespace neug {
-namespace common {
-class FileSystem;
-}  // namespace common
-
 namespace catalog {
-class CatalogEntry;
-}
-
-class GraphStats;
-class Schema;
-
-namespace function {
-struct Function;
+class Catalog;
 }
 
 namespace extension {
@@ -59,32 +42,13 @@ struct ExtensionInfo {
   std::string name;
   std::string description;
 };
-struct ExtensionUtils;
 }  // namespace extension
 
-namespace storage {
-class StorageExtension;
-}  // namespace storage
-
 namespace main {
-struct ExtensionOption;
-class DatabaseManager;
-class ClientContext;
 
-/**
- * @brief Database class is the main class of Kuzu. It manages all database
- * components.
- */
+// Registrations and shared services for one open database. Schemas and
+// graph statistics are supplied separately for each compilation.
 class NEUG_API MetadataManager {
-  friend class EmbeddedShell;
-  friend class ClientContext;
-  friend class Connection;
-  friend class StorageDriver;
-  friend class testing::BaseGraphTest;
-  friend class testing::PrivateGraphTest;
-  friend class transaction::TransactionContext;
-  friend struct extension::ExtensionUtils;
-
  public:
   ModuleFactory modules;
   std::mutex extensions_mutex;
@@ -93,30 +57,20 @@ class NEUG_API MetadataManager {
   MetadataManager(const MetadataManager&) = delete;
   MetadataManager& operator=(const MetadataManager&) = delete;
   MetadataManager();
-  /**
-   * @brief Destructs the database object.
-   */
   virtual ~MetadataManager();
 
-  catalog::Catalog* getCatalog() { return catalog.get(); }
+  catalog::Catalog* getCatalog() const { return catalog.get(); }
 
   neug::fsys::FileSystemRegistry* getVFS() const { return vfs.get(); }
 
-  std::unique_ptr<MetadataManager> clone(const Schema* schema,
-                                         const GraphStats& stats) const;
-
-  std::shared_ptr<GraphStats> getGraphStats() const;
+  storage::MemoryManager* getMemoryManager() const {
+    return memoryManager.get();
+  }
 
  private:
-  MetadataManager(std::unique_ptr<catalog::Catalog> catalog,
-                  GraphStats statsManager,
-                  std::shared_ptr<storage::MemoryManager> memoryManager,
-                  std::shared_ptr<neug::fsys::FileSystemRegistry> vfs);
-
   std::unique_ptr<catalog::Catalog> catalog;
-  GraphStats statsManager;
-  std::shared_ptr<storage::MemoryManager> memoryManager;
-  std::shared_ptr<neug::fsys::FileSystemRegistry> vfs;
+  std::unique_ptr<storage::MemoryManager> memoryManager;
+  std::unique_ptr<neug::fsys::FileSystemRegistry> vfs;
 };
 
 }  // namespace main

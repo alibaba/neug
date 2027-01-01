@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
+#include <memory>
+#include <utility>
+
 #include "gopt_test.h"
 #include "neug/compiler/main/option_config.h"
+#include "neug/compiler/planner/operator/logical_get_v.h"
+#include "neug/compiler/planner/operator/scan/logical_scan_node_table.h"
 #include "neug/storages/graph/graph_stats.h"
 
 namespace neug {
@@ -30,7 +35,7 @@ class MetaDataTest : public GOptTest {
                                      const std::string& tableName) {
     auto catalog = ctx->getCatalog();
     auto tableEntry = catalog->getTableCatalogEntry(tableName);
-    return ctx->getGraphStats()->getTableCardinality(tableEntry);
+    return ctx->getGraphStats().getTableCardinality(tableEntry);
   }
 };
 
@@ -66,73 +71,107 @@ TEST_F(MetaDataTest, GCataLog) {
 }
 
 TEST_F(MetaDataTest, GStorageManager) {
-  auto database = std::make_unique<main::MetadataManager>();
-  auto ctx = std::make_unique<main::ClientContext>(database.get());
   auto schemaResult = Schema::LoadFromYamlNode(YAML::Load(schemaData));
   ASSERT_TRUE(schemaResult) << schemaResult.error().ToString();
   auto schema = std::move(schemaResult).value();
-  GraphStats stats;
-  database = database->clone(&schema, stats);
-  ctx = std::make_unique<main::ClientContext>(database.get());
-  auto& catalog = *ctx->getCatalog();
-  auto storageManager = ctx->getGraphStats();
+  main::CompilationContext compilation(*database, GraphStats(schema, ""));
+  main::ClientContext ctx(compilation);
+  auto& catalog = *ctx.getCatalog();
+  const auto& storageManager = ctx.getGraphStats();
   auto entry = catalog.getTableCatalogEntry("KNOWS");
-  ASSERT_EQ(storageManager->getTableCardinality(entry), 1);
+  ASSERT_EQ(storageManager.getTableCardinality(entry), 1);
   auto entry2 = catalog.getTableCatalogEntry("COMMENT");
-  ASSERT_EQ(storageManager->getTableCardinality(entry2), 1);
+  ASSERT_EQ(storageManager.getTableCardinality(entry2), 1);
   auto entry3 = catalog.getTableCatalogEntry("HASCREATOR_COMMENT_PERSON");
-  ASSERT_EQ(storageManager->getTableCardinality(entry3), 1);
+  ASSERT_EQ(storageManager.getTableCardinality(entry3), 1);
 }
 
-// update schema but stats unchanged, check if the stats returned as expected
-// there are 3 ways to update schema:
-// 1. add new node type
-// 2. remove existing node type
-// 3. replace existing node type with a new one, i.e. the same label id but type
-// name is changed. check if the stats returned as expected for all 3 ways
-TEST_F(MetaDataTest, CheckStats) {
-  std::string beforeSchema = getGOptResource("schema/modern_schema.yaml");
-  std::string beforeStats = getGOptResource("stats/modern_stats.json");
-  std::string afterSchema = getGOptResource("schema/modern_schema_v2.yaml");
-  std::string afterStats = getGOptResource("stats/modern_stats_v2.json");
-  auto database = std::make_unique<main::MetadataManager>();
-  auto ctx = std::make_unique<main::ClientContext>(database.get());
-  auto beforeSchemaResult = Schema::LoadFromYamlNode(YAML::Load(beforeSchema));
-  ASSERT_TRUE(beforeSchemaResult) << beforeSchemaResult.error().ToString();
-  auto beforeSchemaObj = std::move(beforeSchemaResult).value();
-  GraphStats beforeGraphStats;
-  database = database->clone(&beforeSchemaObj, beforeGraphStats);
-  ctx = std::make_unique<main::ClientContext>(database.get());
-  ASSERT_EQ(getTableCard(ctx.get(), "person"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "software"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "created"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "knows"), 1);
+TEST_F(MetaDataTest, EdgeTableIdDoesNotTruncateToVertexLabel) {
+  auto schema = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema.yaml")));
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  GraphStats stats(*schema, getGOptResource("stats/modern_stats.json"));
 
-  // check the statistics after schema update
-  auto afterSchemaResult = Schema::LoadFromYamlNode(YAML::Load(afterSchema));
-  ASSERT_TRUE(afterSchemaResult) << afterSchemaResult.error().ToString();
-  auto afterSchemaObj = std::move(afterSchemaResult).value();
-  database = database->clone(&afterSchemaObj, beforeGraphStats);
-  ctx = std::make_unique<main::ClientContext>(database.get());
-  // person is not updated
-  ASSERT_EQ(getTableCard(ctx.get(), "person"), 1);
-  // add a new label 'person_v2'
-  ASSERT_EQ(getTableCard(ctx.get(), "person_v2"), 1);
-  // knows is not updated
-  ASSERT_EQ(getTableCard(ctx.get(), "knows"), 1);
-  // add a new label 'knows_v2', it has two kinds of <src, dst> pairs
-  ASSERT_EQ(getTableCard(ctx.get(), "knows_v2_person_person"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "knows_v2_person_person_v2"), 1);
+  // The created edge (257) and the software vertex (1) share a low byte.
+  EXPECT_EQ(stats.getTable(1), 3u);
+  EXPECT_EQ(stats.getTable(257, SchemaEntryType::REL), 4u);
+  EXPECT_EQ(stats.getTable(257), 4u);
+}
 
-  // check the statistics after schema and stats are updated
-  GraphStats afterGraphStats;
-  database = database->clone(&afterSchemaObj, afterGraphStats);
-  ctx = std::make_unique<main::ClientContext>(database.get());
-  ASSERT_EQ(getTableCard(ctx.get(), "person"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "person_v2"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "knows"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "knows_v2_person_person"), 1);
-  ASSERT_EQ(getTableCard(ctx.get(), "knows_v2_person_person_v2"), 1);
+TEST_F(MetaDataTest, ExtensionAccessorsBorrowTheCompilationServices) {
+  auto schema = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema.yaml")));
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  main::CompilationContext compilation(*database, GraphStats(*schema, ""));
+  main::ClientContext client(compilation);
+  const auto& catalog = std::as_const(compilation).getCatalog();
+  EXPECT_EQ(client.getCatalog(), &catalog);
+  EXPECT_EQ(client.getMemoryManager(), &compilation.getMemoryManager());
+  EXPECT_EQ(client.getMemoryManager(), database->getMemoryManager());
+
+  // Both the extension API and the compiler must resolve the pinned schema.
+  planner::LogicalScanNodeTable scan(nullptr, {0}, {});
+  auto from_extension = scan.getNodeType(client.getCatalog());
+  auto from_compiler = scan.getNodeType(catalog);
+  ASSERT_EQ(from_compiler->nodeTables.size(), 1u);
+  EXPECT_EQ(from_compiler->nodeTables.front(),
+            catalog.getTableCatalogEntry("person"));
+  EXPECT_EQ(from_extension->nodeTables, from_compiler->nodeTables);
+
+  scan.setExtraInfo(std::make_unique<planner::PrimaryKeyScanInfo>(
+      nullptr, ::common::Logical::EQ));
+  const auto key = scan.getPrimaryKey(catalog);
+  const auto extension_key = scan.getPrimaryKey(client.getCatalog());
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(extension_key);
+  EXPECT_EQ(key->key, "id");
+  EXPECT_EQ(extension_key->key, key->key);
+}
+
+TEST(CatalogCompatibilityTest, EmptyScansDoNotRequireACatalog) {
+  planner::LogicalScanNodeTable scan(nullptr, {}, {});
+  planner::LogicalGetV get_v(nullptr, {}, {}, planner::GetVOpt::ITSELF, nullptr,
+                             nullptr, nullptr);
+  EXPECT_TRUE(scan.getNodeType(nullptr)->nodeTables.empty());
+  EXPECT_TRUE(get_v.getNodeType(nullptr)->nodeTables.empty());
+  EXPECT_FALSE(scan.getPrimaryKey(nullptr));
+}
+
+TEST_F(MetaDataTest, CompilationViewsKeepIndependentSchemasAndStatistics) {
+  auto before = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema.yaml")));
+  auto after = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema_v2.yaml")));
+  ASSERT_TRUE(before);
+  ASSERT_TRUE(after);
+  main::CompilationContext first(*database, GraphStats(*before, ""));
+  main::ClientContext a(first);
+  auto* person = a.getCatalog()->getTableCatalogEntry("person");
+  ASSERT_NE(person, nullptr);
+  EXPECT_EQ(getTableCard(&a, "person"), 1);
+  EXPECT_EQ(getTableCard(&a, "software"), 1);
+  EXPECT_EQ(getTableCard(&a, "created"), 1);
+  EXPECT_EQ(getTableCard(&a, "knows"), 1);
+
+  // Vertex and edge entry IDs overlap. Neither a different table nor a
+  // different compilation should inherit the count for person.
+  main::CompilationContext second(
+      *database,
+      GraphStats(
+          *after,
+          R"({"vertex_type_statistics":[{"type_name":"person","count":42}]})"));
+  main::ClientContext b(second);
+  EXPECT_EQ(getTableCard(&b, "person"), 42);
+  EXPECT_EQ(getTableCard(&b, "person_v2"), 1);
+  EXPECT_EQ(getTableCard(&b, "knows"), 1);
+  EXPECT_EQ(getTableCard(&b, "knows_v2_person_person"), 1);
+  EXPECT_EQ(getTableCard(&b, "knows_v2_person_person_v2"), 1);
+  EXPECT_NE(a.getCatalog(), b.getCatalog());
+  EXPECT_NE(a.getCatalog(), database->getCatalog());
+  EXPECT_NE(b.getCatalog(), database->getCatalog());
+  EXPECT_EQ(a.getMemoryManager(), b.getMemoryManager());
+  EXPECT_EQ(a.getCatalog()->getTableCatalogEntry("person"), person);
+  EXPECT_EQ(getTableCard(&a, "person"), 1);
 }
 
 }  // namespace gopt

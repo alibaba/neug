@@ -57,7 +57,7 @@ std::unique_ptr<common::DataType> ProjectJoinConditionOptimizer::getDataType(
   if (op->getOperatorType() == planner::LogicalOperatorType::SCAN_NODE_TABLE) {
     auto scan = op->cast<planner::LogicalScanNodeTable>();
     if (uniqueVarName == scan.getAliasName()) {
-      auto nodeType = scan.getNodeType(ctx->getCatalog());
+      auto nodeType = scan.getNodeType(*ctx->getCatalog());
       auto extraInfo = std::make_shared<common::GNodeTypeInfo>(
           std::vector<std::string>{}, std::vector<common::DataType>{},
           std::move(nodeType));
@@ -69,7 +69,7 @@ std::unique_ptr<common::DataType> ProjectJoinConditionOptimizer::getDataType(
   } else if (op->getOperatorType() == planner::LogicalOperatorType::GET_V) {
     auto& getV = op->cast<planner::LogicalGetV>();
     if (uniqueVarName == getV.getAliasName()) {
-      auto nodeType = getV.getNodeType(ctx->getCatalog());
+      auto nodeType = getV.getNodeType(*ctx->getCatalog());
       auto extraInfo = std::make_shared<common::GNodeTypeInfo>(
           std::vector<std::string>{}, std::vector<common::DataType>{},
           std::move(nodeType));
@@ -158,7 +158,7 @@ void ProjectJoinConditionOptimizer::visitHashJoin(LogicalOperator* op) {
   }
 
   auto hasPkJoin =
-      gopt::GPhysicalAnalyzer::getScanFromPKJoin(ctx->getCatalog(), op);
+      gopt::GPhysicalAnalyzer::getScanFromPKJoin(*ctx->getCatalog(), *op);
   if (hasPkJoin) {
     return;
   }

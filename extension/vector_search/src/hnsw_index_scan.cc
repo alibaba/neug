@@ -35,7 +35,7 @@
 #include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
 #include "neug/compiler/function/built_in_function_utils.h"
 #include "neug/compiler/function/table/bind_data.h"
-#include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/main/client_context.h"
 #include "neug/compiler/planner/operator/logical_hash_join.h"
 #include "neug/compiler/planner/operator/logical_order_by.h"
 #include "neug/compiler/planner/operator/logical_projection.h"
@@ -474,16 +474,8 @@ HNSWIndexScanOptimizer::visitOrderByReplace(
     return op;
   }
 
-  auto* metadata_manager = context_->getMetadataManager();
-  if (metadata_manager == nullptr) {
-    return op;
-  }
-  auto graph_stats = metadata_manager->getGraphStats();
-  if (graph_stats == nullptr) {
-    return op;
-  }
-  auto indexes = graph_stats->GetIndex(property->getSingleTableID(),
-                                       {property->getPropertyName()});
+  auto indexes = context_->getGraphStats().GetIndex(
+      property->getSingleTableID(), {property->getPropertyName()});
   if (!indexes.has_value()) {
     return op;
   }

@@ -12,8 +12,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "neug/common/extension_scope.h"
 #include "neug/common/types/graph_types.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/execution/execute/query_plan.h"
 #include "neug/execution/expression/predicates.h"
 #include "neug/main/execution_slot.h"
@@ -574,7 +574,7 @@ neug_status neug_connection_read_graph(neug_connection* connection,
 
     GraphRead read(*connection);
     auto tx = read.slot().BeginSnapshotReadTransaction();
-    ExtensionScope scope(connection->database->GetPlanner()->metadata());
+    auto scope = connection->database->extension_manager().EnterScope();
     auto plan = read.slot().PrepareGraphRead(tx, name);
     if (!plan)
       CheckStatus(plan.error());

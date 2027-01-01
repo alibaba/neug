@@ -35,6 +35,7 @@
 
 #include "../storage/test_index_common.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/neug_call_function.h"
 #include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/main/metadata_registry.h"
@@ -74,7 +75,7 @@ struct PrepareForServingTestFunctionSet {
 
 template <int Version>
 void RegisterDatabaseProbe(NeugDB& db) {
-  ExtensionScope scope(db.GetPlanner()->metadata());
+  auto scope = db.extension_manager().EnterScope();
   extension::ExtensionAPI::registerExtension(
       {"db_probe", std::to_string(Version)});
   function::function_set overloads;
@@ -131,6 +132,37 @@ TEST(DatabaseExtensions, IdenticalQueriesStayWithTheirDatabase) {
   a->Close();
 }
 
+TEST(DatabaseExtensions, RetainedPlannerKeepsOriginalRegistryAcrossReopen) {
+  NeugDB db;
+  NeugDBConfig config(":memory:", 1);
+  config.auto_load_extension = false;
+  ASSERT_TRUE(db.Open(config));
+  RegisterDatabaseProbe<1>(db);
+  auto retained = db.GetPlanner();
+  db.Close();
+  ASSERT_TRUE(db.Open(config));
+  auto conn = db.Connect();
+  ASSERT_TRUE(
+      conn->Query("CREATE NODE TABLE person(id INT64, PRIMARY KEY(id));"));
+  conn->Close();
+
+  auto scope = db.extension_manager().EnterScope();
+  auto* current = main::MetadataRegistry::getMetadata();
+  EXPECT_EQ(
+      extension::ExtensionAPI::getLoadedExtensionsSnapshot().count("db_probe"),
+      0u);
+  // Both planners see the same live graph. Only the retained one should
+  // resolve the function registered before Close().
+  SnapshotGuard snapshot(db.graph_snapshot_store());
+  GraphStats stats(snapshot.get().view(), snapshot.get().planning_generation());
+  const std::string query = "MATCH (n:person) RETURN db_probe(n.id) AS v;";
+  auto plan = retained->compilePlan(query, stats);
+  ASSERT_TRUE(plan) << plan.error().ToString();
+  EXPECT_EQ(main::MetadataRegistry::getMetadata(), current);
+  EXPECT_FALSE(db.GetPlanner()->compilePlan(query, stats));
+  EXPECT_EQ(main::MetadataRegistry::getMetadata(), current);
+}
+
 TEST(DatabaseExtensions, LoadedExtensionSnapshotSurvivesScopeAndRegistration) {
   using extension::ExtensionAPI;
   auto snapshot = [] {
@@ -148,17 +180,27 @@ TEST(DatabaseExtensions, LoadedExtensionSnapshotSurvivesScopeAndRegistration) {
 }
 
 TEST(DatabaseExtensions, NestedScopesRestoreModuleFactories) {
-  main::MetadataManager outer, inner;
-  ExtensionScope scope(outer);
-  ModuleFactory::instance().Register(
-      "outer_only", [] { return std::make_unique<ExampleIndex>(); });
+  struct OuterIndex : ExampleIndex {};
+  struct InnerIndex : ExampleIndex {};
+  NeugDB outer, inner;
+  ASSERT_TRUE(outer.Open(NeugDBConfig(":memory:", 1)));
+  ASSERT_TRUE(inner.Open(NeugDBConfig(":memory:", 1)));
+  auto scope = outer.extension_manager().EnterScope();
+  auto* original = main::MetadataRegistry::getMetadata();
+  ASSERT_TRUE(ModuleFactory::instance().Register(
+      "same_name", [] { return std::make_unique<OuterIndex>(); }));
   {
-    ExtensionScope nested(inner);
-    EXPECT_EQ(ModuleFactory::instance().Create("outer_only"), nullptr);
-    EXPECT_EQ(main::MetadataRegistry::getMetadata(), &inner);
+    auto nested = inner.extension_manager().EnterScope();
+    EXPECT_EQ(ModuleFactory::instance().Create("same_name"), nullptr);
+    ASSERT_TRUE(ModuleFactory::instance().Register(
+        "same_name", [] { return std::make_unique<InnerIndex>(); }));
+    auto index = ModuleFactory::instance().Create("same_name");
+    EXPECT_NE(dynamic_cast<InnerIndex*>(index.get()), nullptr);
+    EXPECT_NE(main::MetadataRegistry::getMetadata(), original);
   }
-  EXPECT_NE(ModuleFactory::instance().Create("outer_only"), nullptr);
-  EXPECT_EQ(main::MetadataRegistry::getMetadata(), &outer);
+  auto index = ModuleFactory::instance().Create("same_name");
+  EXPECT_NE(dynamic_cast<OuterIndex*>(index.get()), nullptr);
+  EXPECT_EQ(main::MetadataRegistry::getMetadata(), original);
 }
 
 class ConnectionTest : public ::testing::Test {
@@ -2322,14 +2364,22 @@ TEST(ConnectionStandaloneTest, PrepareForServingPreservesLoadedExtensions) {
   db.Open(config);
 
   auto planner = db.GetPlanner();
-  ExtensionScope scope(planner->metadata());
-  extension::ExtensionAPI::registerFunction<PrepareForServingTestFunctionSet>(
-      catalog::CatalogEntryType::TABLE_FUNCTION_ENTRY);
-  ASSERT_TRUE(HasPrepareForServingTestFunction());
+  {
+    auto scope = db.extension_manager().EnterScope();
+    extension::ExtensionAPI::registerFunction<PrepareForServingTestFunctionSet>(
+        catalog::CatalogEntryType::TABLE_FUNCTION_ENTRY);
+    ASSERT_TRUE(HasPrepareForServingTestFunction());
+    ModuleFactory::instance().Register(
+        "serving_probe", [] { return std::make_unique<ExampleIndex>(); });
+  }
 
   db.PrepareForServing();
   EXPECT_EQ(planner, db.GetPlanner());
-  EXPECT_TRUE(HasPrepareForServingTestFunction());
+  {
+    auto scope = db.extension_manager().EnterScope();
+    EXPECT_TRUE(HasPrepareForServingTestFunction());
+    EXPECT_NE(ModuleFactory::instance().Create("serving_probe"), nullptr);
+  }
 
   db.Close();
   std::filesystem::remove_all(db_dir);

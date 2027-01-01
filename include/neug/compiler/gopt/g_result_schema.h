@@ -36,7 +36,7 @@ class GResultSchema {
  public:
   static inline YAML::Node infer(const planner::LogicalPlan& plan,
                                  std::shared_ptr<GAliasManager> manager,
-                                 catalog::Catalog* catalog) {
+                                 const catalog::Catalog& catalog) {
     auto schema = plan.getSchema();
     if (!schema) {
       THROW_EXCEPTION_WITH_FILE_LINE("Cannot infer schema from logical plan");
@@ -66,7 +66,7 @@ class GResultSchema {
   }
 
   static inline YAML::Node convertType(const binder::Expression& expr,
-                                       catalog::Catalog* catalog) {
+                                       const catalog::Catalog& catalog) {
     auto& type = expr.getDataType();
     if (type.id() == common::DataTypeId::kVertex) {
       auto nodeExpr = dynamic_cast<const binder::NodeExpression*>(&expr);

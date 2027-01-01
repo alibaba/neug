@@ -23,34 +23,34 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
-#include <unordered_map>
+#include <utility>
 
 #include "neug/storages/graph/graph_view.h"
 
 namespace neug {
-namespace main {
-class MetadataManager;
-}
-
-namespace catalog {
-class CatalogEntry;
-}
-
 // Compiler inputs derived from one GraphView. planning_generation is copied
 // from the same pinned snapshot as view_, so cache lookup and compilation use
 // a coherent set of planner inputs.
 class GraphStats {
  public:
-  GraphStats() = default;
   GraphStats(const GraphView& view, uint64_t planning_generation)
       : view_(&view), planning_generation_(planning_generation) {}
 
-  void UpdateView(const GraphView& view, uint64_t planning_generation) {
-    view_ = &view;
-    planning_generation_ = planning_generation;
+#ifdef NEUG_BUILD_TEST
+  // Fixtures supply a schema and cardinalities without a live graph.
+  GraphStats(const Schema& schema, const std::string& stats_json);
+#endif
+
+  const Schema& schema() const {
+#ifdef NEUG_BUILD_TEST
+    if (fixture_schema_) {
+      return *fixture_schema_;
+    }
+#endif
+    return view_->schema();
   }
-  const Schema& schema() const { return view_->schema(); }
   uint64_t planning_generation() const { return planning_generation_; }
   result<std::vector<StorageIndex*>> GetIndex(
       label_t label_id, const std::vector<std::string>& property_names) const {
@@ -66,9 +66,6 @@ class GraphStats {
     }
     return view_->GetIndexesContainingProperty(label_id, property_name);
   }
-#ifdef NEUG_BUILD_TEST
-  void LoadFromJson(const Schema& schema, const std::string& stats_json);
-#endif
 
   uint64_t getTable(uint64_t tableID) const;
   uint64_t getTable(uint64_t tableID, SchemaEntryType tableType) const;
@@ -88,7 +85,9 @@ class GraphStats {
   const GraphView* view_ = nullptr;
   uint64_t planning_generation_{0};
 #ifdef NEUG_BUILD_TEST
-  std::unordered_map<uint64_t, uint64_t> table_cardinalities_;
+  const Schema* fixture_schema_ = nullptr;
+  // Vertex label 0 and edge triplet (0, 0, 0) can share an entry ID.
+  std::map<std::pair<SchemaEntryType, uint64_t>, uint64_t> table_cardinalities_;
 #endif
 };
 

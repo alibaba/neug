@@ -37,7 +37,6 @@
 #include "neug/common/extension_scope.h"
 #include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/main/metadata_registry.h"
-#include "neug/compiler/planner/graph_planner.h"
 #include "neug/execution/expression/accessors/const_accessor.h"
 #include "neug/main/connection.h"
 #include "neug/main/neug_db.h"
@@ -204,13 +203,9 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
   ASSERT_TRUE(other.Open(NeugDBConfig(":memory:", 1)));
 
   // Exercise both an unscoped C++ caller and a caller in another database.
-  for (bool nested : {false, true}) {
+  auto load = [&] {
     NeugDB owner;
     ASSERT_TRUE(owner.Open(NeugDBConfig(":memory:", 1)));
-    std::optional<ExtensionScope> outer;
-    if (nested) {
-      outer.emplace(other.GetPlanner()->metadata());
-    }
     auto* previous = ExtensionScope::current();
     auto loaded = owner.extension_manager().LoadExtension("fts");
     ASSERT_TRUE(loaded) << loaded.error().ToString();
@@ -218,15 +213,17 @@ TEST(FTSExtensionTest, DirectLoadRegistersOnlyInTheOwningDatabase) {
     EXPECT_EQ(ExtensionScope::current(), previous);
     EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
     {
-      ExtensionScope scope(owner.GetPlanner()->metadata());
+      auto scope = owner.extension_manager().EnterScope();
       EXPECT_TRUE(main::MetadataRegistry::getCatalog()->containsFunction(
           "BM25", false));
       EXPECT_NE(ModuleFactory::instance().Create(FTSIndex::type_name()),
                 nullptr);
     }
-  }
+  };
 
-  ExtensionScope scope(other.GetPlanner()->metadata());
+  load();
+  auto scope = other.extension_manager().EnterScope();
+  load();
   EXPECT_FALSE(other.extension_manager().IsLoaded("fts"));
   EXPECT_FALSE(
       main::MetadataRegistry::getCatalog()->containsFunction("BM25", false));

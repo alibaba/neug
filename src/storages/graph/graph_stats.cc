@@ -17,6 +17,8 @@
 
 #include <rapidjson/document.h>
 
+#include <limits>
+
 #include "neug/storages/graph/schema.h"
 #include "neug/utils/exception/exception.h"
 
@@ -26,12 +28,17 @@ namespace {
 uint64_t atLeastOne(uint64_t cardinality) {
   return cardinality == 0 ? 1 : cardinality;
 }
+
+bool isVertexTable(const Schema& schema, uint64_t tableID) {
+  // An edge triplet ID can have a valid vertex label in its low byte.
+  return tableID <= std::numeric_limits<label_t>::max() &&
+         schema.is_vertex_label_valid(static_cast<label_t>(tableID));
+}
 }  // namespace
 
 #ifdef NEUG_BUILD_TEST
-void GraphStats::LoadFromJson(const Schema& schema,
-                              const std::string& stats_json) {
-  table_cardinalities_.clear();
+GraphStats::GraphStats(const Schema& schema, const std::string& stats_json)
+    : fixture_schema_(&schema) {
   if (stats_json.empty()) {
     return;
   }
@@ -56,7 +63,8 @@ void GraphStats::LoadFromJson(const Schema& schema,
             schema.get_vertex_label_id(vertex_stat["type_name"].GetString());
         auto vertex_schema = schema.get_vertex_schema(label_id);
         if (vertex_schema) {
-          table_cardinalities_[vertex_schema->get_entry_id()] =
+          table_cardinalities_[{SchemaEntryType::NODE,
+                                vertex_schema->get_entry_id()}] =
               vertex_stat["count"].GetUint64();
         }
       } catch (const std::exception&) { continue; }
@@ -94,7 +102,8 @@ void GraphStats::LoadFromJson(const Schema& schema,
           auto edge_schema =
               schema.get_edge_schema(src_label, dst_label, edge_label);
           if (edge_schema) {
-            table_cardinalities_[edge_schema->get_entry_id()] =
+            table_cardinalities_[{SchemaEntryType::REL,
+                                  edge_schema->get_entry_id()}] =
                 pair_stat["count"].GetUint64();
           }
         } catch (const std::exception&) { continue; }
@@ -105,16 +114,7 @@ void GraphStats::LoadFromJson(const Schema& schema,
 #endif
 
 uint64_t GraphStats::getTable(uint64_t tableID) const {
-#ifdef NEUG_BUILD_TEST
-  if (auto it = table_cardinalities_.find(tableID);
-      it != table_cardinalities_.end()) {
-    return atLeastOne(it->second);
-  }
-#endif
-  if (view_ == nullptr) {
-    return 1;
-  }
-  if (view_->schema().is_vertex_label_valid(tableID)) {
+  if (isVertexTable(schema(), tableID)) {
     return getTable(tableID, SchemaEntryType::NODE);
   }
   return getTable(tableID, SchemaEntryType::REL);
@@ -123,19 +123,16 @@ uint64_t GraphStats::getTable(uint64_t tableID) const {
 uint64_t GraphStats::getTable(uint64_t tableID,
                               SchemaEntryType tableType) const {
 #ifdef NEUG_BUILD_TEST
-  if (auto it = table_cardinalities_.find(tableID);
-      it != table_cardinalities_.end()) {
-    return atLeastOne(it->second);
+  if (fixture_schema_) {
+    auto it = table_cardinalities_.find({tableType, tableID});
+    return it == table_cardinalities_.end() ? 1 : atLeastOne(it->second);
   }
 #endif
-  if (view_ == nullptr) {
-    return 1;
-  }
   if (tableType == SchemaEntryType::NODE) {
-    if (!view_->schema().is_vertex_label_valid(tableID)) {
+    if (!isVertexTable(view_->schema(), tableID)) {
       return 1;
     }
-    return atLeastOne(view_->VertexNum(tableID));
+    return atLeastOne(view_->VertexNum(static_cast<label_t>(tableID)));
   }
 
   for (auto edge_label : view_->schema().get_edge_label_ids()) {
@@ -161,14 +158,10 @@ uint64_t GraphStats::getTable(SchemaEntry* tableEntry) const {
     return 1;
   }
 #ifdef NEUG_BUILD_TEST
-  if (auto it = table_cardinalities_.find(tableEntry->get_entry_id());
-      it != table_cardinalities_.end()) {
-    return atLeastOne(it->second);
+  if (fixture_schema_) {
+    return getTable(tableEntry->get_entry_id(), tableEntry->get_entry_type());
   }
 #endif
-  if (view_ == nullptr) {
-    return 1;
-  }
   if (tableEntry->get_entry_type() == SchemaEntryType::NODE) {
     return getTable(tableEntry->get_entry_id(), SchemaEntryType::NODE);
   }

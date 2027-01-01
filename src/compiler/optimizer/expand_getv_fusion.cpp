@@ -121,7 +121,7 @@ bool ExpandGetVFusion::hasGetVFiltering(
   auto expandOp = expand->constPtrCast<planner::LogicalExtend>();
   if (getVOp->getPredicates() != nullptr)
     return true;
-  auto getVType = getVOp->getNodeType(catalog);
+  auto getVType = getVOp->getNodeType(*catalog);
   auto expandType = expandOp->getRelType();
   gopt::GNodeType sourceType(*expandOp->getBoundNode());
   return hasLabelFiltering(*getVType, *expandType, sourceType,

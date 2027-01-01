@@ -20,6 +20,7 @@ limitations under the License.
 
 #include <yaml-cpp/node/emit.h>
 
+#include "neug/common/extension_scope.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/function/gds/gds_graph.h"
@@ -27,25 +28,41 @@ limitations under the License.
 #include "neug/compiler/gopt/g_expr_converter.h"
 #include "neug/compiler/gopt/g_physical_convertor.h"
 #include "neug/compiler/gopt/g_result_schema.h"
+#include "neug/compiler/main/client_context.h"
+#include "neug/compiler/main/compilation_context.h"
 #include "neug/utils/exception/exception.h"
 
 namespace neug {
 
-physical::Subgraph GOptPlanner::compileProjectedGraph(
-    const ProjectedGraphEntry& entry, const Schema& schema,
-    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&)) const {
-  bool cacheable;
-  return compileProjectedGraph(entry, schema, stats, validateEdge, cacheable);
+GOptPlanner::GOptPlanner()
+    : GOptPlanner(std::make_shared<main::MetadataManager>()) {}
+
+GOptPlanner::GOptPlanner(std::shared_ptr<main::MetadataManager> metadata)
+    : metadata_(std::move(metadata)) {
+  if (!metadata_) {
+    THROW_INVALID_ARGUMENT_EXCEPTION("GOptPlanner requires database metadata");
+  }
 }
 
-physical::Subgraph GOptPlanner::compileProjectedGraph(
-    const ProjectedGraphEntry& entry, const Schema& schema,
-    const GraphStats& stats, void (*validateEdge)(const EdgeSchema&),
-    bool& cacheable) const {
-  ExtensionScope scope(metadata());
-  auto query_database = database->clone(&schema, stats);
-  main::ClientContext context(query_database.get());
-  auto bound = graph::GDSFunction::bindGraphEntry(context, entry, validateEdge);
+result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
+    const std::string& name, const GraphStats& stats,
+    void (*validateEdge)(const EdgeSchema&)) const {
+  bool cacheable;
+  return compileProjectedGraph(name, stats, validateEdge, cacheable);
+}
+
+result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
+    const std::string& name, const GraphStats& stats,
+    void (*validateEdge)(const EdgeSchema&), bool& cacheable) const {
+  auto entry = stats.schema().GetGraphEntry(name);
+  if (!entry) {
+    RETURN_ERROR(entry.error());
+  }
+  ExtensionScope scope(*metadata_);
+  main::CompilationContext compilation(*metadata_, stats);
+  main::ClientContext context(compilation);
+  auto bound =
+      graph::GDSFunction::bindGraphEntry(context, **entry, validateEdge);
   gopt::GExprConverter converter(std::make_shared<gopt::GAliasManager>());
   physical::Subgraph subgraph;
   converter.convertSubgraph(bound, subgraph);
@@ -54,22 +71,11 @@ physical::Subgraph GOptPlanner::compileProjectedGraph(
 }
 
 result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
-    const std::string& query, const Schema* schema, const GraphStats& stats) {
+    const std::string& query, const GraphStats& stats) {
   VLOG(1) << "[GOptPlanner] compilePlan called with query: " << query;
-  // read access to the planner
-
-  if (schema == nullptr) {
-    RETURN_ERROR(Status(StatusCode::ERR_INVALID_SCHEMA, "Schema is null"));
-  }
-
-  ExtensionScope scope(metadata());
-  auto queryDatabase = database->clone(schema, stats);
-  main::ClientContext queryContext(queryDatabase.get());
-
-  if (queryDatabase->getCatalog() == nullptr) {
-    RETURN_ERROR(
-        Status(StatusCode::ERR_INVALID_SCHEMA, "Catalog is not initialized"));
-  }
+  ExtensionScope scope(*metadata_);
+  main::CompilationContext compilation(*metadata_, stats);
+  main::ClientContext queryContext(compilation);
 
   try {
     // Prepare and compile query
@@ -87,14 +93,15 @@ result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
 
     auto aliasManager =
         std::make_shared<neug::gopt::GAliasManager>(*statement->logicalPlan);
-    neug::gopt::GPhysicalConvertor converter(aliasManager, queryDatabase.get());
+    const auto& catalog = compilation.getCatalog();
+    neug::gopt::GPhysicalConvertor converter(aliasManager, catalog);
     auto physicalPlan = converter.convert(*statement->logicalPlan, false);
 
     VLOG(10) << "got plan: " << physicalPlan->DebugString();
 
     // set result schema
-    auto resultYaml = gopt::GResultSchema::infer(
-        *statement->logicalPlan, aliasManager, queryDatabase->getCatalog());
+    auto resultYaml = gopt::GResultSchema::infer(*statement->logicalPlan,
+                                                 aliasManager, catalog);
     return std::make_pair(std::move(*physicalPlan), YAML::Dump(resultYaml));
   } catch (const neug::exception::InvalidArgumentException& e) {
     // return Status(StatusCode::ERR_INVALID_ARGUMENT, e.what());

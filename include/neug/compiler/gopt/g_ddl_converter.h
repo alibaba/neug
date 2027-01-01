@@ -47,7 +47,7 @@ struct EdgeLabel {
 class GDDLConverter {
  public:
   explicit GDDLConverter(std::shared_ptr<GAliasManager> aliasManager,
-                         neug::catalog::Catalog* catalog)
+                         const catalog::Catalog& catalog)
       : catalog{catalog}, exprConverter(aliasManager) {}
 
   virtual ~GDDLConverter() = default;
@@ -71,13 +71,7 @@ class GDDLConverter {
                         ::physical::PhysicalPlan* plan);
 
  private:
-  neug::catalog::Catalog* catalog;
-
-  void checkCatalogInitialized() const {
-    if (!catalog) {
-      THROW_RUNTIME_ERROR("Catalog is not initialized.");
-    }
-  }
+  const catalog::Catalog& catalog;
 
   // Convert to specific DDL operations
   std::unique_ptr<::physical::PhysicalOpr> convertToCreateVertexSchema(

@@ -5,6 +5,7 @@
 #include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/gopt/g_graph_type.h"
 #include "neug/storages/graph/schema.h"
+#include "neug/utils/exception/exception.h"
 
 namespace neug {
 namespace planner {
@@ -82,10 +83,21 @@ gopt::GAliasName LogicalScanNodeTable::getGAliasName() const {
 
 std::unique_ptr<gopt::GNodeType> LogicalScanNodeTable::getNodeType(
     catalog::Catalog* catalog) const {
+  if (!catalog) {
+    if (nodeTableIDs.empty()) {
+      return std::make_unique<gopt::GNodeType>();
+    }
+    THROW_INVALID_ARGUMENT_EXCEPTION("getNodeType requires a catalog");
+  }
+  return getNodeType(*catalog);
+}
+
+std::unique_ptr<gopt::GNodeType> LogicalScanNodeTable::getNodeType(
+    const catalog::Catalog& catalog) const {
   // get node table from catalog by table ids
   std::vector<const VertexSchema*> nodeTables;
   for (auto tableId : getTableIDs()) {
-    auto tableEntry = catalog->getTableCatalogEntry(tableId);
+    auto tableEntry = catalog.getTableCatalogEntry(tableId);
     auto nodeTableEntry = dynamic_cast<const VertexSchema*>(tableEntry);
     if (!nodeTableEntry) {
       THROW_EXCEPTION_WITH_FILE_LINE("Table with ID " +
@@ -99,13 +111,24 @@ std::unique_ptr<gopt::GNodeType> LogicalScanNodeTable::getNodeType(
 
 std::optional<PrimaryKey> LogicalScanNodeTable::getPrimaryKey(
     catalog::Catalog* catalog) const {
+  if (!catalog) {
+    if (!getPrimaryKeyScanInfo()) {
+      return std::nullopt;
+    }
+    THROW_INVALID_ARGUMENT_EXCEPTION("getPrimaryKey requires a catalog");
+  }
+  return getPrimaryKey(*catalog);
+}
+
+std::optional<PrimaryKey> LogicalScanNodeTable::getPrimaryKey(
+    const catalog::Catalog& catalog) const {
   if (auto pkExtraInfo = getPrimaryKeyScanInfo()) {
     auto tableIds = getTableIDs();
     if (tableIds.empty()) {
       THROW_EXCEPTION_WITH_FILE_LINE(
           "No table IDs found for primary key scan.");
     }
-    auto tableEntry = catalog->getTableCatalogEntry(tableIds.at(0));
+    auto tableEntry = catalog.getTableCatalogEntry(tableIds.at(0));
     auto nodeTableEntry = dynamic_cast<const VertexSchema*>(tableEntry);
     if (!nodeTableEntry) {
       THROW_EXCEPTION_WITH_FILE_LINE(

@@ -23,55 +23,14 @@
 #include "neug/compiler/main/metadata_manager.h"
 
 #include "neug/compiler/gopt/g_catalog.h"
-#include "neug/compiler/main/client_context.h"
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
+namespace neug::main {
 
-#include "neug/storages/graph/graph_stats.h"
-
-using namespace neug::catalog;
-using namespace neug::common;
-using namespace neug::storage;
-using namespace neug::transaction;
-
-namespace neug {
-namespace main {
-
-MetadataManager::MetadataManager() {
-  this->vfs = std::make_shared<neug::fsys::FileSystemRegistry>();
-  this->memoryManager = std::make_shared<neug::storage::MemoryManager>();
-  // the catalog is initialized only once and is empty before data loading
-  this->catalog = std::make_unique<neug::catalog::GCatalog>();
-  this->statsManager = neug::GraphStats();
-}
+MetadataManager::MetadataManager()
+    : catalog(std::make_unique<catalog::GCatalog>()),
+      memoryManager(std::make_unique<storage::MemoryManager>()),
+      vfs(std::make_unique<fsys::FileSystemRegistry>()) {}
 
 MetadataManager::~MetadataManager() = default;
 
-MetadataManager::MetadataManager(
-    std::unique_ptr<catalog::Catalog> catalog, GraphStats statsManager,
-    std::shared_ptr<storage::MemoryManager> memoryManager,
-    std::shared_ptr<neug::fsys::FileSystemRegistry> vfs)
-    : catalog{std::move(catalog)},
-      statsManager{std::move(statsManager)},
-      memoryManager{std::move(memoryManager)},
-      vfs{std::move(vfs)} {}
-
-std::unique_ptr<MetadataManager> MetadataManager::clone(
-    const Schema* schema, const GraphStats& stats) const {
-  if (!catalog) {
-    THROW_CATALOG_EXCEPTION("Catalog is not set");
-  }
-  return std::unique_ptr<MetadataManager>(
-      new MetadataManager(catalog->clone(schema), stats, memoryManager, vfs));
-}
-
-std::shared_ptr<GraphStats> MetadataManager::getGraphStats() const {
-  return std::make_shared<GraphStats>(statsManager);
-}
-
-}  // namespace main
-}  // namespace neug
+}  // namespace neug::main

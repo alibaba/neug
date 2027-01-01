@@ -23,7 +23,8 @@ class MetadataManager;
 }
 
 // Legacy extension entry points take no database argument. Restore the
-// caller's registries after nested work. The planner owns both registries.
+// caller's registries after nested work. Both registries belong to the open
+// database.
 class NEUG_API ExtensionScope final {
  public:
   explicit ExtensionScope(main::MetadataManager& owner);

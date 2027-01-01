@@ -30,8 +30,8 @@ namespace gopt {
 class GPhysicalConvertor {
  public:
   GPhysicalConvertor(std::shared_ptr<GAliasManager> aliasManager,
-                     main::MetadataManager* metadataManager)
-      : aliasManager{aliasManager}, metadataManager{metadataManager} {}
+                     const catalog::Catalog& catalog)
+      : aliasManager{aliasManager}, catalog{catalog} {}
 
   std::unique_ptr<::physical::PhysicalPlan> createEmptyPlan() {
     auto physicalPlan = std::make_unique<::physical::PhysicalPlan>();
@@ -42,7 +42,7 @@ class GPhysicalConvertor {
 
   std::unique_ptr<::physical::PhysicalPlan> convert(
       const planner::LogicalPlan& plan, bool skipSink = false) {
-    GPhysicalAnalyzer analyzer(metadataManager);
+    GPhysicalAnalyzer analyzer(catalog);
     auto flagPB = convertExecutionFlag(analyzer.analyze(plan));
     skipSink |= updateClause(plan.getLastOperator());
     skipSink |= ddlClause(plan.getLastOperator());
@@ -87,14 +87,13 @@ class GPhysicalConvertor {
  private:
   std::unique_ptr<::physical::PhysicalPlan> convertQuery(
       const planner::LogicalPlan& plan, bool skipSink) {
-    auto converter =
-        std::make_unique<GQueryConvertor>(aliasManager, metadataManager);
+    auto converter = std::make_unique<GQueryConvertor>(aliasManager, catalog);
     return converter->convert(plan, skipSink);
   }
 
  private:
   std::shared_ptr<GAliasManager> aliasManager;
-  main::MetadataManager* metadataManager;
+  const catalog::Catalog& catalog;
 };
 
 }  // namespace gopt

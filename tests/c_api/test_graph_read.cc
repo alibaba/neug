@@ -9,6 +9,7 @@
 #include "neug/common/extension_scope.h"
 #include "neug/compiler/binder/expression/literal_expression.h"
 #include "neug/compiler/extension/extension_api.h"
+#include "neug/compiler/extension/extension_manager.h"
 #include "neug/compiler/function/neug_scalar_function.h"
 #include "neug/compiler/function/rewrite_function.h"
 #include "neug/compiler/function/scalar_function.h"
@@ -231,11 +232,14 @@ TEST_F(CApiTest, GraphReadAndCypherShareBothCachesWithoutNameCollisions) {
         EXPECT_EQ(&scope->metadata, data);
       return NEUG_OK;
     };
-    auto* owner = &db->impl->GetPlanner()->metadata();
+    // Let the probe scope expire so the callback must establish its own.
+    auto* previous = neug::ExtensionScope::current();
+    auto* owner = &db->impl->extension_manager().EnterScope().metadata;
     auto status = neug_connection_read_graph(conn, S("RETURN 1"), {}, {},
                                              check_scope, owner, &error);
     neug::SetQueryCacheMissHookForTest({});
     C_OK(status);
+    EXPECT_EQ(neug::ExtensionScope::current(), previous);
     EXPECT_EQ(missed, expect_miss);
   };
   ASSERT_NO_FATAL_FAILURE(read(connection, true));
@@ -268,7 +272,7 @@ struct GraphReadFlag {
 TEST_F(CApiTest, GraphReadReevaluatesFoldedFunctionsOnEveryRead) {
   Contacts();
   {
-    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    auto scope = db->impl->extension_manager().EnterScope();
     neug::extension::ExtensionAPI::registerFunction<GraphReadFlag>(
         neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
   }
@@ -337,7 +341,7 @@ void ExpectGraphHasNodes(neug_connection* connection, const char* projection,
 TEST_F(CApiTest, GraphReadRebindsExtensionRewritesOnEveryRead) {
   Contacts();
   {
-    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    auto scope = db->impl->extension_manager().EnterScope();
     neug::extension::ExtensionAPI::registerFunction<GraphReadRewriteFlag>(
         neug::catalog::CatalogEntryType::REWRITE_FUNCTION_ENTRY);
   }
@@ -375,7 +379,7 @@ struct GraphReadTypeProbe {
 TEST_F(CApiTest, GraphReadRebindsCustomScalarArgumentTypesOnEveryRead) {
   Contacts();
   {
-    neug::ExtensionScope scope(db->impl->GetPlanner()->metadata());
+    auto scope = db->impl->extension_manager().EnterScope();
     neug::extension::ExtensionAPI::registerFunction<GraphReadTypeProbe>(
         neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
   }

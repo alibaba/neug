@@ -38,7 +38,7 @@
 #include "neug/compiler/function/list/vector_list_functions.h"
 #include "neug/compiler/function/table/bind_data.h"
 #include "neug/compiler/gopt/g_graph_type.h"
-#include "neug/compiler/main/metadata_manager.h"
+#include "neug/compiler/main/client_context.h"
 #include "neug/compiler/planner/operator/logical_limit.h"
 #include "neug/compiler/planner/operator/logical_order_by.h"
 #include "neug/compiler/planner/operator/logical_projection.h"
@@ -629,15 +629,7 @@ void FTSIndexScanOptimizer::RewriteProjection(
     }
   }
 
-  auto* metadata_manager = context_->getMetadataManager();
-  if (!metadata_manager) {
-    return;
-  }
-  auto graph_stats = metadata_manager->getGraphStats();
-  if (!graph_stats) {
-    return;
-  }
-  auto indexes = graph_stats->GetIndexesContainingProperty(
+  auto indexes = context_->getGraphStats().GetIndexesContainingProperty(
       property->getSingleTableID(), arguments.property_names.front());
   if (!indexes.has_value()) {
     THROW_RUNTIME_ERROR("FTS index not found for the requested label/property");

@@ -499,13 +499,10 @@ static bool tryRewritePropertyIndex(main::ClientContext& context,
                                     const PredicateSet& predicates,
                                     LogicalScanNodeTable& scan) {
   const auto tableIDs = scan.getTableIDs();
-  if (tableIDs.size() != 1 || !context.getMetadataManager()) {
+  if (tableIDs.size() != 1) {
     return false;
   }
-  const auto stats = context.getGraphStats();
-  if (!stats) {
-    return false;
-  }
+  const auto& stats = context.getGraphStats();
   // Split conjunctions only for index selection at the scan. Predicates above
   // projections may refer to a materialized AND expression through its alias.
   PredicateSet scanPredicates;
@@ -516,12 +513,12 @@ static bool tryRewritePropertyIndex(main::ClientContext& context,
     }
   }
   const auto tableID = tableIDs.front();
-  return tryRewriteEqual(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteIn(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteRangeCompare(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteStartsWith(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteEndsWith(*stats, tableID, scanPredicates, scan) ||
-         tryRewriteContains(*stats, tableID, scanPredicates, scan);
+  return tryRewriteEqual(stats, tableID, scanPredicates, scan) ||
+         tryRewriteIn(stats, tableID, scanPredicates, scan) ||
+         tryRewriteRangeCompare(stats, tableID, scanPredicates, scan) ||
+         tryRewriteStartsWith(stats, tableID, scanPredicates, scan) ||
+         tryRewriteEndsWith(stats, tableID, scanPredicates, scan) ||
+         tryRewriteContains(stats, tableID, scanPredicates, scan);
 }
 
 std::shared_ptr<LogicalOperator>

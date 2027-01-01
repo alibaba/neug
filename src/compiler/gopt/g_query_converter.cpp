@@ -34,6 +34,7 @@
 #include <memory>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "neug/compiler/binder/copy/bound_copy_from.h"
 #include "neug/compiler/binder/expression/expression.h"
@@ -91,14 +92,26 @@
 namespace neug {
 namespace gopt {
 
+namespace {
+const catalog::Catalog& requireCatalog(const catalog::Catalog* catalog) {
+  if (!catalog) {
+    THROW_INVALID_ARGUMENT_EXCEPTION("GQueryConvertor requires a catalog");
+  }
+  return *catalog;
+}
+}  // namespace
+
 GQueryConvertor::GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
-                                 main::MetadataManager* metadataManager)
-    : ddlConverter(aliasManager, metadataManager->getCatalog()),
-      aliasManager(aliasManager),
-      catalog(metadataManager->getCatalog()),
-      metadataManager(metadataManager),
+                                 catalog::Catalog* catalog)
+    : GQueryConvertor(std::move(aliasManager), requireCatalog(catalog)) {}
+
+GQueryConvertor::GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
+                                 const catalog::Catalog& catalog)
+    : aliasManager(aliasManager),
       exprConvertor(std::make_unique<GExprConverter>(aliasManager)),
-      typeConverter(std::make_unique<GPhysicalTypeConverter>()) {}
+      typeConverter(std::make_unique<GPhysicalTypeConverter>()),
+      catalog(catalog),
+      ddlConverter(aliasManager, catalog) {}
 
 std::unique_ptr<::physical::PhysicalPlan> GQueryConvertor::convert(
     const planner::LogicalPlan& plan, bool skipSink) {
@@ -2122,7 +2135,7 @@ SchemaEntryType GQueryConvertor::getTableType(
 void GQueryConvertor::convertCrossProduct(
     const planner::LogicalCrossProduct& cross, ::physical::PhysicalPlan* plan) {
   auto joinPB = std::make_unique<::physical::Join>();
-  GPhysicalConvertor convertor(aliasManager, metadataManager);
+  GPhysicalConvertor convertor(aliasManager, catalog);
   // convert left plan
   planner::LogicalPlan leftPlan;
   leftPlan.setLastOperator(cross.getChild(0));
@@ -2177,7 +2190,7 @@ void GQueryConvertor::extractJoinKeys(
 void GQueryConvertor::convertHashJoin(const planner::LogicalHashJoin& join,
                                       ::physical::PhysicalPlan* plan) {
   auto joinPB = std::make_unique<::physical::Join>();
-  GPhysicalConvertor convertor(aliasManager, metadataManager);
+  GPhysicalConvertor convertor(aliasManager, catalog);
   auto leftOp = join.getChild(0);
   // convert left plan to pre query before the join, and set empty plan as the
   // join left branch
@@ -2230,7 +2243,7 @@ void GQueryConvertor::convertHashJoin(const planner::LogicalHashJoin& join,
 
 std::shared_ptr<binder::Expression> GQueryConvertor::bindPKExpr(
     common::table_id_t labelId) {
-  auto table = catalog->getTableCatalogEntry(labelId);
+  auto table = catalog.getTableCatalogEntry(labelId);
   if (!table) {
     THROW_EXCEPTION_WITH_FILE_LINE("Source vertex table not found: " +
                                    std::to_string(labelId));

@@ -128,8 +128,14 @@ class NEUG_API LogicalScanNodeTable final : public LogicalOperator {
 
   gopt::GAliasName getGAliasName() const;
 
-  std::optional<PrimaryKey> getPrimaryKey(catalog::Catalog* catalog) const;
+  std::optional<PrimaryKey> getPrimaryKey(
+      const catalog::Catalog& catalog) const;
 
+  std::unique_ptr<gopt::GNodeType> getNodeType(
+      const catalog::Catalog& catalog) const;
+
+  // Keep the out-of-line pointer overloads for native extensions.
+  std::optional<PrimaryKey> getPrimaryKey(catalog::Catalog* catalog) const;
   std::unique_ptr<gopt::GNodeType> getNodeType(catalog::Catalog* catalog) const;
 
   std::string getExpressionsForPrinting() const override {

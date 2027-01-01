@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -173,6 +174,11 @@ TEST_F(GraphViewTest, CardinalityAccess) {
   EXPECT_EQ(stats.getTableCardinality(edge_schema->get_entry_id(),
                                       SchemaEntryType::REL),
             2u);
+
+  // An out-of-range ID must not wrap to the person label (0).
+  const uint64_t invalid_id = uint64_t{std::numeric_limits<label_t>::max()} + 1;
+  EXPECT_EQ(stats.getTable(invalid_id), 1u);
+  EXPECT_EQ(stats.getTable(invalid_id, SchemaEntryType::NODE), 1u);
 }
 
 TEST_F(GraphViewTest, IsValidLid) {
