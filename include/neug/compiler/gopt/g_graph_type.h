@@ -21,7 +21,6 @@
 #include "neug/compiler/binder/expression/rel_expression.h"
 #include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/common/types/types.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_constants.h"
 #include "neug/storages/graph/schema.h"
 

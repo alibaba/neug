@@ -38,7 +38,7 @@ CatalogSet::CatalogSet(bool isInternal) {
   }
 }
 
-bool CatalogSet::containsEntry(const std::string& name) {
+bool CatalogSet::containsEntry(const std::string& name) const {
   std::shared_lock lck{mtx};
   return containsEntryNoLock(name);
 }
@@ -47,7 +47,7 @@ bool CatalogSet::containsEntryNoLock(const std::string& name) const {
   return entries.contains(name);
 }
 
-CatalogEntry* CatalogSet::getEntry(const std::string& name) {
+CatalogEntry* CatalogSet::getEntry(const std::string& name) const {
   std::shared_lock lck{mtx};
   return getEntryNoLock(name);
 }
@@ -107,7 +107,7 @@ void CatalogSet::dropEntryNoLock(const std::string& name, oid_t oid) {
   eraseNoLock(name);
 }
 
-CatalogEntrySet CatalogSet::getEntries() {
+CatalogEntrySet CatalogSet::getEntries() const {
   CatalogEntrySet result;
   std::shared_lock lck{mtx};
   for (auto& [name, entry] : entries) {

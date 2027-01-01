@@ -15,7 +15,7 @@
 
 #include "neug/compiler/main/metadata_registry.h"
 
-#include "neug/compiler/gopt/g_catalog.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/exception/exception.h"
 
@@ -34,14 +34,8 @@ MetadataManager* MetadataRegistry::getMetadata() {
   return &scope->metadata;
 }
 
-catalog::GCatalog* MetadataRegistry::getCatalog() {
-  auto metadataManager = MetadataRegistry::getMetadata();
-  auto catalog =
-      dynamic_cast<catalog::GCatalog*>(metadataManager->getCatalog());
-  if (!catalog) {
-    THROW_INVALID_ARGUMENT_EXCEPTION("Catalog is not set");
-  }
-  return catalog;
+catalog::CatalogRegistry* MetadataRegistry::getCatalog() {
+  return &getMetadata()->getCatalogRegistry();
 }
 
 neug::fsys::FileSystemRegistry* MetadataRegistry::getVFS() {

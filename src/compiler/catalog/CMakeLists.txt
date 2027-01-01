@@ -3,6 +3,7 @@ add_subdirectory(catalog_entry)
 add_library(neug_catalog
         OBJECT
         catalog.cpp
+        catalog_registry.cpp
         catalog_set.cpp
         property_definition_collection.cpp)
 

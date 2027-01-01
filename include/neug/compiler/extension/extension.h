@@ -24,8 +24,8 @@
 
 #include <string>
 
-#include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/catalog/catalog_entry/catalog_entry_type.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/compiler/function/function.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/api.h"
@@ -77,12 +77,12 @@ struct ExtensionSourceUtils {
 template <typename T>
 void addFunc(main::MetadataManager& database, std::string name,
              catalog::CatalogEntryType functionType, bool isInternal = false) {
-  auto catalog = database.getCatalog();
-  if (catalog->containsFunction(name, isInternal)) {
+  auto& catalog = database.getCatalogRegistry();
+  if (catalog.containsFunction(name, isInternal)) {
     return;
   }
-  catalog->addFunction(functionType, std::move(name), T::getFunctionSet(),
-                       isInternal);
+  catalog.addFunction(functionType, std::move(name), T::getFunctionSet(),
+                      isInternal);
 }
 
 struct NEUG_API ExtensionUtils {

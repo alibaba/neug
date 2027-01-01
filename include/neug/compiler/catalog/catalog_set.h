@@ -37,13 +37,13 @@ class NEUG_API CatalogSet {
  public:
   CatalogSet() = default;
   explicit CatalogSet(bool isInternal);
-  bool containsEntry(const std::string& name);
-  CatalogEntry* getEntry(const std::string& name);
+  bool containsEntry(const std::string& name) const;
+  CatalogEntry* getEntry(const std::string& name) const;
   common::oid_t createEntry(std::unique_ptr<CatalogEntry> entry);
 
   void dropEntry(const std::string& name, common::oid_t oid);
 
-  CatalogEntrySet getEntries();
+  CatalogEntrySet getEntries() const;
   CatalogEntry* getEntryOfOID(common::oid_t oid);
 
   void serialize(common::Serializer serializer) const;
@@ -71,7 +71,7 @@ class NEUG_API CatalogSet {
 
  private:
   friend class ::neug::ExtensionRegistration;
-  std::shared_mutex mtx;
+  mutable std::shared_mutex mtx;
   common::oid_t nextOID = 0;
   // Staging a LOAD copies the registration map, keeping existing entries
   // at stable addresses for compiled plans.

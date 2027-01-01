@@ -34,7 +34,7 @@
 
 namespace neug {
 namespace catalog {
-class Catalog;
+class CatalogRegistry;
 }
 
 namespace extension {
@@ -59,7 +59,10 @@ class NEUG_API MetadataManager {
   MetadataManager();
   virtual ~MetadataManager();
 
-  catalog::Catalog* getCatalog() const { return catalog.get(); }
+  catalog::CatalogRegistry& getCatalogRegistry() { return *registry; }
+  const catalog::CatalogRegistry& getCatalogRegistry() const {
+    return *registry;
+  }
 
   neug::fsys::FileSystemRegistry* getVFS() const { return vfs.get(); }
 
@@ -68,7 +71,7 @@ class NEUG_API MetadataManager {
   }
 
  private:
-  std::unique_ptr<catalog::Catalog> catalog;
+  std::unique_ptr<catalog::CatalogRegistry> registry;
   std::unique_ptr<storage::MemoryManager> memoryManager;
   std::unique_ptr<neug::fsys::FileSystemRegistry> vfs;
 };

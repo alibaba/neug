@@ -22,68 +22,22 @@
 
 #pragma once
 
-#include <functional>
-#include <memory>
+#include <string>
+#include <vector>
 
-#include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
-#include "neug/compiler/catalog/catalog_set.h"
-#include "neug/compiler/common/cast.h"
-#include "neug/compiler/function/function.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/storages/graph/schema.h"
 
-namespace neug::main {
-struct DBConfig;
-}  // namespace neug::main
+namespace neug::catalog {
 
-namespace neug {
-class ExtensionRegistration;
-namespace main {
-class AttachedKuzuDatabase;
-}  // namespace main
-
-namespace binder {
-struct BoundAlterInfo;
-struct BoundCreateTableInfo;
-struct BoundCreateSequenceInfo;
-}  // namespace binder
-
-namespace common {
-class VirtualFileSystem;
-}  // namespace common
-
-namespace function {
-struct ScalarMacroFunction;
-}  // namespace function
-
-namespace storage {
-class WAL;
-}  // namespace storage
-
-namespace extension {
-class ExtensionAPI;
-}
-
-namespace optimizer {
-class LogicalRule;
-}
-
-namespace catalog {
-class FunctionCatalogEntry;
-class RuleCatalogEntry;
-class SequenceCatalogEntry;
-class IndexCatalogEntry;
-
-class NEUG_API Catalog {
-  friend class ::neug::ExtensionRegistration;
-  friend class main::AttachedKuzuDatabase;
-  friend class neug::extension::ExtensionAPI;
-
+// Lookup interface for a single compilation. The database registry and
+// the caller's pinned schema must both outlive the view.
+class NEUG_API Catalog final {
  public:
-  // This is extended by DuckCatalog and PostgresCatalog.
-  Catalog();
-  Catalog(const std::string& directory, common::VirtualFileSystem* vfs);
-  Catalog(const Catalog& other) = default;
-  virtual ~Catalog() = default;
+  Catalog(const CatalogRegistry& registry, const Schema& schema)
+      : registry_(registry), schema_(schema) {}
+  Catalog(const CatalogRegistry&, const Schema&&) = delete;
+  Catalog(const CatalogRegistry&&, const Schema&) = delete;
 
   // ----------------------------- Tables ----------------------------
 
@@ -117,72 +71,41 @@ class NEUG_API Catalog {
   // Get rel group entry with name.
   std::vector<EdgeSchema*> getRelGroupEntry(const std::string& name) const;
 
-  // ----------------------------- Types ----------------------------
-
-  // Check if type entry exists.
-  bool containsType(const std::string& name) const;
-  // Get type entry with name.
-  common::DataType getType(const std::string& name) const;
-
-  // Create type entry.
-  void createType(std::string name, common::DataType type);
-
-  // ----------------------------- Functions ----------------------------
-
-  // Check if function exists.
+  // Database registrations. Keep registration and removal off the view.
+  bool containsType(const std::string& name) const {
+    return registry_.containsType(name);
+  }
+  common::DataType getType(const std::string& name) const {
+    return registry_.getType(name);
+  }
   bool containsFunction(const std::string& name,
-                        bool useInternal = false) const;
-  // Get function entry by name.
-  // Note we cannot cast to FunctionEntry here because result could also be a
-  // MacroEntry.
+                        bool useInternal = false) const {
+    return registry_.containsFunction(name, useInternal);
+  }
   CatalogEntry* getFunctionEntry(const std::string& name,
-                                 bool useInternal = false) const;
-  // Get all function entries.
-  std::vector<FunctionCatalogEntry*> getFunctionEntries() const;
-
-  bool containsRule(const std::string& name) const;
-  void addRule(
-      std::string name,
-      std::function<std::unique_ptr<optimizer::LogicalRule>()> ruleFactory);
-  std::vector<RuleCatalogEntry*> getRuleEntries() const;
-
-  // Add function with name.
-  void addFunction(CatalogEntryType entryType, std::string name,
-                   function::function_set functionSet, bool isInternal = false);
-
-  // Drop function with name.
-  void dropFunction(const std::string& name);
-
-  void incrementVersion() { version++; }
-  uint64_t getVersion() const { return version; }
-
-  template <class TARGET>
-  TARGET* ptrCast() {
-    return common::neug_dynamic_cast<TARGET*>(this);
+                                 bool useInternal = false) const {
+    return registry_.getFunctionEntry(name, useInternal);
+  }
+  const function::Function* getFunctionWithSignature(
+      const std::string& signatureName) const {
+    return registry_.getFunctionWithSignature(signatureName);
+  }
+  std::vector<FunctionCatalogEntry*> getFunctionEntries() const {
+    return registry_.getFunctionEntries();
+  }
+  bool containsRule(const std::string& name) const {
+    return registry_.containsRule(name);
+  }
+  std::vector<RuleCatalogEntry*> getRuleEntries() const {
+    return registry_.getRuleEntries();
   }
 
-  virtual std::unique_ptr<Catalog> clone(const Schema* schema) const;
-
  private:
-  void initCatalogSets();
-
- protected:
-  void setSchema(const Schema* schema);
-
-  const Schema* schema;
-
- private:
-  std::shared_ptr<CatalogSet> sequences;
-  std::shared_ptr<CatalogSet> functions;
-  std::shared_ptr<CatalogSet> types;
-  std::shared_ptr<CatalogSet> indexes;
-  std::shared_ptr<CatalogSet> rules;
-  std::shared_ptr<CatalogSet> internalTables;
-  std::shared_ptr<CatalogSet> internalSequences;
-  std::shared_ptr<CatalogSet> internalFunctions;
-
-  uint64_t version;
+  const CatalogRegistry& registry_;
+  const Schema& schema_;
 };
 
-}  // namespace catalog
-}  // namespace neug
+// Keep the Catalog spelling used by native binding and optimizer callbacks.
+using CatalogView = Catalog;
+
+}  // namespace neug::catalog

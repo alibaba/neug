@@ -119,7 +119,7 @@ static inline int dlclose(void* handle) {
 #pragma GCC diagnostic pop
 #endif
 
-#include "neug/compiler/catalog/catalog.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/compiler/catalog/catalog_set.h"
 #include "neug/compiler/common/string_format.h"
 #include "neug/compiler/common/windows_utils.h"
@@ -759,24 +759,25 @@ void ExtensionManager::Open(const NeugDBConfig& config) {
 class ExtensionRegistration {
   main::MetadataManager& owner_;
   main::MetadataManager staged_;
-  using Set = std::shared_ptr<catalog::CatalogSet> catalog::Catalog::*;
-  static constexpr Set sets[] = {
-      &catalog::Catalog::functions, &catalog::Catalog::internalFunctions,
-      &catalog::Catalog::types, &catalog::Catalog::rules};
+  using Set = catalog::CatalogSet catalog::CatalogRegistry::*;
+  static constexpr Set sets[] = {&catalog::CatalogRegistry::functions,
+                                 &catalog::CatalogRegistry::internalFunctions,
+                                 &catalog::CatalogRegistry::types,
+                                 &catalog::CatalogRegistry::rules};
 
  public:
   auto Lock() {
-    auto& c = *owner_.getCatalog();
-    return std::scoped_lock(c.functions->mtx, c.internalFunctions->mtx,
-                            c.types->mtx, c.rules->mtx, owner_.modules.mutex_,
+    auto& c = owner_.getCatalogRegistry();
+    return std::scoped_lock(c.functions.mtx, c.internalFunctions.mtx,
+                            c.types.mtx, c.rules.mtx, owner_.modules.mutex_,
                             owner_.getVFS()->mtx, owner_.extensions_mutex);
   }
 
   explicit ExtensionRegistration(main::MetadataManager& owner) : owner_(owner) {
     auto lock = Lock();
     for (auto set : sets) {
-      auto& source = *(owner_.getCatalog()->*set);
-      auto& target = *(staged_.getCatalog()->*set);
+      auto& source = owner_.getCatalogRegistry().*set;
+      auto& target = staged_.getCatalogRegistry().*set;
       target.entries = source.entries;
       target.nextOID = source.nextOID;
     }
@@ -791,8 +792,9 @@ class ExtensionRegistration {
   // never remove or replace entries retained by earlier plans.
   bool IsAppendOnly() const {
     for (auto set : sets) {
-      const auto& candidate = (staged_.getCatalog()->*set)->entries;
-      for (const auto& [name, entry] : (owner_.getCatalog()->*set)->entries) {
+      const auto& candidate = (staged_.getCatalogRegistry().*set).entries;
+      for (const auto& [name, entry] :
+           (owner_.getCatalogRegistry().*set).entries) {
         auto it = candidate.find(name);
         if (it == candidate.end() || it->second != entry) {
           return false;
@@ -805,8 +807,8 @@ class ExtensionRegistration {
   // Called under Lock after the graph commit. All allocation is complete.
   void Publish() noexcept {
     for (auto set : sets) {
-      auto& source = *(staged_.getCatalog()->*set);
-      auto& target = *(owner_.getCatalog()->*set);
+      auto& source = staged_.getCatalogRegistry().*set;
+      auto& target = owner_.getCatalogRegistry().*set;
       target.entries.swap(source.entries);
       target.nextOID = source.nextOID;
     }

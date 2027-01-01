@@ -16,7 +16,7 @@
 #pragma once
 
 #include "neug/common/extension_scope.h"
-#include "neug/compiler/gopt/g_catalog.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/utils/api.h"
 
@@ -29,7 +29,7 @@ class NEUG_API MetadataRegistry {
 
   static MetadataManager* getMetadata();
 
-  static catalog::GCatalog* getCatalog();
+  static catalog::CatalogRegistry* getCatalog();
 
   static neug::fsys::FileSystemRegistry* getVFS();
 };

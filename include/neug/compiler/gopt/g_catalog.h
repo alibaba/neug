@@ -16,26 +16,8 @@
 #pragma once
 
 #include "neug/compiler/catalog/catalog.h"
-#include "neug/utils/api.h"
 
-namespace neug {
-namespace catalog {
-class NEUG_API GCatalog : public Catalog {
- public:
-  GCatalog();
-  ~GCatalog() = default;
-
-  void addFunctionWithSignature(CatalogEntryType entryType, std::string name,
-                                function::function_set functionSet,
-                                bool isInternal = false);
-
-  function::Function* getFunctionWithSignature(
-      const std::string& signatureName);
-
-  std::unique_ptr<Catalog> clone(const Schema* schema) const override;
-
- private:
-  void registerBuiltInFunctions();
-};
-}  // namespace catalog
-}  // namespace neug
+namespace neug::catalog {
+// Compatibility name for native extensions using the registration API.
+using GCatalog = CatalogRegistry;
+}  // namespace neug::catalog

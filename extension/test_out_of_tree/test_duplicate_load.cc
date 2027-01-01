@@ -30,6 +30,7 @@
 
 #include "neug/compiler/extension/extension_api.h"
 #include "neug/compiler/extension/extension_manager.h"
+#include "neug/compiler/main/compilation_context.h"
 #include "neug/compiler/optimizer/logical_rule.h"
 #include "neug/execution/execute/query_cache.h"
 #include "neug/main/execution_slot.h"
@@ -185,6 +186,14 @@ class ExtensionPublication : public ::testing::Test {
 TEST_F(ExtensionPublication, FailedInitLeavesNoRegistrationsAndCanRetry) {
   auto scope = db.extension_manager().EnterScope();
   auto* catalog = neug::main::MetadataRegistry::getCatalog();
+  // The view keeps its schema binding while LOAD publishes into the same
+  // database registry. No graph transaction is held across LOAD.
+  neug::Schema schema;
+  neug::main::CompilationContext compilation(scope.metadata,
+                                             neug::GraphStats(schema, ""));
+  const auto& view = compilation.getCatalog();
+  EXPECT_FALSE(view.containsFunction("TEST_ECHO_PARAM"));
+  const auto* count = view.getFunctionEntry("count");
   const std::string query = "MATCH (n:person) RETURN n.id;";
   auto graph = db.graph_snapshot_store().CurrentPlanningGeneration();
   ASSERT_TRUE(conn->Query(query));
@@ -203,6 +212,9 @@ TEST_F(ExtensionPublication, FailedInitLeavesNoRegistrationsAndCanRetry) {
             std::string::npos);
   EXPECT_FALSE(db.extension_manager().IsLoaded("test_out_of_tree"));
   checkVisible(false);
+  EXPECT_FALSE(view.containsFunction("TEST_ECHO_PARAM"));
+  EXPECT_FALSE(view.containsType("probe_type"));
+  EXPECT_EQ(view.getFunctionEntry("count"), count);
   EXPECT_FALSE(catalog->containsType("probe_type"));
   neug::reader::FileSchema file;
   file.protocol = "probe";
@@ -213,6 +225,10 @@ TEST_F(ExtensionPublication, FailedInitLeavesNoRegistrationsAndCanRetry) {
   hook = {};
   ASSERT_TRUE(conn->Query("LOAD test_out_of_tree;"));
   checkVisible(true);
+  EXPECT_EQ(view.getFunctionEntry("TEST_ECHO_PARAM"),
+            catalog->getFunctionEntry("TEST_ECHO_PARAM"));
+  EXPECT_EQ(view.getFunctionEntry("count"), count);
+  EXPECT_FALSE(view.containsType("probe_type"));
 }
 
 TEST_F(ExtensionPublication, CannotRemoveAnExistingFunction) {
