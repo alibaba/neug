@@ -24,6 +24,7 @@
 #include <future>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -33,7 +34,14 @@
 #include "neug/execution/execute/query_cache.h"
 #include "neug/main/execution_slot.h"
 #include "neug/main/neug_db.h"
+#include "neug/transaction/read_snapshot_lease.h"
+#include "neug/transaction/version_manager.h"
 #include "test_helpers.h"
+
+#ifdef BUILD_HTTP_SERVER
+#include "neug/main/query_request.h"
+#include "neug/server/neug_db_service.h"
+#endif
 
 namespace {
 
@@ -119,6 +127,46 @@ class ExtensionPublication : public ::testing::Test {
       dlclose(handle);
   }
 
+  // Observe the loader's first actual wait for admission. No timing guess
+  // about when the loader thread has started or how long Init takes.
+  template <typename Begin, typename Load>
+  void checkLoadWait(Begin begin, Load load, bool already_loaded) {
+    using namespace std::chrono_literals;
+    static thread_local std::promise<void>* notify = nullptr;
+    auto& vm = db.GetVersionManagerForTest();
+    ASSERT_TRUE(vm.try_set_runtime_wait_if_quiescent(
+        [](neug::RuntimeWaitAction action) noexcept {
+          if (auto* signal = std::exchange(notify, nullptr)) {
+            signal->set_value();
+          }
+          neug::NativeRuntimeWait(action);
+        }));
+    std::promise<void> waiting;
+    auto blocked = waiting.get_future();
+    auto transaction = begin();
+    auto loader = std::async(std::launch::async, [&] {
+      notify = &waiting;
+      return load();
+    });
+
+    EXPECT_EQ(blocked.wait_for(5s), std::future_status::ready);
+    // A transaction may consult the extension manager before releasing
+    // admission. Use a separate task so a regression cannot hang the suite.
+    auto lookup = std::async(std::launch::async, [&] {
+      return db.extension_manager().IsLoaded("test_out_of_tree");
+    });
+    auto status = lookup.wait_for(2s);
+    EXPECT_EQ(loader.wait_for(0s), std::future_status::timeout);
+    transaction.Abort();
+    EXPECT_EQ(status, std::future_status::ready)
+        << "LOAD held the extension mutex while waiting for the transaction";
+    EXPECT_EQ(lookup.get(), already_loaded);
+    auto result = loader.get();
+    ASSERT_TRUE(result) << result.error().ToString();
+    EXPECT_TRUE(db.extension_manager().IsLoaded("test_out_of_tree"));
+    EXPECT_TRUE(vm.try_set_runtime_wait_if_quiescent(&neug::NativeRuntimeWait));
+  }
+
   void checkVisible(bool expected) {
     auto scope = db.extension_manager().EnterScope();
     EXPECT_EQ(neug::main::MetadataRegistry::getCatalog()->containsFunction(
@@ -186,6 +234,32 @@ TEST_F(ExtensionPublication, CannotRemoveAnExistingFunction) {
   ASSERT_TRUE(conn->Query("LOAD test_out_of_tree;"));
   EXPECT_EQ(catalog->getFunctionEntry("count"), original);
 }
+
+TEST_F(ExtensionPublication, EmbeddedLoadWaitsWithoutBlockingIsLoaded) {
+  // A read-write database has only one embedded connection. Hold an
+  // independent snapshot transaction on the same admission gate.
+  auto begin = [&] {
+    return neug::SnapshotReadTransaction(neug::ReadSnapshotLease::Acquire(
+        db.GetVersionManagerForTest(), db.graph_snapshot_store()));
+  };
+  auto load = [&] { return conn->Query("LOAD test_out_of_tree;"); };
+  ASSERT_NO_FATAL_FAILURE(checkLoadWait(begin, load, false));
+  checkLoadWait(begin, load, true);
+}
+
+#ifdef BUILD_HTTP_SERVER
+TEST_F(ExtensionPublication, ServiceLoadWaitsWithoutBlockingIsLoaded) {
+  conn->Close();
+  neug::NeugDBService service(db);
+  auto writer = service.AcquireExecutionSlot();
+  auto loader = service.AcquireExecutionSlot();
+  auto request = neug::RequestSerializer::SerializeRequest(
+      "LOAD test_out_of_tree;", "update", {});
+  checkLoadWait([&] { return writer->BeginSnapshotCowWriteTransaction(); },
+                [&] { return loader->ExecuteTransactionalRequest(request); },
+                false);
+}
+#endif
 
 TEST_F(ExtensionPublication, OtherReaderCannotSeeUnfinishedInit) {
   std::promise<void> registered;

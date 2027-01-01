@@ -79,8 +79,9 @@ class ExtensionManager {
  private:
   friend class ExecutionSlot;
 
-  // Acquire graph write access and activate indexes before taking any
-  // publication locks. Commit with the registries locked only at the end.
+  // The caller acquires graph write admission before LoadExtension takes
+  // mutex_. Activate runs under that mutex and must not wait for admission.
+  // Only the final commit and publication take the live registry locks.
   using Commit = std::function<Status()>;
   using Publish = std::function<Status(const Commit&)>;
   using Activate = std::function<Status(const Publish&)>;

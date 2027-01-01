@@ -79,9 +79,14 @@ copy of the current database's entries.
 Register functions, optimizer rules, file systems and index factories in
 `Init` for each database. Cypher `LOAD` and the C++ call
 `db.extension_manager().LoadExtension(...)` give the initializer a temporary
-registration scope. It can look up its own additions. Other connections
-continue to use published registrations during initialization. Cypher
-`LOAD` also activates pending indexes before publishing the registrations.
+registration scope. It can look up its own additions.
+
+Cypher `LOAD` waits for graph write access before locking the extension
+manager. In embedded mode, existing readers finish before `Init` starts.
+In service mode, readers can keep using published registrations during
+initialization. Pending index activation must commit before the new
+registrations become visible.
+
 A failed load discards the additions. The extension is responsible for
 cleaning up external side effects such as files created by `Init`.
 
