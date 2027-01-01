@@ -119,8 +119,11 @@ static inline int dlclose(void* handle) {
 #pragma GCC diagnostic pop
 #endif
 
+#include "neug/compiler/catalog/catalog.h"
+#include "neug/compiler/catalog/catalog_set.h"
 #include "neug/compiler/common/string_format.h"
 #include "neug/compiler/common/windows_utils.h"
+#include "neug/compiler/main/metadata_manager.h"
 #endif  // !NEUG_LITE
 
 #include <glog/logging.h>
@@ -750,13 +753,80 @@ void ExtensionManager::Open(const NeugDBConfig& config) {
   }
 }
 
+// A private registration batch for one LOAD. Only the loader's scope sees
+// it. Published catalog sets keep their addresses, including in existing
+// compilation contexts. No registry lock is held while calling Init.
+class ExtensionRegistration {
+  main::MetadataManager& owner_;
+  main::MetadataManager staged_;
+  using Set = std::shared_ptr<catalog::CatalogSet> catalog::Catalog::*;
+  static constexpr Set sets[] = {
+      &catalog::Catalog::functions, &catalog::Catalog::internalFunctions,
+      &catalog::Catalog::types, &catalog::Catalog::rules};
+
+ public:
+  auto Lock() {
+    auto& c = *owner_.getCatalog();
+    return std::scoped_lock(c.functions->mtx, c.internalFunctions->mtx,
+                            c.types->mtx, c.rules->mtx, owner_.modules.mutex_,
+                            owner_.getVFS()->mtx, owner_.extensions_mutex);
+  }
+
+  explicit ExtensionRegistration(main::MetadataManager& owner) : owner_(owner) {
+    auto lock = Lock();
+    for (auto set : sets) {
+      auto& source = *(owner_.getCatalog()->*set);
+      auto& target = *(staged_.getCatalog()->*set);
+      target.entries = source.entries;
+      target.nextOID = source.nextOID;
+    }
+    staged_.modules.creators_ = owner_.modules.creators_;
+    staged_.getVFS()->factories_ = owner_.getVFS()->factories_;
+    staged_.extensions = owner_.extensions;
+  }
+
+  main::MetadataManager& staged() { return staged_; }
+
+  // Compiled operators may borrow existing entries. LOAD can add names,
+  // never remove or replace entries retained by earlier plans.
+  bool IsAppendOnly() const {
+    for (auto set : sets) {
+      const auto& candidate = (staged_.getCatalog()->*set)->entries;
+      for (const auto& [name, entry] : (owner_.getCatalog()->*set)->entries) {
+        auto it = candidate.find(name);
+        if (it == candidate.end() || it->second != entry) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Called under Lock after the graph commit. All allocation is complete.
+  void Publish() noexcept {
+    for (auto set : sets) {
+      auto& source = *(staged_.getCatalog()->*set);
+      auto& target = *(owner_.getCatalog()->*set);
+      target.entries.swap(source.entries);
+      target.nextOID = source.nextOID;
+    }
+    owner_.modules.creators_.swap(staged_.modules.creators_);
+    owner_.getVFS()->factories_.swap(staged_.getVFS()->factories_);
+    owner_.extensions.swap(staged_.extensions);
+  }
+};
+
 result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
-    const std::string& extension_name) {
+    const std::string& extension_name, const Activate& activate) {
   const auto canonical_name = NormalizeExtensionName(extension_name);
   std::lock_guard<std::mutex> lock(mutex_);
   if (loaded_extensions_.contains(canonical_name)) {
     LOG(WARNING) << "[Admin] Extension " << canonical_name
                  << " is already loaded; skipping library initialization";
+    // A direct C++ load may still have pending indexes to activate.
+    auto scope = EnterScope();
+    RETURN_STATUS_ERROR_IF_NOT_OK(
+        activate([](const Commit& commit) { return commit(); }));
     return LoadResult{canonical_name, false};
   }
 
@@ -769,24 +839,24 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
   std::string userLibPath = userExtDir + "/" + fileName;
   if (std::filesystem::exists(userLibPath)) {
     LOG(INFO) << "[Admin] Loading extension from user install: " << userLibPath;
-    // Direct C++ callers may have no scope or a different database's scope.
-    // Bind before dlopen so library constructors and Init see the same owner.
-    auto scope = EnterScope();
+    // Destroy staged callbacks and aborted index work before dlclose.
+    std::unique_ptr<void, decltype(&dlclose)> handle(nullptr, &dlclose);
+    ExtensionRegistration batch(owner_);
+    ExtensionScope scope(batch.staged());
     // Keep extension dependencies in their own scope to avoid symbol
     // conflicts with other loaded libraries.
     // neug symbols are still resolvable because ensureNeugSymbolsGlobal()
     // has already promoted libneug.so to RTLD_GLOBAL.
-    void* handle = dlopen(userLibPath.c_str(), RTLD_NOW | RTLD_LOCAL);
+    handle.reset(dlopen(userLibPath.c_str(), RTLD_NOW | RTLD_LOCAL));
     if (!handle) {
       RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
                           "Failed to load extension library: " + userLibPath +
                               ". Error: " + std::string(dlerror())));
     }
     dlerror();
-    auto init_func = reinterpret_cast<InitFunc>(dlsym(handle, "Init"));
+    auto init_func = reinterpret_cast<InitFunc>(dlsym(handle.get(), "Init"));
     const char* dlsym_error = dlerror();
     if (dlsym_error) {
-      dlclose(handle);
       RETURN_ERROR(Status(
           StatusCode::ERR_IO_ERROR,
           "Failed to find 'Init' function in extension: " + canonical_name +
@@ -794,20 +864,41 @@ result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
     }
     try {
       (*init_func)();
+      auto activation = activate([&](const Commit& commit) -> Status {
+        auto guard = batch.Lock();
+        if (!batch.IsAppendOnly()) {
+          return Status(
+              StatusCode::ERR_INVALID_ARGUMENT,
+              "LOAD cannot remove or replace existing catalog entries");
+        }
+        // Reserve the loaded marker before committing. IsLoaded and other
+        // loaders cannot observe it until mutex_ is released.
+        loaded_extensions_.emplace(
+            canonical_name,
+            LoadedExtension{userLibPath, handle.get(), init_func});
+        auto committed = commit();
+        if (!committed.ok()) {
+          loaded_extensions_.erase(canonical_name);
+          return committed;
+        }
+        batch.Publish();
+        generation_.fetch_add(1, std::memory_order_release);
+        handle.release();
+        return Status::OK();
+      });
+      RETURN_STATUS_ERROR_IF_NOT_OK(activation);
     } catch (const std::exception& e) {
-      dlclose(handle);
+      loaded_extensions_.erase(canonical_name);
       RETURN_ERROR(Status(StatusCode::ERR_IO_ERROR,
                           "Extension initialization failed: " + canonical_name +
                               ". Error: " + e.what()));
     } catch (...) {
-      dlclose(handle);
+      loaded_extensions_.erase(canonical_name);
       RETURN_ERROR(
           Status(StatusCode::ERR_IO_ERROR,
                  "Extension initialization failed with unknown error: " +
                      canonical_name));
     }
-    loaded_extensions_.emplace(canonical_name,
-                               LoadedExtension{userLibPath, handle, init_func});
     LOG(INFO) << "[Admin] Extension " << canonical_name
               << " loaded and initialized successfully";
     return LoadResult{canonical_name, true};
@@ -852,9 +943,11 @@ Status uninstall_extension(const std::string&) {
 }  // namespace extension
 
 result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
-    const std::string& name) {
+    const std::string& name, const Activate& activate) {
 #if defined(NEUG_BUILTIN_GDS) || defined(NEUG_BUILTIN_FTS)
   if (IsLoaded(name)) {
+    RETURN_STATUS_ERROR_IF_NOT_OK(
+        activate([](const Commit& commit) { return commit(); }));
     return LoadResult{NormalizeExtensionName(name), false};
   }
 #endif

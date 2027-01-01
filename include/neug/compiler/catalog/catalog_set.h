@@ -29,6 +29,7 @@
 #include "neug/compiler/common/case_insensitive_map.h"
 
 namespace neug {
+class ExtensionRegistration;
 using CatalogEntrySet = common::case_insensitive_map_t<catalog::CatalogEntry*>;
 
 namespace catalog {
@@ -69,9 +70,12 @@ class NEUG_API CatalogSet {
   static constexpr common::oid_t INTERNAL_CATALOG_SET_START_OID = 1LL << 63;
 
  private:
+  friend class ::neug::ExtensionRegistration;
   std::shared_mutex mtx;
   common::oid_t nextOID = 0;
-  common::case_insensitive_map_t<std::unique_ptr<CatalogEntry>> entries;
+  // Staging a LOAD copies the registration map, keeping existing entries
+  // at stable addresses for compiled plans.
+  common::case_insensitive_map_t<std::shared_ptr<CatalogEntry>> entries;
 };
 
 }  // namespace catalog

@@ -359,6 +359,10 @@ class NEUG_API NeugDB {
     return *extension_manager_;
   }
 
+#ifdef NEUG_BUILD_TEST
+  IVersionManager& GetVersionManagerForTest() { return *version_manager_; }
+#endif
+
   inline const char* Version() const { return TOSTRING(NEUG_VERSION_STRING); }
 
  private:

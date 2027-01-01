@@ -29,6 +29,7 @@
 #include "neug/utils/result.h"
 
 namespace neug {
+class ExtensionRegistration;
 namespace fsys {
 
 /// Arrow-agnostic sequential/random-access read stream over a remote object
@@ -127,6 +128,7 @@ class NEUG_API FileSystemRegistry {
   std::unique_ptr<FileSystem> Provide(const reader::FileSchema& schema);
 
  private:
+  friend class ::neug::ExtensionRegistration;
   std::shared_mutex mtx;
   std::unordered_map<std::string, FileSystemFactory> factories_;
 };

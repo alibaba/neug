@@ -315,6 +315,8 @@ class ExecutionSlot {
 
   result<CurrentCowWriteTransaction> BeginCurrentCowWriteTransaction();
   result<SnapshotCowWriteTransaction> TryBeginSnapshotCowWriteTransaction();
+  SnapshotCowWriteTransaction createSnapshotCowWriteTransaction(
+      UpdateTimestampLease timestamp_lease);
   result<QueryResult> ExecuteQueryInTransaction(
       const std::string& query_string, AccessMode requested_mode,
       const rapidjson::Value& parameters, int32_t num_threads,

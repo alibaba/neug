@@ -28,6 +28,7 @@
 namespace {
 
 std::atomic<uint64_t> init_count{0};
+void (*init_hook)() = nullptr;
 
 // String literal, or $param (ParamsMap key without '$').
 struct DeferredCallArg {
@@ -133,6 +134,8 @@ struct TestEchoParamFunction {
 
 extern "C" {
 
+NEUG_EXTENSION_API void SetInitHook(void (*hook)()) { init_hook = hook; }
+
 NEUG_EXTENSION_API void Init() {
   init_count.fetch_add(1, std::memory_order_relaxed);
   neug::extension::ExtensionAPI::registerFunction<TestEchoParamFunction>(
@@ -142,6 +145,9 @@ NEUG_EXTENSION_API void Init() {
           "test_out_of_tree",
           "Test extension for out-of-tree builds and CALL $params "
           "(TEST_ECHO_PARAM)."});
+  if (init_hook) {
+    init_hook();
+  }
 }
 
 NEUG_EXTENSION_API const char* Name() { return "TEST_OUT_OF_TREE"; }

@@ -76,11 +76,26 @@ When porting an older plugin, replace `ExtensionAPI::getLoadedExtensions()`
 with `ExtensionAPI::getLoadedExtensionsSnapshot()`. The latter returns a
 copy of the current database's entries.
 
-Register functions and index factories in `Init` for each database. Both
-Cypher `LOAD` and C++ `db.extension_manager().LoadExtension(...)` run the
-initializer in the owning database's scope. If a worker needs to look up a
-function, capture the calling database's metadata and establish an
-`ExtensionScope` on that worker. Join the worker before the database can close.
+Register functions, optimizer rules, file systems and index factories in
+`Init` for each database. Cypher `LOAD` and the C++ call
+`db.extension_manager().LoadExtension(...)` give the initializer a temporary
+registration scope. It can look up its own additions.
+
+Cypher `LOAD` waits for graph write access before locking the extension
+manager. In embedded mode, existing readers finish before `Init` starts.
+In service mode, readers can keep using published registrations during
+initialization. Pending index activation must commit before the new
+registrations become visible.
+
+A failed load discards the additions. The extension is responsible for
+cleaning up external side effects such as files created by `Init`.
+
+Use the registration APIs to add entries. Treat existing catalog entries
+as read-only. Removing or replacing functions at runtime is unsupported.
+Keep all work that borrows the initialization scope within `Init`, including
+joining any workers that inherit it. Never capture that scope in a stored
+callback. At query time, a worker can borrow the calling database's metadata
+and establish an `ExtensionScope` for the duration of the lookup.
 
 In [lite builds](dev_guide.md#lite-builds), `INSTALL`, `LOAD`, and `UNINSTALL` return `ERR_NOT_SUPPORTED`.
 

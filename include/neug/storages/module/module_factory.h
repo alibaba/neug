@@ -24,6 +24,7 @@
 #include "neug/storages/module/module.h"
 
 namespace neug {
+class ExtensionRegistration;
 
 /**
  * @brief Database-local registry for Module implementations.
@@ -62,6 +63,7 @@ class NEUG_API ModuleFactory {
   std::unique_ptr<Module> Create(const std::string& module_type) const;
 
  private:
+  friend class ::neug::ExtensionRegistration;
   static ModuleFactory& builtins();
   mutable std::shared_mutex mutex_;
   std::unordered_map<std::string, Creator> creators_;

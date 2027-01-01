@@ -42,6 +42,7 @@
 #include "neug/main/neug_db.h"
 #include "neug/storages/checkpoint_manager.h"
 #include "neug/storages/index/index_id_accessor.h"
+#include "neug/storages/index/storage_index_manager.h"
 #include "neug/storages/module/module_factory.h"
 #include "neug/utils/exception/exception.h"
 #include "neug/utils/property/column.h"
@@ -300,6 +301,56 @@ TEST(FTSExtensionTest, UpgradeSkipsOtherVersionsAndActivatesPendingIndex) {
   EXPECT_TRUE(std::filesystem::exists(legacy));
   EXPECT_TRUE(std::filesystem::exists(tagged));
   EXPECT_TRUE(std::filesystem::exists(otherVersion));
+}
+
+TEST(FTSExtensionTest, FailedActivationDiscardsRegistrationsAndCanRetry) {
+  const auto root = FindBuildRoot();
+  ASSERT_FALSE(root.empty());
+  ScopedEnvironmentVariable home("NEUG_EXTENSION_HOME_PYENV", root);
+  TemporaryDatabaseDirectory data;
+  {
+    NeugDB seed;
+    ASSERT_TRUE(seed.Open(data.path()));
+    auto conn = seed.Connect();
+    ASSERT_TRUE(conn->Query("LOAD fts;"));
+    ASSERT_TRUE(conn->Query(
+        "CREATE NODE TABLE Item(id INT64 PRIMARY KEY, text STRING);"));
+    ASSERT_TRUE(conn->Query("CREATE INDEX item_fts ON Item USING FTS (text);"));
+  }
+  NeugDB db;
+  NeugDBConfig config(data.path().string(), 1);
+  config.auto_load_extension = false;
+  config.checkpoint_on_close = false;
+  ASSERT_TRUE(db.Open(config));
+  // Fail after Init, while opening the pending index in the LOAD workspace.
+  const auto* descriptor = db.graph().checkpoint().manifest().FindModule(
+      StorageIndexManager::GetKey("item_fts"));
+  ASSERT_NE(descriptor, nullptr);
+  auto file = descriptor->get_path("fts_file");
+  ASSERT_TRUE(file);
+  auto conn = db.Connect();
+  std::filesystem::rename(*file, *file + ".hidden");
+  auto load = conn->Query("LOAD fts;");
+  std::filesystem::rename(*file + ".hidden", *file);
+  ASSERT_FALSE(load);
+  EXPECT_NE(load.error().ToString().find("Persisted FTS index file is missing"),
+            std::string::npos)
+      << load.error().ToString();
+  EXPECT_FALSE(db.extension_manager().IsLoaded("fts"));
+  auto scope = db.extension_manager().EnterScope();
+  EXPECT_FALSE(main::MetadataRegistry::getCatalog()->containsFunction("BM25"));
+  EXPECT_EQ(ModuleFactory::instance().Create(FTSIndex::type_name()), nullptr);
+  auto pending = conn->Query("CALL SHOW_INDEXES() RETURN *;");
+  ASSERT_TRUE(pending);
+  ASSERT_EQ(pending->length(), 1);
+  EXPECT_EQ(pending->response().arrays(5).string_array().values(0), "pending");
+  auto retry = conn->Query("LOAD fts;");
+  ASSERT_TRUE(retry) << retry.error().ToString();
+  EXPECT_TRUE(main::MetadataRegistry::getCatalog()->containsFunction("BM25"));
+  auto active = conn->Query("CALL SHOW_INDEXES() RETURN *;");
+  ASSERT_TRUE(active);
+  ASSERT_EQ(active->length(), 1);
+  EXPECT_EQ(active->response().arrays(5).string_array().values(0), "active");
 }
 
 TEST(FTSExtensionTest, JiebaOptionSupportsChineseSearch) {

@@ -275,7 +275,12 @@ MvccInsertTransaction ExecutionSlot::BeginMvccInsertTransaction() {
 }
 
 SnapshotCowWriteTransaction ExecutionSlot::BeginSnapshotCowWriteTransaction() {
-  UpdateTimestampLease timestamp_lease(version_manager_);
+  return createSnapshotCowWriteTransaction(
+      UpdateTimestampLease(version_manager_));
+}
+
+SnapshotCowWriteTransaction ExecutionSlot::createSnapshotCowWriteTransaction(
+    UpdateTimestampLease timestamp_lease) {
   auto [cow_graph, planning_generation] =
       snapshot_store_.CloneCurrentForUpdate();
   return SnapshotCowWriteTransaction(std::move(cow_graph), planning_generation,
@@ -296,11 +301,7 @@ ExecutionSlot::TryBeginSnapshotCowWriteTransaction() {
     RETURN_ERROR(Status(StatusCode::ERR_SERVICE_UNAVAILABLE,
                         "The TP update lease is unavailable."));
   }
-  auto [cow_graph, planning_generation] =
-      snapshot_store_.CloneCurrentForUpdate();
-  return SnapshotCowWriteTransaction(std::move(cow_graph), planning_generation,
-                                     alloc_, *wal_writer_, snapshot_store_,
-                                     std::move(*timestamp_lease));
+  return createSnapshotCowWriteTransaction(std::move(*timestamp_lease));
 }
 
 result<CurrentCowWriteTransaction>
@@ -341,13 +342,14 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
   }
 
   const bool shared = cache_mode == QueryCacheMode::kShared;
-  const auto generation = stats.planning_generation();
+  const execution::PlanGeneration generation(stats.planning_generation(),
+                                             extension_manager_.generation());
   if (shared) {
     if (auto plan = plan_cache_.Lookup(generation, query)) {
       return plan;
     }
 #ifdef NEUG_BUILD_TEST
-    InvokeQueryCacheMissHook(generation);
+    InvokeQueryCacheMissHook(generation.graph);
 #endif
   }
 
@@ -366,14 +368,15 @@ result<std::shared_ptr<execution::PreparedGraphRead>>
 ExecutionSlot::PrepareGraphRead(const SnapshotReadTransaction& transaction,
                                 std::string_view name) {
   const auto stats = transaction.statistic();
-  const auto generation = stats.planning_generation();
+  const execution::PlanGeneration generation(stats.planning_generation(),
+                                             extension_manager_.generation());
   if (auto plan =
           plan_cache_.Lookup<execution::PreparedGraphRead>(generation, name)) {
     return plan;
   }
 
 #ifdef NEUG_BUILD_TEST
-  InvokeQueryCacheMissHook(generation);
+  InvokeQueryCacheMissHook(generation.graph);
 #endif
   const auto* planner = dynamic_cast<const GOptPlanner*>(planner_.get());
   if (!planner) {
@@ -476,36 +479,47 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
     response.set_row_count(0);
     return Status::OK();
   }
-  auto load_result = extension_manager_.LoadExtension(info.name);
-  if (!load_result) {
-    return load_result.error();
-  }
+  // An existing transaction can call IsLoaded before releasing admission.
+  // Wait for it before taking the extension mutex. Keep the COW workspace
+  // inside the loading scope so failed plugin indexes die before dlclose.
+  auto load = [&](const ExtensionManager::Activate& activate) -> Status {
+    auto loaded = extension_manager_.LoadExtension(info.name, activate);
+    if (!loaded) {
+      return loaded.error();
+    }
+    response.set_row_count(0);
+    return Status::OK();
+  };
   if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
-    auto txn = CurrentCowWriteTransaction::Begin(
-        CurrentGraphWriteGuard::Acquire(version_manager_, snapshot_store_),
-        alloc_, snapshot_store_, *wal_writer_);
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
-    RETURN_IF_NOT_OK(txn.Commit());
-  } else {
-    auto txn = BeginSnapshotCowWriteTransaction();
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
-    if (!txn.Commit()) {
-      return Status(StatusCode::ERR_WAL_WRITE_FAIL,
-                    "Failed to commit extension index activation");
-    }
+    auto guard =
+        CurrentGraphWriteGuard::Acquire(version_manager_, snapshot_store_);
+    return load([&](const ExtensionManager::Publish& publish) -> Status {
+      auto txn = CurrentCowWriteTransaction::Begin(
+          std::move(guard), alloc_, snapshot_store_, *wal_writer_);
+      auto storage = txn.OpenStorage();
+      auto activated = storage.ActivateIndexes();
+      if (!activated) {
+        return activated.error();
+      }
+      return publish([&] { return txn.Commit(); });
+    });
   }
-  response.set_row_count(0);
-  return Status::OK();
+  UpdateTimestampLease lease(version_manager_);
+  return load([&](const ExtensionManager::Publish& publish) -> Status {
+    auto txn = createSnapshotCowWriteTransaction(std::move(lease));
+    auto storage = txn.OpenStorage();
+    auto activated = storage.ActivateIndexes();
+    if (!activated) {
+      return activated.error();
+    }
+    return publish([&] {
+      if (!txn.Commit()) {
+        return Status(StatusCode::ERR_WAL_WRITE_FAIL,
+                      "Failed to commit extension index activation");
+      }
+      return Status::OK();
+    });
+  });
 }
 
 Status ExecutionSlot::validatePlan(AccessMode mode,
