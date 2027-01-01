@@ -86,6 +86,10 @@ class NEUG_API Catalog final {
                                  bool useInternal = false) const {
     return registry_.getFunctionEntry(name, useInternal);
   }
+  const function::Function* getFunctionWithSignature(
+      const std::string& signatureName) const {
+    return registry_.getFunctionWithSignature(signatureName);
+  }
   std::vector<FunctionCatalogEntry*> getFunctionEntries() const {
     return registry_.getFunctionEntries();
   }

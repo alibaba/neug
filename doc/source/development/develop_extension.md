@@ -152,6 +152,11 @@ with the core or use separate extension homes.
 - For binding and optimization, use the view from the client context.
   `catalog::Catalog` remains the C++ name used by callbacks and
   `catalog::CatalogView` is an alias for it. The view only exposes lookups.
+  To resolve an exact overload, replace
+  `client.getCatalog()->ptrCast<catalog::GCatalog>()->getFunctionWithSignature(signature)`
+  with `client.getCatalog()->getFunctionWithSignature(signature)`. The result
+  is a borrowed `const function::Function*`. Use `constPtrCast<T>()` to
+  inspect a specific function type.
   If you called `clone(&schema)` directly, construct
   `catalog::CatalogView view(manager.getCatalogRegistry(), schema);` instead.
   Keep the manager and schema alive while using the view.

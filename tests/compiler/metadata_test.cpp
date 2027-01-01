@@ -25,6 +25,7 @@
 #include "neug/compiler/planner/operator/logical_get_v.h"
 #include "neug/compiler/planner/operator/scan/logical_scan_node_table.h"
 #include "neug/storages/graph/graph_stats.h"
+#include "neug/utils/exception/exception.h"
 
 namespace neug {
 namespace gopt {
@@ -164,6 +165,28 @@ TEST(CatalogCompatibilityTest, EmptyScansDoNotRequireACatalog) {
   EXPECT_TRUE(scan.getNodeType(nullptr)->nodeTables.empty());
   EXPECT_TRUE(get_v.getNodeType(nullptr)->nodeTables.empty());
   EXPECT_FALSE(scan.getPrimaryKey(nullptr));
+}
+
+TEST_F(MetaDataTest, BindingResolvesExactOverloadsInItsOwnRegistry) {
+  main::ClientContext client(getCompilation());
+  const auto& view = *client.getCatalog();
+  static_assert(std::is_same_v<decltype(view.getFunctionWithSignature("ABS()")),
+                               const function::Function*>);
+  const auto& overloads = database->getCatalogRegistry()
+                              .getFunctionEntry("ABS")
+                              ->constCast<catalog::FunctionCatalogEntry>()
+                              .getFunctionSet();
+  ASSERT_GT(overloads.size(), 1u);
+
+  // A nested extension scope must not redirect an existing binding callback.
+  main::MetadataManager other;
+  ExtensionScope nested(other);
+  for (const auto& overload : overloads) {
+    EXPECT_EQ(view.getFunctionWithSignature(overload->signatureName),
+              overload.get());
+  }
+  EXPECT_THROW(view.getFunctionWithSignature("ABS()"),
+               exception::CatalogException);
 }
 
 TEST_F(MetaDataTest, RegistrationVisibilityFollowsTheDatabase) {
