@@ -92,6 +92,15 @@ Example: Load PARQUET Extension
 LOAD PARQUET;
 ```
 
+Other connections can use the new functions once `LOAD` succeeds. If
+initialization or index activation fails, fix the cause and retry `LOAD`
+on the same database. The failed attempt leaves pending indexes pending
+and discards new registrations.
+
+The first successful load invalidates cached Cypher and projected graph
+plans so subsequent requests can use the new optimizer rules. Repeating
+`LOAD` for an already loaded extension skips initialization.
+
 ### List Extensions
 
 Use the `CALL` command to view currently loaded extensions. This command outputs the extension name and description.

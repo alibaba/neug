@@ -31,6 +31,13 @@ std::string ExtensionManager::NormalizeExtensionName(std::string name) {
   return name;
 }
 
+result<ExtensionManager::LoadResult> ExtensionManager::LoadExtension(
+    const std::string& name) {
+  return LoadExtension(name, [](const Publish& publish) {
+    return publish([] { return Status::OK(); });
+  });
+}
+
 bool ExtensionManager::IsLoaded(const std::string& name) const {
   std::lock_guard<std::mutex> lock(mutex_);
   return loaded_extensions_.contains(NormalizeExtensionName(name));

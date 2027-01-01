@@ -22,6 +22,9 @@
 
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,8 +72,21 @@ class ExtensionManager {
   result<LoadResult> LoadExtension(const std::string& name);
   Status UninstallExtension(const std::string& name);
   bool IsLoaded(const std::string& name) const;
+  uint64_t generation() const {
+    return generation_.load(std::memory_order_acquire);
+  }
 
  private:
+  friend class ExecutionSlot;
+
+  // Acquire graph write access and activate indexes before taking any
+  // publication locks. Commit with the registries locked only at the end.
+  using Commit = std::function<Status()>;
+  using Publish = std::function<Status(const Commit&)>;
+  using Activate = std::function<Status(const Publish&)>;
+  result<LoadResult> LoadExtension(const std::string& name,
+                                   const Activate& activate);
+
   struct LoadedExtension {
     std::string library_path;
     void* handle = nullptr;
@@ -81,6 +97,7 @@ class ExtensionManager {
 
   // Borrowed from NeugDB for the lifetime of this open database.
   main::MetadataManager& owner_;
+  std::atomic<uint64_t> generation_{0};
   mutable std::mutex mutex_;
   std::unordered_map<std::string, LoadedExtension> loaded_extensions_;
 };

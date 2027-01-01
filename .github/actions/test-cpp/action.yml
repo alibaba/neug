@@ -169,6 +169,7 @@ runs:
     run: |
       set -euo pipefail
       test -f "${GITHUB_WORKSPACE}/build/extension/v$(cat NEUG_VERSION)/test_out_of_tree/libtest_out_of_tree.neug_extension"
+      ctest --test-dir "${GITHUB_WORKSPACE}/build" --output-on-failure --no-tests=error -R '^test_duplicate_extension_load$'
 
   - name: Run Extension C++ Test
     if: inputs.extensions != ''

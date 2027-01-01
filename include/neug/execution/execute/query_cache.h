@@ -14,6 +14,7 @@
  */
 #pragma once
 
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -74,12 +75,23 @@ struct CacheKey {
 using PlanCacheMap =
     std::unordered_map<CacheKey, CacheValue, CacheKey::Hash, CacheKey::Equal>;
 
+// LOAD is database-wide, independent of graph snapshots. A reader pinned
+// before DDL can use new rules, but must never publish an older rule set.
+struct PlanGeneration {
+  uint64_t extensions;
+  uint64_t graph;
+
+  PlanGeneration(uint64_t graph, uint64_t extensions = 0)
+      : extensions(extensions), graph(graph) {}
+  auto operator<=>(const PlanGeneration&) const = default;
+};
+
 // L2 is shared by the slots of one database. A miss never changes its
 // generation: compilation can fail or finish after a newer plan is published.
 class GlobalQueryCache {
  public:
   template <typename Plan = PreparedQuery>
-  std::shared_ptr<Plan> Lookup(uint64_t generation,
+  std::shared_ptr<Plan> Lookup(PlanGeneration generation,
                                std::string_view text) const {
     std::shared_lock lock(mutex_);
     if (generation != planning_generation_) {
@@ -94,7 +106,8 @@ class GlobalQueryCache {
   // Return the plan the caller should use. Concurrent misses for the same
   // generation and query must all adopt the first plan inserted into L2.
   template <typename Plan>
-  std::shared_ptr<Plan> InsertOrGet(uint64_t generation, std::string_view text,
+  std::shared_ptr<Plan> InsertOrGet(PlanGeneration generation,
+                                    std::string_view text,
                                     std::shared_ptr<Plan> candidate) {
     std::unique_lock lock(mutex_);
     if (generation < planning_generation_) {
@@ -113,7 +126,7 @@ class GlobalQueryCache {
   }
 
  private:
-  uint64_t planning_generation_{0};
+  PlanGeneration planning_generation_{0};
   PlanCacheMap cache_;
   mutable std::shared_mutex mutex_;
 };
@@ -126,7 +139,8 @@ class LocalQueryCache {
       : global_cache_(std::move(global_cache)) {}
 
   template <typename Plan = PreparedQuery>
-  std::shared_ptr<Plan> Lookup(uint64_t generation, std::string_view text) {
+  std::shared_ptr<Plan> Lookup(PlanGeneration generation,
+                               std::string_view text) {
     SetGeneration(generation);
     auto key = CacheKey::For<Plan>(text);
     auto it = cache_.find(key);
@@ -141,7 +155,8 @@ class LocalQueryCache {
   }
 
   template <typename Plan>
-  std::shared_ptr<Plan> InsertOrGet(uint64_t generation, std::string_view text,
+  std::shared_ptr<Plan> InsertOrGet(PlanGeneration generation,
+                                    std::string_view text,
                                     std::shared_ptr<Plan> candidate) {
     SetGeneration(generation);
     auto plan =
@@ -151,7 +166,7 @@ class LocalQueryCache {
   }
 
  private:
-  void SetGeneration(uint64_t generation) {
+  void SetGeneration(PlanGeneration generation) {
     if (planning_generation_ != generation) {
       cache_.clear();
       planning_generation_ = generation;
@@ -159,7 +174,7 @@ class LocalQueryCache {
   }
 
   std::shared_ptr<GlobalQueryCache> global_cache_;
-  uint64_t planning_generation_{0};
+  PlanGeneration planning_generation_{0};
   PlanCacheMap cache_;
 };
 

@@ -62,6 +62,27 @@ TEST(QueryCacheTest, PrivateCompilationBypassesBothCacheLevels) {
   EXPECT_EQ(cache->Lookup(generation, original), shared);
 }
 
+TEST(QueryCacheTest, LateCompilerCannotRepublishBeforeLoadPlans) {
+  auto global = std::make_shared<GlobalQueryCache>();
+  LocalQueryCache late(global), current(global);
+  // A reader of graph 7 can see the new rules while a compilation for
+  // graph 8 with the old rules is still running.
+  const PlanGeneration before(8, 0), after(7, 1);
+  const std::string query = "RETURN 1";
+  auto graph = std::make_shared<PreparedGraphRead>();
+  late.InsertOrGet(before, query, MakePlan());
+  late.InsertOrGet(before, "roads", graph);
+  EXPECT_FALSE(current.Lookup(after, query));
+  EXPECT_FALSE(current.Lookup<PreparedGraphRead>(after, "roads"));
+  auto fresh = current.InsertOrGet(after, query, MakePlan());
+  auto fresh_graph = current.InsertOrGet(after, "roads",
+                                         std::make_shared<PreparedGraphRead>());
+  late.InsertOrGet(before, query, MakePlan());
+  late.InsertOrGet(before, "roads", graph);
+  EXPECT_EQ(late.Lookup(after, query), fresh);
+  EXPECT_EQ(late.Lookup<PreparedGraphRead>(after, "roads"), fresh_graph);
+}
+
 TEST(QueryCacheTest, ConcurrentWriteBacksAdoptTheSamePlanInBothSlots) {
   auto global = std::make_shared<GlobalQueryCache>();
   LocalQueryCache first(global), second(global);

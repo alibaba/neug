@@ -341,13 +341,14 @@ result<std::shared_ptr<execution::PreparedQuery>> ExecutionSlot::prepareQuery(
   }
 
   const bool shared = cache_mode == QueryCacheMode::kShared;
-  const auto generation = stats.planning_generation();
+  const execution::PlanGeneration generation(stats.planning_generation(),
+                                             extension_manager_.generation());
   if (shared) {
     if (auto plan = plan_cache_.Lookup(generation, query)) {
       return plan;
     }
 #ifdef NEUG_BUILD_TEST
-    InvokeQueryCacheMissHook(generation);
+    InvokeQueryCacheMissHook(generation.graph);
 #endif
   }
 
@@ -366,14 +367,15 @@ result<std::shared_ptr<execution::PreparedGraphRead>>
 ExecutionSlot::PrepareGraphRead(const SnapshotReadTransaction& transaction,
                                 std::string_view name) {
   const auto stats = transaction.statistic();
-  const auto generation = stats.planning_generation();
+  const execution::PlanGeneration generation(stats.planning_generation(),
+                                             extension_manager_.generation());
   if (auto plan =
           plan_cache_.Lookup<execution::PreparedGraphRead>(generation, name)) {
     return plan;
   }
 
 #ifdef NEUG_BUILD_TEST
-  InvokeQueryCacheMissHook(generation);
+  InvokeQueryCacheMissHook(generation.graph);
 #endif
   const auto* planner = dynamic_cast<const GOptPlanner*>(planner_.get());
   if (!planner) {
@@ -476,33 +478,36 @@ Status ExecutionSlot::executeAdmin(const AdminRequest& request,
     response.set_row_count(0);
     return Status::OK();
   }
-  auto load_result = extension_manager_.LoadExtension(info.name);
+  auto load_result = extension_manager_.LoadExtension(
+      info.name, [&](const ExtensionManager::Publish& publish) -> Status {
+        if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
+          auto txn = CurrentCowWriteTransaction::Begin(
+              CurrentGraphWriteGuard::Acquire(version_manager_,
+                                              snapshot_store_),
+              alloc_, snapshot_store_, *wal_writer_);
+          auto storage = txn.OpenStorage();
+          auto activated = storage.ActivateIndexes();
+          if (!activated) {
+            return activated.error();
+          }
+          return publish([&] { return txn.Commit(); });
+        }
+        auto txn = BeginSnapshotCowWriteTransaction();
+        auto storage = txn.OpenStorage();
+        auto activated = storage.ActivateIndexes();
+        if (!activated) {
+          return activated.error();
+        }
+        return publish([&] {
+          if (!txn.Commit()) {
+            return Status(StatusCode::ERR_WAL_WRITE_FAIL,
+                          "Failed to commit extension index activation");
+          }
+          return Status::OK();
+        });
+      });
   if (!load_result) {
     return load_result.error();
-  }
-  if (execution_strategy_ == QueryExecutionStrategy::kDirect) {
-    auto txn = CurrentCowWriteTransaction::Begin(
-        CurrentGraphWriteGuard::Acquire(version_manager_, snapshot_store_),
-        alloc_, snapshot_store_, *wal_writer_);
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
-    RETURN_IF_NOT_OK(txn.Commit());
-  } else {
-    auto txn = BeginSnapshotCowWriteTransaction();
-    auto storage = txn.OpenStorage();
-    auto activated = storage.ActivateIndexes();
-    if (!activated) {
-      txn.Abort();
-      return activated.error();
-    }
-    if (!txn.Commit()) {
-      return Status(StatusCode::ERR_WAL_WRITE_FAIL,
-                    "Failed to commit extension index activation");
-    }
   }
   response.set_row_count(0);
   return Status::OK();

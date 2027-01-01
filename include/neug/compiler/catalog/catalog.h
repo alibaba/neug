@@ -36,6 +36,7 @@ struct DBConfig;
 }  // namespace neug::main
 
 namespace neug {
+class ExtensionRegistration;
 namespace main {
 class AttachedKuzuDatabase;
 }  // namespace main
@@ -73,6 +74,7 @@ class SequenceCatalogEntry;
 class IndexCatalogEntry;
 
 class NEUG_API Catalog {
+  friend class ::neug::ExtensionRegistration;
   friend class main::AttachedKuzuDatabase;
   friend class neug::extension::ExtensionAPI;
 
