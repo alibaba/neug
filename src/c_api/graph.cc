@@ -140,10 +140,12 @@ struct EdgeCache {
     return repeated;
   }
 
-  PredicatePage* Resolve(uintptr_t block) {
+  PredicatePage* Resolve(uintptr_t block, bool create = true) {
+    if (last && block == last_block)
+      return last;
     auto found = pages.find(block);
     if (found == pages.end()) {
-      if (!visited.budget.pages)
+      if (!create || !visited.budget.pages)
         return nullptr;
       found = pages.try_emplace(block).first;
       --visited.budget.pages;
@@ -153,13 +155,51 @@ struct EdgeCache {
     return last;
   }
 
+  // Each direction of a relation has one fixed layout. Adjacent records
+  // map to adjacent bits even when the stride is not a power of two.
+  static uintptr_t Key(const NbrIterator& it, bool incoming) {
+    const auto slot = reinterpret_cast<uintptr_t>(it.cur) /
+                      static_cast<size_t>(it.cfg.stride);
+    // Every record holds at least a vid_t, leaving the high bit free.
+    constexpr auto direction = uintptr_t{1}
+                               << (std::numeric_limits<uintptr_t>::digits - 1);
+    return incoming ? slot | direction : slot;
+  }
+
+  bool Window(const NbrIterator& it, bool incoming, size_t count,
+              uint64_t& bits) {
+    if (!last || !count || count > 64)
+      return false;
+    const auto key = Key(it, incoming);
+    const auto block = key / kSlots;
+    const auto offset = key % kSlots;
+    if (offset + count > kSlots)
+      return false;
+    const auto* page = Resolve(block, false);
+    if (!page)
+      return false;
+    const auto word = offset / 64;
+    const auto shift = offset % 64;
+    auto extract = [&](const Mask& mask) {
+      uint64_t value = mask[word] >> shift;
+      if (shift + count > 64)
+        value |= mask[word + 1] << (64 - shift);
+      return value;
+    };
+    const auto required = ~uint64_t{0} >> (64 - count);
+    if ((extract(page->known) & required) != required)
+      return false;
+    bits = extract(page->accepted) & required;
+    return true;
+  }
+
   template <class Eval>
-  bool Test(const void* record, Eval eval) {
+  bool Test(const NbrIterator& it, bool incoming, Eval eval) {
     // Every visible record remains borrowed for the callback, as for spans.
     // Parallel edges have distinct slots. Relocated rows use fresh keys.
-    const auto key = reinterpret_cast<uintptr_t>(record) / sizeof(vid_t);
+    const auto key = Key(it, incoming);
     const auto block = key / kSlots;
-    auto* page = last && block == last_block ? last : Resolve(block);
+    auto* page = Resolve(block);
     if (!page)
       return eval();
     if (auto hit = page->Lookup(key))
@@ -385,10 +425,14 @@ struct EdgeCursor {
   const Nodes* root;
   vid_t id;
   bool incoming;
-  bool repeated;
-  size_t next;
-  const Relation* relation;
-  NbrIterator it;
+  enum class Mode : uint8_t { Direct, Cached, Batch };
+  Mode mode = Mode::Direct;
+  uint8_t remaining = 0;
+  size_t next = 0;
+  const Relation* relation = nullptr;
+  NbrIterator it{};
+  // Bit zero refers to it.cur. A zero mask has no pending matches.
+  uint64_t selected = 0;
 
   // Keep the cursor in registers on the complete-row path. Only the
   // fallback needs to materialize it in the caller's storage.
@@ -400,7 +444,27 @@ struct EdgeCursor {
     Require(root && (root->prefix | id) == static_cast<uint64_t>(node) &&
                 root->Contains(id),
             "Node is outside the projection", NEUG_ERROR_INDEX);
-    return {root.get(), id, direction == NEUG_INCOMING, false, 0, nullptr, {}};
+    return {root.get(), id, direction == NEUG_INCOMING};
+  }
+
+  // Borrow only a physically contiguous sequence from the read snapshot.
+  // Advancing the storage iterator skips invisible records, including holes
+  // just after the last requested edge. The caller can fall back on any gap.
+  static NEUG_ALWAYS_INLINE size_t ContiguousCount(NbrIterator probe,
+                                                   const Nodes& other,
+                                                   const void* end) {
+    const auto stride = static_cast<size_t>(probe.cfg.stride);
+    const auto* first = static_cast<const char*>(probe.cur);
+    size_t count = 0;
+    do {
+      if (!other.vertices.valid(*probe))
+        return 0;
+      ++probe;
+      ++count;
+      if (probe.cur != first + count * stride)
+        return 0;
+    } while (probe.cur != end);
+    return count;
   }
 
   // Never advance this cursor on a miss. A degree can include tombstones
@@ -429,15 +493,9 @@ struct EdgeCursor {
       return false;
     const auto* first = static_cast<const unsigned char*>(row.start_ptr);
     const auto stride = static_cast<size_t>(row.cfg.stride);
-    size_t count = 0;
-    do {
-      if (!other.vertices.valid(*current))
-        return false;
-      ++current;
-      ++count;
-      if (current.cur != first + count * stride)
-        return false;
-    } while (current.cur != current.end);
+    const size_t count = ContiguousCount(current, other, current.end);
+    if (!count)
+      return false;
     span.neighbors = {first, count, stride, other.prefix};
     span.relationship_type = rule.triplet.edge_label;
     span.weight_type = rule.weight_type;
@@ -477,12 +535,70 @@ struct EdgeCursor {
           relation->triplet, incoming ? neighbor : id, incoming ? id : neighbor,
           it.get_data_ptr());
     };
-    return repeated ? relation->cache->Test(it.cur, eval) : eval();
+    if (mode == Mode::Direct)
+      return eval();
+    return relation->cache->Test(it, incoming, eval);
+  }
+
+  // Only batch fully evaluated edge predicates, without endpoint predicates.
+  // Never evaluate a new predicate or read a weight ahead of the caller.
+  bool SelectWindow() {
+    const auto stride = static_cast<size_t>(it.cfg.stride);
+    const size_t size =
+        (static_cast<const char*>(it.end) - static_cast<const char*>(it.cur)) /
+        stride;
+    size_t width = std::min<size_t>(size, 64);
+    uint64_t bits;
+    if (!relation->cache->Window(it, incoming, width, bits))
+      return false;
+
+    // Keep a run that crosses the word boundary together. Let the next
+    // window start with its first edge. A full word falls back to TakeRun.
+    if (size > width) {
+      width -= std::countl_one(bits);
+      if (!width)
+        return false;
+      if (width < 64)
+        bits &= (uint64_t{1} << width) - 1;
+    }
+    // The cache only proves predicate results. Recheck MVCC and endpoints
+    // through the same iterator as the scalar path before borrowing any run.
+    const auto* end = static_cast<const char*>(it.cur) + width * stride;
+    if (!ContiguousCount(it, Neighbors(), end))
+      return false;
+    remaining = static_cast<uint8_t>(width);
+    Position(bits);
+    return true;
+  }
+
+  void Position(uint64_t bits) {
+    const unsigned skip = bits ? std::countr_zero(bits) : remaining;
+    it.cur = static_cast<const char*>(it.cur) + skip * it.cfg.stride;
+    remaining -= skip;
+    selected = bits ? bits >> skip : 0;
+  }
+
+  void Advance() {
+    if (selected)
+      Position(selected & (selected - 1));
+    else
+      ++it;
   }
 
   bool Seek() {
+    if (selected)
+      return true;
     const auto& rules = incoming ? root->incoming : root->outgoing;
     for (;;) {
+      while (mode == Mode::Batch && it.cur != it.end) {
+        if (!SelectWindow()) {
+          // Do not retry the same incomplete word for each span on a miss.
+          mode = Mode::Cached;
+          break;
+        }
+        if (selected)
+          return true;
+      }
       while (it.cur != it.end) {
         if (Matches())
           return true;
@@ -493,8 +609,10 @@ struct EdgeCursor {
       relation = rules[next++];
       const auto& view = incoming ? relation->incoming : relation->outgoing;
       it = view.get_edges(id).begin();
-      repeated = relation->cache && it.cur != it.end &&
-                 relation->cache->Repeated(id, incoming);
+      mode = Mode::Direct;
+      if (relation->cache && it.cur != it.end &&
+          relation->cache->Repeated(id, incoming))
+        mode = Neighbors().filter.all ? Mode::Batch : Mode::Cached;
     }
   }
 
@@ -505,6 +623,11 @@ struct EdgeCursor {
     const auto* first = static_cast<const unsigned char*>(it.cur);
     const auto stride = static_cast<size_t>(it.cfg.stride);
     size_t count = 0;
+    if (selected) {
+      count = single ? 1 : std::countr_one(selected);
+      Position(count == 64 ? 0 : selected & (~uint64_t{0} << count));
+      return {first, count, stride, Neighbors().prefix};
+    }
     for (;;) {
       ++count;
       ++it;
@@ -671,7 +794,7 @@ neug_status neug_graph_edges_next(neug_edge_cursor* cursor,
       edge = {state.incoming ? other : root, state.incoming ? root : other,
               state.relation->triplet.edge_label,
               state.relation->Weight(state.it)};
-      ++state.it;
+      state.Advance();
       present = 1;
     }
     state.Save(cursor);
