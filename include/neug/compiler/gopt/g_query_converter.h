@@ -26,7 +26,6 @@
 #include "neug/compiler/common/copier_config/file_scan_info.h"
 #include "neug/compiler/common/types/types.h"
 #include "neug/compiler/gopt/g_alias_manager.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_ddl_converter.h"
 #include "neug/compiler/gopt/g_expr_converter.h"
 #include "neug/compiler/gopt/g_type_converter.h"

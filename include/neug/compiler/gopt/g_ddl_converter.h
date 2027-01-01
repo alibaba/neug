@@ -17,8 +17,8 @@
 
 #include <memory>
 #include <string>
+#include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/catalog/catalog_entry/catalog_entry_type.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_expr_converter.h"
 #include "neug/compiler/gopt/g_type_converter.h"
 #include "neug/compiler/planner/operator/ddl/logical_alter.h"

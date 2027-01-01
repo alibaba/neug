@@ -38,7 +38,6 @@
 #include <vector>
 #include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/gopt/g_alias_manager.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_constants.h"
 #include "neug/compiler/gopt/g_node_table.h"
 #include "neug/compiler/gopt/g_physical_convertor.h"
@@ -162,9 +161,15 @@ class GOptTest : public ::testing::Test {
     return Utils::readString(path);
   }
 
-  catalog::Catalog& getCatalog() {
-    return compilation ? compilation->getCatalog() : *database->getCatalog();
+  main::CompilationContext& getCompilation() {
+    if (!compilation) {
+      compilation = std::make_unique<main::CompilationContext>(
+          *database, GraphStats(currentSchema, ""));
+    }
+    return *compilation;
   }
+
+  catalog::CatalogView& getCatalog() { return getCompilation().getCatalog(); }
 
   std::string getGOptResourcePath(const std::string& resourceName) {
     return Utils::getTestResourcePath("resources/" + resourceName);
@@ -198,11 +203,7 @@ class GOptTest : public ::testing::Test {
   }
 
   std::unique_ptr<planner::LogicalPlan> planLogical(const std::string& query) {
-    if (!compilation) {
-      compilation = std::make_unique<main::CompilationContext>(
-          *database, GraphStats(currentSchema, ""));
-    }
-    main::ClientContext ctx(*compilation);
+    main::ClientContext ctx(getCompilation());
     auto statement = ctx.prepare(query);
     return std::move(statement->logicalPlan);
   }

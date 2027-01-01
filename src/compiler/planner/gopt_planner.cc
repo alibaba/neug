@@ -21,10 +21,10 @@ limitations under the License.
 #include <yaml-cpp/node/emit.h>
 
 #include "neug/common/extension_scope.h"
+#include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/common/case_insensitive_map.h"
 #include "neug/compiler/common/string_utils.h"
 #include "neug/compiler/function/gds/gds_graph.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_expr_converter.h"
 #include "neug/compiler/gopt/g_physical_convertor.h"
 #include "neug/compiler/gopt/g_result_schema.h"
@@ -54,12 +54,12 @@ result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
 result<physical::Subgraph> GOptPlanner::compileProjectedGraph(
     const std::string& name, const GraphStats& stats,
     void (*validateEdge)(const EdgeSchema&), bool& cacheable) const {
-  auto entry = stats.schema().GetGraphEntry(name);
+  main::CompilationContext compilation(*metadata_, stats);
+  auto entry = compilation.getCatalog().getGraphEntry(name);
   if (!entry) {
     RETURN_ERROR(entry.error());
   }
   ExtensionScope scope(*metadata_);
-  main::CompilationContext compilation(*metadata_, stats);
   main::ClientContext context(compilation);
   auto bound =
       graph::GDSFunction::bindGraphEntry(context, **entry, validateEdge);

@@ -101,27 +101,36 @@ In [lite builds](dev_guide.md#lite-builds), `INSTALL`, `LOAD`, and `UNINSTALL` r
 
 ## Database and compilation lifetimes
 
-Each successful `NeugDB::Open()` creates one `MetadataManager` for the
-database's function, type and rule registries, extension registrations,
-module factories, memory manager and file systems. `PrepareForServing()`
-keeps these registrations. After `Close()`, reopening starts with fresh
-registries and follows `auto_load_extension`. A retained `GetPlanner()`
-handle keeps its original registries alive. It does not pin a graph.
+Each successful `NeugDB::Open()` creates a `MetadataManager`. Its
+`CatalogRegistry` holds functions, types and optimizer rules. The manager
+also owns extension registrations, module factories, the memory manager
+and file systems. `PrepareForServing()` keeps these registrations.
+After `Close()`, reopening starts with fresh registries and follows
+`auto_load_extension`. A retained `GetPlanner()` handle keeps its original
+registries alive. It does not pin a graph.
 
-For example, a reader may pin a graph where `person.name` exists before
-another transaction renames it to `username`. When the reader compiles
-`RETURN n.name AS display_name`, its catalog still resolves `name`.
-The alias belongs to that query. The next reader sees `username`.
-Both readers can use the same registered functions.
+Each `CompilationContext` holds a `CatalogView` by value. The view looks up
+functions, types and rules in the database registry. It resolves tables,
+properties and projected graphs in the schema pinned by the caller's
+transaction. Cypher and projected graph compilation use the same lookup
+rules.
+
+For example, reader A pins a graph containing `person.name`. A writer
+renames the property to `username` and commits. Reader B then opens a
+transaction. A can still compile `MATCH (n:person) RETURN count(n.name)`.
+B uses `count(n.username)`. Both look up the same registered `count`
+function. A successful `LOAD` publishes additions to that registry.
+A failed `LOAD` discards them. An existing view sees new registrations
+only after successful publication.
 
 ### Updating C++ integrations
 
 Rebuild C++ applications and native extensions with matching headers and
-libraries. The layouts of `NeugDB`, `MetadataManager` and the planner have
-changed. The C and Rust APIs are unchanged. NeuG selects native extensions
-by the exact NeuG version. When switching between development builds with
-the same version, rebuild the extensions with the core or use separate
-extension homes.
+libraries. The layouts of `NeugDB`, `MetadataManager`, the planner and
+`Catalog` have changed. The C and Rust APIs are unchanged.
+NeuG selects native extensions by the exact NeuG version. When switching
+between development builds with the same version, rebuild the extensions
+with the core or use separate extension homes.
 
 - For a scoped lookup, keep `auto scope = db.extension_manager().EnterScope();`
   alive for the duration of the lookup. It restores the previous database on
@@ -136,7 +145,16 @@ extension homes.
   fourth argument that receives the compiler's cacheability decision.
   Projections that depend on values computed at bind time are recompiled
   for each read.
-- The planner constructs a `CompilationContext` with a local catalog view.
+- Use `ExtensionAPI` in `Init` to register functions and rules. During
+  initialization, `MetadataRegistry::getCatalog()` points at the staged
+  registry. Database code accesses its registry with
+  `MetadataManager::getCatalogRegistry()`.
+- For binding and optimization, use the view from the client context.
+  `catalog::Catalog` remains the C++ name used by callbacks and
+  `catalog::CatalogView` is an alias for it. The view only exposes lookups.
+  If you called `clone(&schema)` directly, construct
+  `catalog::CatalogView view(manager.getCatalogRegistry(), schema);` instead.
+  Keep the manager and schema alive while using the view.
   Physical plan conversion reads that view through a `const Catalog&`.
   Extension code can continue to use `ClientContext::getCatalog()` and
   `ClientContext::getMemoryManager()`. Both return borrowed pointers.

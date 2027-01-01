@@ -16,11 +16,11 @@
 #include "neug/compiler/gopt/g_ddl_converter.h"
 
 #include "neug/compiler/binder/ddl/bound_alter_info.h"
+#include "neug/compiler/catalog/catalog.h"
 #include "neug/compiler/catalog/catalog_entry/catalog_entry_type.h"
 #include "neug/compiler/catalog/catalog_entry/table_catalog_entry.h"
 #include "neug/compiler/common/enums/alter_type.h"
 #include "neug/compiler/common/enums/expression_type.h"
-#include "neug/compiler/gopt/g_catalog.h"
 #include "neug/compiler/gopt/g_constants.h"
 #include "neug/compiler/gopt/g_query_converter.h"
 #include "neug/compiler/gopt/g_type_utils.h"

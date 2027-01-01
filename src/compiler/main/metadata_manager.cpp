@@ -22,12 +22,12 @@
 
 #include "neug/compiler/main/metadata_manager.h"
 
-#include "neug/compiler/gopt/g_catalog.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 
 namespace neug::main {
 
 MetadataManager::MetadataManager()
-    : catalog(std::make_unique<catalog::GCatalog>()),
+    : registry(std::make_unique<catalog::CatalogRegistry>()),
       memoryManager(std::make_unique<storage::MemoryManager>()),
       vfs(std::make_unique<fsys::FileSystemRegistry>()) {}
 

@@ -22,26 +22,15 @@
 
 #include "neug/compiler/catalog/catalog.h"
 
+#include <algorithm>
 #include <limits>
+#include <tuple>
 
-#include "neug/compiler/catalog/catalog_entry/function_catalog_entry.h"
-#include "neug/compiler/catalog/catalog_entry/rule_catalog_entry.h"
-#include "neug/compiler/catalog/catalog_entry/type_catalog_entry.h"
-#include "neug/compiler/common/case_insensitive_map.h"
-#include "neug/compiler/common/serializer/deserializer.h"
-#include "neug/compiler/common/serializer/serializer.h"
 #include "neug/compiler/common/string_format.h"
 #include "neug/compiler/common/string_utils.h"
-#include "neug/compiler/extension/extension_api.h"
-#include "neug/compiler/extension/extension_manager.h"
-#include "neug/compiler/function/function_collection.h"
-#include "neug/compiler/function/scalar_function.h"
-#include "neug/compiler/main/option_config.h"
 #include "neug/utils/exception/exception.h"
 
-using namespace neug::binder;
 using namespace neug::common;
-using namespace neug::storage;
 
 namespace neug {
 namespace catalog {
@@ -57,65 +46,31 @@ bool nameEquals(std::string_view lhs, std::string_view rhs) {
 }
 }  // namespace
 
-Catalog::Catalog() : schema{nullptr}, version{0} { initCatalogSets(); }
-
-Catalog::Catalog(const std::string& directory, VirtualFileSystem* vfs)
-    : schema{nullptr}, version{0} {}
-
-std::unique_ptr<Catalog> Catalog::clone(const Schema* schema) const {
-  auto cloned = std::make_unique<Catalog>(*this);
-  cloned->setSchema(schema);
-  return cloned;
-}
-
-void Catalog::setSchema(const Schema* schema) {
-  this->schema = schema;
-  incrementVersion();
-}
-
-void Catalog::initCatalogSets() {
-  sequences = std::make_shared<CatalogSet>();
-  functions = std::make_shared<CatalogSet>();
-  types = std::make_shared<CatalogSet>();
-  indexes = std::make_shared<CatalogSet>();
-  rules = std::make_shared<CatalogSet>();
-  internalTables = std::make_shared<CatalogSet>(true /* isInternal */);
-  internalSequences = std::make_shared<CatalogSet>(true /* isInternal */);
-  internalFunctions = std::make_shared<CatalogSet>(true /* isInternal */);
-}
-
 bool Catalog::hasGraphEntry(const std::string& name) const {
-  return schema != nullptr && schema->HasGraphEntry(name);
+  return schema_.HasGraphEntry(name);
 }
 
 result<const ProjectedGraphEntry*> Catalog::getGraphEntry(
     const std::string& name) const {
-  if (schema == nullptr) {
-    RETURN_STATUS_ERROR(StatusCode::ERR_INVALID_SCHEMA, "Schema is not set");
-  }
-  return schema->GetGraphEntry(name);
+  return schema_.GetGraphEntry(name);
 }
 
 std::vector<std::string> Catalog::getGraphEntryNames() const {
-  return schema == nullptr ? std::vector<std::string>{}
-                           : schema->GetGraphEntryNames();
+  return schema_.GetGraphEntryNames();
 }
 
 bool Catalog::containsTable(const std::string& tableName,
                             bool useInternal) const {
-  if (schema == nullptr) {
-    return false;
-  }
-  for (auto& entry : schema->get_all_vertex_schemas()) {
+  for (auto& entry : schema_.get_all_vertex_schemas()) {
     if (entry != nullptr &&
-        schema->is_vertex_label_valid(entry->get_entry_id()) &&
+        schema_.is_vertex_label_valid(entry->get_entry_id()) &&
         nameEquals(entry->label_name, tableName)) {
       return true;
     }
   }
-  for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
-    if (!schema->is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
-        !schema->is_vertex_label_valid(edgeSchema->getDstTableID())) {
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
+    if (!schema_.is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
+        !schema_.is_vertex_label_valid(edgeSchema->getDstTableID())) {
       continue;
     }
     if (nameEquals(edgeSchema->edge_label_name, tableName) ||
@@ -127,14 +82,11 @@ bool Catalog::containsTable(const std::string& tableName,
 }
 
 bool Catalog::containsTable(table_id_t tableID, bool useInternal) const {
-  if (schema == nullptr) {
-    return false;
-  }
   if (tableID <= std::numeric_limits<label_t>::max() &&
-      schema->is_vertex_label_valid(static_cast<label_t>(tableID))) {
+      schema_.is_vertex_label_valid(static_cast<label_t>(tableID))) {
     return true;
   }
-  for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
     if (edgeSchema->get_entry_id() == tableID ||
         edgeSchema->getLabelId() == tableID) {
       return true;
@@ -144,28 +96,26 @@ bool Catalog::containsTable(table_id_t tableID, bool useInternal) const {
 }
 
 const SchemaEntry* Catalog::getTableCatalogEntry(table_id_t tableID) const {
-  if (schema != nullptr && tableID <= std::numeric_limits<label_t>::max() &&
-      schema->is_vertex_label_valid(static_cast<label_t>(tableID))) {
-    return schema->get_vertex_schema(static_cast<label_t>(tableID)).get();
+  if (tableID <= std::numeric_limits<label_t>::max() &&
+      schema_.is_vertex_label_valid(static_cast<label_t>(tableID))) {
+    return schema_.get_vertex_schema(static_cast<label_t>(tableID)).get();
   }
-  if (schema != nullptr) {
-    const EdgeSchema* labelMatch = nullptr;
-    for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
-      if (edgeSchema->get_entry_id() == tableID) {
-        return edgeSchema.get();
-      }
-      if (edgeSchema->getLabelId() == tableID) {
-        if (labelMatch != nullptr) {
-          THROW_SCHEMA_MISMATCH(
-              stringFormat("Edge label id {} maps to multiple edge schemas.",
-                           std::to_string(tableID)));
-        }
-        labelMatch = edgeSchema.get();
-      }
+  const EdgeSchema* labelMatch = nullptr;
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
+    if (edgeSchema->get_entry_id() == tableID) {
+      return edgeSchema.get();
     }
-    if (labelMatch != nullptr) {
-      return labelMatch;
+    if (edgeSchema->getLabelId() == tableID) {
+      if (labelMatch != nullptr) {
+        THROW_SCHEMA_MISMATCH(
+            stringFormat("Edge label id {} maps to multiple edge schemas.",
+                         std::to_string(tableID)));
+      }
+      labelMatch = edgeSchema.get();
     }
+  }
+  if (labelMatch != nullptr) {
+    return labelMatch;
   }
   THROW_SCHEMA_MISMATCH(stringFormat(
       "Cannot find table catalog entry with id {}.", std::to_string(tableID)));
@@ -173,41 +123,37 @@ const SchemaEntry* Catalog::getTableCatalogEntry(table_id_t tableID) const {
 
 SchemaEntry* Catalog::getTableCatalogEntry(const std::string& tableName,
                                            bool useInternal) const {
-  if (schema != nullptr) {
-    VertexSchema* vertexResult = nullptr;
-    for (auto& entry : schema->get_all_vertex_schemas()) {
-      if (entry == nullptr ||
-          !schema->is_vertex_label_valid(entry->get_entry_id()) ||
-          !nameEquals(entry->label_name, tableName)) {
-        continue;
-      }
-      if (vertexResult != nullptr) {
-        THROW_SCHEMA_MISMATCH(stringFormat(
-            "{} maps to multiple vertex labels in catalog.", tableName));
-      }
-      vertexResult = entry.get();
+  VertexSchema* vertexResult = nullptr;
+  for (auto& entry : schema_.get_all_vertex_schemas()) {
+    if (entry == nullptr ||
+        !schema_.is_vertex_label_valid(entry->get_entry_id()) ||
+        !nameEquals(entry->label_name, tableName)) {
+      continue;
     }
     if (vertexResult != nullptr) {
-      return vertexResult;
+      THROW_SCHEMA_MISMATCH(stringFormat(
+          "{} maps to multiple vertex labels in catalog.", tableName));
     }
+    vertexResult = entry.get();
+  }
+  if (vertexResult != nullptr) {
+    return vertexResult;
   }
   EdgeSchema* result = nullptr;
-  if (schema != nullptr) {
-    for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
-      if (!schema->is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
-          !schema->is_vertex_label_valid(edgeSchema->getDstTableID())) {
-        continue;
-      }
-      if (!nameEquals(edgeSchema->edge_label_name, tableName) &&
-          !nameEquals(getChildRelTableName(*edgeSchema), tableName)) {
-        continue;
-      }
-      if (result != nullptr) {
-        THROW_SCHEMA_MISMATCH(stringFormat(
-            "{} has multiple source/destination pairs in catalog.", tableName));
-      }
-      result = edgeSchema.get();
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
+    if (!schema_.is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
+        !schema_.is_vertex_label_valid(edgeSchema->getDstTableID())) {
+      continue;
     }
+    if (!nameEquals(edgeSchema->edge_label_name, tableName) &&
+        !nameEquals(getChildRelTableName(*edgeSchema), tableName)) {
+      continue;
+    }
+    if (result != nullptr) {
+      THROW_SCHEMA_MISMATCH(stringFormat(
+          "{} has multiple source/destination pairs in catalog.", tableName));
+    }
+    result = edgeSchema.get();
   }
   if (result == nullptr) {
     THROW_SCHEMA_MISMATCH(
@@ -219,12 +165,9 @@ SchemaEntry* Catalog::getTableCatalogEntry(const std::string& tableName,
 std::vector<VertexSchema*> Catalog::getNodeTableEntries(
     bool useInternal) const {
   std::vector<VertexSchema*> result;
-  if (schema == nullptr) {
-    return result;
-  }
-  for (auto& entry : schema->get_all_vertex_schemas()) {
+  for (auto& entry : schema_.get_all_vertex_schemas()) {
     if (entry != nullptr &&
-        schema->is_vertex_label_valid(entry->get_entry_id())) {
+        schema_.is_vertex_label_valid(entry->get_entry_id())) {
       result.push_back(entry.get());
     }
   }
@@ -233,12 +176,9 @@ std::vector<VertexSchema*> Catalog::getNodeTableEntries(
 
 std::vector<EdgeSchema*> Catalog::getRelTableEntries(bool useInternal) const {
   std::vector<EdgeSchema*> result;
-  if (schema == nullptr) {
-    return result;
-  }
-  for (auto& [_, entry] : schema->get_all_edge_schemas()) {
-    if (!schema->is_vertex_label_valid(entry->getSrcTableID()) ||
-        !schema->is_vertex_label_valid(entry->getDstTableID())) {
+  for (auto& [_, entry] : schema_.get_all_edge_schemas()) {
+    if (!schema_.is_vertex_label_valid(entry->getSrcTableID()) ||
+        !schema_.is_vertex_label_valid(entry->getDstTableID())) {
       continue;
     }
     result.push_back(entry.get());
@@ -264,13 +204,10 @@ std::vector<SchemaEntry*> Catalog::getTableEntries(bool useInternal) const {
 }
 
 bool Catalog::containsRelGroup(const std::string& name) const {
-  if (schema == nullptr) {
-    return false;
-  }
   common::idx_t count = 0;
-  for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
-    if (!schema->is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
-        !schema->is_vertex_label_valid(edgeSchema->getDstTableID())) {
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
+    if (!schema_.is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
+        !schema_.is_vertex_label_valid(edgeSchema->getDstTableID())) {
       continue;
     }
     if (nameEquals(edgeSchema->edge_label_name, name)) {
@@ -283,15 +220,13 @@ bool Catalog::containsRelGroup(const std::string& name) const {
 std::vector<EdgeSchema*> Catalog::getRelGroupEntry(
     const std::string& name) const {
   std::vector<EdgeSchema*> result;
-  if (schema != nullptr) {
-    for (auto& [_, edgeSchema] : schema->get_all_edge_schemas()) {
-      if (!schema->is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
-          !schema->is_vertex_label_valid(edgeSchema->getDstTableID())) {
-        continue;
-      }
-      if (nameEquals(edgeSchema->edge_label_name, name)) {
-        result.push_back(edgeSchema.get());
-      }
+  for (auto& [_, edgeSchema] : schema_.get_all_edge_schemas()) {
+    if (!schema_.is_vertex_label_valid(edgeSchema->getSrcTableID()) ||
+        !schema_.is_vertex_label_valid(edgeSchema->getDstTableID())) {
+      continue;
+    }
+    if (nameEquals(edgeSchema->edge_label_name, name)) {
+      result.push_back(edgeSchema.get());
     }
   }
   std::sort(result.begin(), result.end(), [](const auto* lhs, const auto* rhs) {
@@ -303,116 +238,6 @@ std::vector<EdgeSchema*> Catalog::getRelGroupEntry(
   if (result.empty()) {
     THROW_SCHEMA_MISMATCH(
         stringFormat("Cannot find rel group entry {}.", name));
-  }
-  return result;
-}
-
-void Catalog::createType(std::string name, DataType type) {
-  if (types->containsEntry(name)) {
-    return;
-  }
-  auto entry =
-      std::make_unique<TypeCatalogEntry>(std::move(name), std::move(type));
-  types->createEntry(std::move(entry));
-}
-
-static std::string getInstallExtensionMessage(std::string_view extensionName,
-                                              std::string_view entryType) {
-  return stringFormat(
-      "This {} exists in the {} "
-      "extension. You can install and load the "
-      "extension by running 'INSTALL {}; LOAD EXTENSION {};'.",
-      entryType, extensionName, extensionName, extensionName);
-}
-
-static std::string getTypeDoesNotExistMessage(std::string_view entryName) {
-  std::string message = stringFormat(
-      "{} is neither an internal type nor a user defined type.", entryName);
-  return message;
-}
-
-DataType Catalog::getType(const std::string& name) const {
-  if (!types->containsEntry(name)) {
-    THROW_CATALOG_EXCEPTION(getTypeDoesNotExistMessage(name));
-  }
-  return types->getEntry(name)
-      ->constCast<TypeCatalogEntry>()
-      .getLogicalType()
-      .copy();
-}
-
-bool Catalog::containsType(const std::string& typeName) const {
-  return types->containsEntry(typeName);
-}
-
-bool Catalog::containsFunction(const std::string& name,
-                               bool useInternal) const {
-  auto hasEntry = functions->containsEntry(name);
-  if (!hasEntry && useInternal) {
-    return internalFunctions->containsEntry(name);
-  }
-  return hasEntry;
-}
-
-void Catalog::addFunction(CatalogEntryType entryType, std::string name,
-                          function::function_set functionSet, bool isInternal) {
-  auto& catalogSet = isInternal ? internalFunctions : functions;
-  if (catalogSet->containsEntry(name)) {
-    THROW_CATALOG_EXCEPTION(stringFormat("function {} already exists.", name));
-  }
-  catalogSet->createEntry(std::make_unique<FunctionCatalogEntry>(
-      entryType, std::move(name), std::move(functionSet)));
-}
-
-static std::string getFunctionDoesNotExistMessage(std::string_view entryName) {
-  std::string message = stringFormat("function {} does not exist.", entryName);
-  return message;
-}
-
-void Catalog::dropFunction(const std::string& name) {
-  if (!containsFunction(name)) {
-    THROW_CATALOG_EXCEPTION(stringFormat("function {} doesn't exist.", name));
-  }
-  auto entry = getFunctionEntry(name);
-  functions->dropEntry(name, entry->getOID());
-}
-
-CatalogEntry* Catalog::getFunctionEntry(const std::string& name,
-                                        bool useInternal) const {
-  CatalogEntry* result = nullptr;
-  if (!functions->containsEntry(name)) {
-    if (!useInternal) {
-      THROW_CATALOG_EXCEPTION(getFunctionDoesNotExistMessage(name));
-    }
-    result = internalFunctions->getEntry(name);
-  } else {
-    result = functions->getEntry(name);
-  }
-  return result;
-}
-
-std::vector<FunctionCatalogEntry*> Catalog::getFunctionEntries() const {
-  std::vector<FunctionCatalogEntry*> result;
-  for (auto& [_, entry] : functions->getEntries()) {
-    result.push_back(entry->ptrCast<FunctionCatalogEntry>());
-  }
-  return result;
-}
-
-bool Catalog::containsRule(const std::string& name) const {
-  return rules->containsEntry(name);
-}
-
-void Catalog::addRule(std::string name,
-                      RuleCatalogEntry::RuleFactory ruleFactory) {
-  rules->createEntry(std::make_unique<RuleCatalogEntry>(
-      std::move(name), std::move(ruleFactory)));
-}
-
-std::vector<RuleCatalogEntry*> Catalog::getRuleEntries() const {
-  std::vector<RuleCatalogEntry*> result;
-  for (auto& [_, entry] : rules->getEntries()) {
-    result.push_back(entry->ptrCast<RuleCatalogEntry>());
   }
   return result;
 }

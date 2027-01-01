@@ -19,7 +19,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include "neug/compiler/gopt/g_catalog.h"
+#include "neug/compiler/catalog/catalog_registry.h"
 #include "neug/compiler/main/metadata_manager.h"
 #include "neug/compiler/main/metadata_registry.h"
 #include "neug/utils/api.h"

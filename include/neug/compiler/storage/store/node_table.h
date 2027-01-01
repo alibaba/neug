@@ -31,6 +31,10 @@
 #include "neug/storages/graph/schema.h"
 
 namespace neug {
+namespace common {
+class VirtualFileSystem;
+}
+
 namespace evaluator {
 class ExpressionEvaluator;
 }

@@ -14,7 +14,6 @@
  */
 #pragma once
 
-#include <memory>
 #include <utility>
 
 #include "neug/compiler/catalog/catalog.h"
@@ -28,18 +27,18 @@ namespace neug::main {
 class CompilationContext {
  public:
   CompilationContext(MetadataManager& database, GraphStats stats)
-      : catalog_(database.getCatalog()->clone(&stats.schema())),
-        stats_(std::move(stats)),
+      : stats_(std::move(stats)),
+        catalog_(database.getCatalogRegistry(), stats_.schema()),
         memory_manager_(*database.getMemoryManager()) {}
 
-  catalog::Catalog& getCatalog() { return *catalog_; }
-  const catalog::Catalog& getCatalog() const { return *catalog_; }
+  catalog::CatalogView& getCatalog() { return catalog_; }
+  const catalog::CatalogView& getCatalog() const { return catalog_; }
   const GraphStats& getGraphStats() const { return stats_; }
   storage::MemoryManager& getMemoryManager() const { return memory_manager_; }
 
  private:
-  std::unique_ptr<catalog::Catalog> catalog_;
   GraphStats stats_;
+  catalog::CatalogView catalog_;
   storage::MemoryManager& memory_manager_;
 };
 
