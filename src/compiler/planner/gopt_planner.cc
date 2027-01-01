@@ -93,15 +93,15 @@ result<std::pair<physical::PhysicalPlan, std::string>> GOptPlanner::compilePlan(
 
     auto aliasManager =
         std::make_shared<neug::gopt::GAliasManager>(*statement->logicalPlan);
-    neug::gopt::GPhysicalConvertor converter(aliasManager,
-                                             compilation.getCatalog());
+    const auto& catalog = compilation.getCatalog();
+    neug::gopt::GPhysicalConvertor converter(aliasManager, catalog);
     auto physicalPlan = converter.convert(*statement->logicalPlan, false);
 
     VLOG(10) << "got plan: " << physicalPlan->DebugString();
 
     // set result schema
-    auto resultYaml = gopt::GResultSchema::infer(
-        *statement->logicalPlan, aliasManager, compilation.getCatalog());
+    auto resultYaml = gopt::GResultSchema::infer(*statement->logicalPlan,
+                                                 aliasManager, catalog);
     return std::make_pair(std::move(*physicalPlan), YAML::Dump(resultYaml));
   } catch (const neug::exception::InvalidArgumentException& e) {
     // return Status(StatusCode::ERR_INVALID_ARGUMENT, e.what());

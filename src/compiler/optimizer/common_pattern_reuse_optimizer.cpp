@@ -111,7 +111,7 @@ CommonPatternReuseOptimizer::visitHashJoinReplace(
   }
   joinOp->setPreQuery(true);
   auto rightScanUniqueName = rightScan->getAliasName();
-  auto rightScanType = rightScan->getNodeType(ctx->getCatalog());
+  auto rightScanType = rightScan->getNodeType(*ctx->getCatalog());
   // set distinct to guarantee the right scan node is not duplicated, distinct
   // key is the unique name of the right scan node
   auto distinctKey = std::make_shared<binder::VariableExpression>(

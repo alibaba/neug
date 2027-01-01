@@ -122,10 +122,10 @@ const GraphStats& ClientContext::getGraphStats() const {
 }
 
 storage::MemoryManager* ClientContext::getMemoryManager() const {
-  return compilation.getMemoryManager();
+  return &compilation.getMemoryManager();
 }
 
-Catalog* ClientContext::getCatalog() const { return compilation.getCatalog(); }
+Catalog* ClientContext::getCatalog() const { return &compilation.getCatalog(); }
 
 std::string ClientContext::getEnvVariable(const std::string& name) {
 #if defined(_WIN32)

@@ -30,16 +30,17 @@ class CompilationContext {
   CompilationContext(MetadataManager& database, GraphStats stats)
       : catalog_(database.getCatalog()->clone(&stats.schema())),
         stats_(std::move(stats)),
-        memory_manager_(database.getMemoryManager()) {}
+        memory_manager_(*database.getMemoryManager()) {}
 
-  catalog::Catalog* getCatalog() const { return catalog_.get(); }
+  catalog::Catalog& getCatalog() { return *catalog_; }
+  const catalog::Catalog& getCatalog() const { return *catalog_; }
   const GraphStats& getGraphStats() const { return stats_; }
-  storage::MemoryManager* getMemoryManager() const { return memory_manager_; }
+  storage::MemoryManager& getMemoryManager() const { return memory_manager_; }
 
  private:
   std::unique_ptr<catalog::Catalog> catalog_;
   GraphStats stats_;
-  storage::MemoryManager* memory_manager_;
+  storage::MemoryManager& memory_manager_;
 };
 
 }  // namespace neug::main

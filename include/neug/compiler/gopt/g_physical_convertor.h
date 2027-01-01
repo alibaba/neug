@@ -30,7 +30,7 @@ namespace gopt {
 class GPhysicalConvertor {
  public:
   GPhysicalConvertor(std::shared_ptr<GAliasManager> aliasManager,
-                     catalog::Catalog* catalog)
+                     const catalog::Catalog& catalog)
       : aliasManager{aliasManager}, catalog{catalog} {}
 
   std::unique_ptr<::physical::PhysicalPlan> createEmptyPlan() {
@@ -93,7 +93,7 @@ class GPhysicalConvertor {
 
  private:
   std::shared_ptr<GAliasManager> aliasManager;
-  catalog::Catalog* catalog;
+  const catalog::Catalog& catalog;
 };
 
 }  // namespace gopt

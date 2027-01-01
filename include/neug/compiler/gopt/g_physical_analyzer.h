@@ -56,7 +56,8 @@ struct ExecutionFlag {
 
 class GPhysicalAnalyzer {
  public:
-  explicit GPhysicalAnalyzer(catalog::Catalog* catalog) : catalog(catalog) {}
+  explicit GPhysicalAnalyzer(const catalog::Catalog& catalog)
+      : catalog(catalog) {}
   ExecutionFlag analyze(const planner::LogicalPlan& plan) {
     auto skipScanNames = std::vector<std::string>();
     analyzeOperator(*plan.getLastOperator(), skipScanNames);
@@ -69,11 +70,12 @@ class GPhysicalAnalyzer {
   }
 
   static std::unordered_set<std::string> collectPrimaryKeys(
-      catalog::Catalog* catalog, const planner::LogicalScanNodeTable& scan) {
+      const catalog::Catalog& catalog,
+      const planner::LogicalScanNodeTable& scan) {
     auto tableIds = scan.getTableIDs();
     auto result = std::unordered_set<std::string>();
     for (auto& tableId : tableIds) {
-      auto tableEntry = catalog->getTableCatalogEntry(tableId);
+      auto tableEntry = catalog.getTableCatalogEntry(tableId);
       auto nodeTableEntry = dynamic_cast<const VertexSchema*>(tableEntry);
       if (!nodeTableEntry) {
         THROW_EXCEPTION_WITH_FILE_LINE(
@@ -98,24 +100,25 @@ class GPhysicalAnalyzer {
     return false;
   }
 
-  static planner::LogicalScanNodeTable* getScanFromPKJoin(
-      catalog::Catalog* catalog, planner::LogicalOperator* child) {
-    if (child->getOperatorType() == planner::LogicalOperatorType::HASH_JOIN) {
-      auto join = child->ptrCast<planner::LogicalHashJoin>();
-      auto left = join->getChild(0);
-      auto conditions = join->getJoinConditions();
-      if (join->getJoinType() == common::JoinType::INNER &&
+  static const planner::LogicalScanNodeTable* getScanFromPKJoin(
+      const catalog::Catalog& catalog, const planner::LogicalOperator& child) {
+    if (child.getOperatorType() == planner::LogicalOperatorType::HASH_JOIN) {
+      const auto& join = child.constCast<planner::LogicalHashJoin>();
+      auto left = join.getChild(0);
+      auto conditions = join.getJoinConditions();
+      if (join.getJoinType() == common::JoinType::INNER &&
           conditions.size() == 1) {
         auto [leftKey, rightKey] = conditions[0];
         if (leftKey->expressionType == common::ExpressionType::PROPERTY &&
             !containsAliasName(*left, *leftKey) &&
             (rightKey->expressionType == common::ExpressionType::VARIABLE ||
-             containsAliasName(*join->getChild(1), *rightKey))) {
+             containsAliasName(*join.getChild(1), *rightKey))) {
           auto leftProperty =
               leftKey->ptrCast<binder::PropertyExpression>()->getPropertyName();
           if (left->getOperatorType() ==
               planner::LogicalOperatorType::SCAN_NODE_TABLE) {
-            auto scan = left->ptrCast<planner::LogicalScanNodeTable>();
+            const auto* scan =
+                left->constPtrCast<planner::LogicalScanNodeTable>();
             auto pks = collectPrimaryKeys(catalog, *scan);
             if (pks.size() == 1 && pks.contains(leftProperty)) {
               return scan;
@@ -159,7 +162,7 @@ class GPhysicalAnalyzer {
       }
     } else if (child->getOperatorType() ==
                planner::LogicalOperatorType::HASH_JOIN) {
-      auto pkJoin = getScanFromPKJoin(catalog, child.get());
+      auto pkJoin = getScanFromPKJoin(catalog, *child);
       if (pkJoin) {
         result.push_back(pkJoin->getAliasName());
       }
@@ -322,7 +325,7 @@ class GPhysicalAnalyzer {
 
  private:
   ExecutionFlag flag;
-  catalog::Catalog* catalog;
+  const catalog::Catalog& catalog;
   std::shared_ptr<planner::LogicalOperator> preQuery;
 };
 

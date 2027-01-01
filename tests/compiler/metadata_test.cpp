@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
+#include <memory>
+#include <utility>
+
 #include "gopt_test.h"
 #include "neug/compiler/main/option_config.h"
+#include "neug/compiler/planner/operator/logical_get_v.h"
+#include "neug/compiler/planner/operator/scan/logical_scan_node_table.h"
 #include "neug/storages/graph/graph_stats.h"
 
 namespace neug {
@@ -91,6 +96,45 @@ TEST_F(MetaDataTest, EdgeTableIdDoesNotTruncateToVertexLabel) {
   EXPECT_EQ(stats.getTable(1), 3u);
   EXPECT_EQ(stats.getTable(257, SchemaEntryType::REL), 4u);
   EXPECT_EQ(stats.getTable(257), 4u);
+}
+
+TEST_F(MetaDataTest, ExtensionAccessorsBorrowTheCompilationServices) {
+  auto schema = Schema::LoadFromYamlNode(
+      YAML::Load(getGOptResource("schema/modern_schema.yaml")));
+  ASSERT_TRUE(schema) << schema.error().ToString();
+  main::CompilationContext compilation(*database, GraphStats(*schema, ""));
+  main::ClientContext client(compilation);
+  const auto& catalog = std::as_const(compilation).getCatalog();
+  EXPECT_EQ(client.getCatalog(), &catalog);
+  EXPECT_EQ(client.getMemoryManager(), &compilation.getMemoryManager());
+  EXPECT_EQ(client.getMemoryManager(), database->getMemoryManager());
+
+  // Both the extension API and the compiler must resolve the pinned schema.
+  planner::LogicalScanNodeTable scan(nullptr, {0}, {});
+  auto from_extension = scan.getNodeType(client.getCatalog());
+  auto from_compiler = scan.getNodeType(catalog);
+  ASSERT_EQ(from_compiler->nodeTables.size(), 1u);
+  EXPECT_EQ(from_compiler->nodeTables.front(),
+            catalog.getTableCatalogEntry("person"));
+  EXPECT_EQ(from_extension->nodeTables, from_compiler->nodeTables);
+
+  scan.setExtraInfo(std::make_unique<planner::PrimaryKeyScanInfo>(
+      nullptr, ::common::Logical::EQ));
+  const auto key = scan.getPrimaryKey(catalog);
+  const auto extension_key = scan.getPrimaryKey(client.getCatalog());
+  ASSERT_TRUE(key);
+  ASSERT_TRUE(extension_key);
+  EXPECT_EQ(key->key, "id");
+  EXPECT_EQ(extension_key->key, key->key);
+}
+
+TEST(CatalogCompatibilityTest, EmptyScansDoNotRequireACatalog) {
+  planner::LogicalScanNodeTable scan(nullptr, {}, {});
+  planner::LogicalGetV get_v(nullptr, {}, {}, planner::GetVOpt::ITSELF, nullptr,
+                             nullptr, nullptr);
+  EXPECT_TRUE(scan.getNodeType(nullptr)->nodeTables.empty());
+  EXPECT_TRUE(get_v.getNodeType(nullptr)->nodeTables.empty());
+  EXPECT_FALSE(scan.getPrimaryKey(nullptr));
 }
 
 TEST_F(MetaDataTest, CompilationViewsKeepIndependentSchemasAndStatistics) {

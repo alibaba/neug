@@ -86,6 +86,10 @@ class LogicalGetV : public LogicalOperator {
 
   std::string getAliasName() const;
   gopt::GAliasName getGAliasName() const;
+  std::unique_ptr<gopt::GNodeType> getNodeType(
+      const catalog::Catalog& catalog) const;
+
+  // Keep the out-of-line pointer overload for native extensions.
   std::unique_ptr<gopt::GNodeType> getNodeType(catalog::Catalog* catalog) const;
 
   inline std::shared_ptr<binder::Expression> setPredicates(

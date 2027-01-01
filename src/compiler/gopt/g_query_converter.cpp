@@ -34,6 +34,7 @@
 #include <memory>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "neug/compiler/binder/copy/bound_copy_from.h"
 #include "neug/compiler/binder/expression/expression.h"
@@ -91,8 +92,21 @@
 namespace neug {
 namespace gopt {
 
+namespace {
+const catalog::Catalog& requireCatalog(const catalog::Catalog* catalog) {
+  if (!catalog) {
+    THROW_INVALID_ARGUMENT_EXCEPTION("GQueryConvertor requires a catalog");
+  }
+  return *catalog;
+}
+}  // namespace
+
 GQueryConvertor::GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
                                  catalog::Catalog* catalog)
+    : GQueryConvertor(std::move(aliasManager), requireCatalog(catalog)) {}
+
+GQueryConvertor::GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
+                                 const catalog::Catalog& catalog)
     : aliasManager(aliasManager),
       exprConvertor(std::make_unique<GExprConverter>(aliasManager)),
       typeConverter(std::make_unique<GPhysicalTypeConverter>()),
@@ -2229,7 +2243,7 @@ void GQueryConvertor::convertHashJoin(const planner::LogicalHashJoin& join,
 
 std::shared_ptr<binder::Expression> GQueryConvertor::bindPKExpr(
     common::table_id_t labelId) {
-  auto table = catalog->getTableCatalogEntry(labelId);
+  auto table = catalog.getTableCatalogEntry(labelId);
   if (!table) {
     THROW_EXCEPTION_WITH_FILE_LINE("Source vertex table not found: " +
                                    std::to_string(labelId));

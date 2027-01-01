@@ -171,7 +171,7 @@ struct GRelType {
     return std::make_unique<GRelType>(relTables);
   }
 
-  YAML::Node toYAML(catalog::Catalog* catalog) const {
+  YAML::Node toYAML(const catalog::Catalog& catalog) const {
     YAML::Node type;
     type["element_opt"] = "EDGE";
     YAML::Node labels = YAML::Node(YAML::NodeType::Sequence);
@@ -179,11 +179,11 @@ struct GRelType {
       YAML::Node label;
       label["id"] = relTable->getLabelId();
       label["name"] = relTable->getEdgeLabelName();
-      auto srcEntry = catalog->getTableCatalogEntry(relTable->getSrcTableID());
+      auto srcEntry = catalog.getTableCatalogEntry(relTable->getSrcTableID());
       if (srcEntry->get_entry_type() != SchemaEntryType::NODE) {
         THROW_EXCEPTION_WITH_FILE_LINE("src table is not a node table");
       }
-      auto dstEntry = catalog->getTableCatalogEntry(relTable->getDstTableID());
+      auto dstEntry = catalog.getTableCatalogEntry(relTable->getDstTableID());
       if (dstEntry->get_entry_type() != SchemaEntryType::NODE) {
         THROW_EXCEPTION_WITH_FILE_LINE("dst table is not a node table");
       }

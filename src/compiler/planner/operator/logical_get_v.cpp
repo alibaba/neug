@@ -70,10 +70,21 @@ gopt::GAliasName LogicalGetV::getGAliasName() const {
 
 std::unique_ptr<gopt::GNodeType> LogicalGetV::getNodeType(
     catalog::Catalog* catalog) const {
+  if (!catalog) {
+    if (nodeTableIDs.empty()) {
+      return std::make_unique<gopt::GNodeType>();
+    }
+    THROW_INVALID_ARGUMENT_EXCEPTION("getNodeType requires a catalog");
+  }
+  return getNodeType(*catalog);
+}
+
+std::unique_ptr<gopt::GNodeType> LogicalGetV::getNodeType(
+    const catalog::Catalog& catalog) const {
   // get node table from catalog by table ids
   std::vector<const VertexSchema*> nodeTables;
   for (auto tableId : getTableIDs()) {
-    auto tableEntry = catalog->getTableCatalogEntry(tableId);
+    auto tableEntry = catalog.getTableCatalogEntry(tableId);
     auto nodeTableEntry = dynamic_cast<const VertexSchema*>(tableEntry);
     if (!nodeTableEntry) {
       THROW_EXCEPTION_WITH_FILE_LINE("Table with ID " +

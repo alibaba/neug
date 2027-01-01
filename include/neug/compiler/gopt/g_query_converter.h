@@ -79,6 +79,10 @@ struct EdgeLabelId {
 class GQueryConvertor {
  public:
   GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
+                  const catalog::Catalog& catalog);
+
+  // Older inline GPhysicalConvertor code calls this constructor directly.
+  GQueryConvertor(std::shared_ptr<GAliasManager> aliasManager,
                   catalog::Catalog* catalog);
 
   std::unique_ptr<::physical::PhysicalPlan> convert(
@@ -258,7 +262,7 @@ class GQueryConvertor {
   std::shared_ptr<GAliasManager> aliasManager;
   std::unique_ptr<GExprConverter> exprConvertor;
   std::unique_ptr<GPhysicalTypeConverter> typeConverter;
-  neug::catalog::Catalog* catalog;
+  const catalog::Catalog& catalog;
   neug::gopt::GDDLConverter ddlConverter;
 };
 

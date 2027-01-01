@@ -122,7 +122,9 @@ extension homes.
   Projections that depend on values computed at bind time are recompiled
   for each read.
 - The planner constructs a `CompilationContext` with a local catalog view.
-  `ClientContext` borrows it. Use `getCatalog()` for binding and
-  `getGraphStats()` for statistics. The latter now returns a const reference.
-  Do not retain either after compilation. A cached Cypher plan can execute
-  after both contexts have been destroyed.
+  Physical plan conversion reads that view through a `const Catalog&`.
+  Extension code can continue to use `ClientContext::getCatalog()` and
+  `ClientContext::getMemoryManager()`. Both return borrowed pointers.
+  `ClientContext::getGraphStats()` now returns a const reference. Keep these
+  borrows within the compilation. A cached Cypher plan can execute after both
+  contexts have been destroyed.

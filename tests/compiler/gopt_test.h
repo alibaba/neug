@@ -162,8 +162,8 @@ class GOptTest : public ::testing::Test {
     return Utils::readString(path);
   }
 
-  catalog::Catalog* getCatalog() {
-    return compilation ? compilation->getCatalog() : database->getCatalog();
+  catalog::Catalog& getCatalog() {
+    return compilation ? compilation->getCatalog() : *database->getCatalog();
   }
 
   std::string getGOptResourcePath(const std::string& resourceName) {
@@ -230,7 +230,7 @@ class GOptTest : public ::testing::Test {
         optimizer::FilterPushDownPattern filterPushDown;
         filterPushDown.rewrite(plan);
       } else if (rule == "ExpandGetVFusion") {
-        optimizer::ExpandGetVFusion evFusion(getCatalog());
+        optimizer::ExpandGetVFusion evFusion(&getCatalog());
         evFusion.rewrite(plan);
       } else {
         FAIL() << "Unknown optimization rule: " << rule;
