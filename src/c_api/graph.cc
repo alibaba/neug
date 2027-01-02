@@ -140,6 +140,15 @@ struct EdgeCache {
     return repeated;
   }
 
+  // Opening a cursor must not mark a row visited or allocate cache pages.
+  bool CanProbe(vid_t id, bool incoming) const {
+    const auto* page = last ? visited.Find(id) : nullptr;
+    if (!page)
+      return false;
+    const auto& mask = incoming ? page->incoming : page->outgoing;
+    return mask[id % kSlots / 64] & (uint64_t{1} << (id % 64));
+  }
+
   PredicatePage* Resolve(uintptr_t block, bool create = true) {
     if (last && block == last_block)
       return last;
@@ -280,12 +289,16 @@ struct Nodes {
     return vertices.valid(v) && (filter.all || MatchesFilter(v));
   }
 
-  bool MatchesFilter(vid_t v) const {
+  NEUG_ALWAYS_INLINE bool MatchesFilter(vid_t v) const {
     auto* page = cache ? cache->Find(v) : nullptr;
     if (page) {
       if (auto hit = page->Lookup(v))
         return *hit;
     }
+    return Evaluate(v, page);
+  }
+
+  bool Evaluate(vid_t v, PredicatePage* page) const {
     const bool result = filter.Matches(label, v);
     if (!page && cache)
       page = cache->Get(v);
@@ -469,7 +482,7 @@ struct EdgeCursor {
 
   // Never advance this cursor on a miss. A degree can include tombstones
   // and newer inserts even in a database reopened from a checkpoint.
-  bool WholeRow(neug_edge_span& span) const {
+  NEUG_ALWAYS_INLINE bool WholeRow(neug_edge_span& span) const {
     // Reopening a complete row must not require re-evaluating a volatile
     // root predicate, even for a label with no incident relations.
     if (!root->filter.all && !root->filter.stable)
@@ -524,23 +537,62 @@ struct EdgeCursor {
     return incoming ? *relation->source : *relation->target;
   }
 
-  bool Matches() const {
-    const vid_t neighbor = *it;
-    if (!Neighbors().Contains(neighbor))
-      return false;
-    if (relation->filter.all)
-      return true;
-    auto eval = [&] {
-      return relation->filter.Matches(
-          relation->triplet, incoming ? neighbor : id, incoming ? id : neighbor,
-          it.get_data_ptr());
-    };
+  NEUG_ALWAYS_INLINE bool Matches() const {
+    const auto& other = Neighbors();
+    const auto neighbor = *it;
     if (mode == Mode::Direct)
-      return eval();
-    return relation->cache->Test(it, incoming, eval);
+      return other.Contains(neighbor) &&
+             (relation->filter.all || MatchesEdge(neighbor));
+    return MatchesCached(other, neighbor);
   }
 
-  // Only batch fully evaluated edge predicates, without endpoint predicates.
+  bool MatchesEdge(vid_t neighbor) const {
+    return relation->filter.Matches(relation->triplet, incoming ? neighbor : id,
+                                    incoming ? id : neighbor,
+                                    it.get_data_ptr());
+  }
+
+  bool MatchesCached(const Nodes& other, vid_t neighbor) const {
+    // Never put visibility or volatile vertex results in an edge page.
+    // Keys distinguish direction, so a stable endpoint predicate can share
+    // the same bit as the stable edge predicate.
+    if (!other.filter.stable)
+      return other.Contains(neighbor) &&
+             relation->cache->Test(it, incoming,
+                                   [&] { return MatchesEdge(neighbor); });
+    return other.vertices.valid(neighbor) &&
+           relation->cache->Test(it, incoming, [&] {
+             return (other.filter.all || other.MatchesFilter(neighbor)) &&
+                    MatchesEdge(neighbor);
+           });
+  }
+
+  // The endpoints need not have consecutive IDs. Gather only known vertex
+  // bits into this cursor, without allocating a row or an edge page.
+  bool VertexWindow(size_t width, uint64_t& bits) const {
+    const auto& other = Neighbors();
+    auto probe = it;
+    bits = 0;
+    for (size_t i = 0; i < width; ++i) {
+      const auto v = *probe;
+      if (!other.vertices.valid(v))
+        return false;
+      const auto* page = other.cache->Find(v);
+      if (!page)
+        return false;
+      const auto hit = page->Lookup(v);
+      if (!hit)
+        return false;
+      bits |= static_cast<uint64_t>(*hit) << i;
+      const auto* prev = static_cast<const char*>(probe.cur);
+      ++probe;
+      if (probe.cur != prev + it.cfg.stride)
+        return false;
+    }
+    return true;
+  }
+
+  // Only batch fully evaluated, stable predicates.
   // Never evaluate a new predicate or read a weight ahead of the caller.
   bool SelectWindow() {
     const auto stride = static_cast<size_t>(it.cfg.stride);
@@ -549,7 +601,10 @@ struct EdgeCursor {
         stride;
     size_t width = std::min<size_t>(size, 64);
     uint64_t bits;
-    if (!relation->cache->Window(it, incoming, width, bits))
+    if (relation->filter.all) {
+      if (!VertexWindow(width, bits))
+        return false;
+    } else if (!relation->cache->Window(it, incoming, width, bits))
       return false;
 
     // Keep a run that crosses the word boundary together. Let the next
@@ -564,7 +619,7 @@ struct EdgeCursor {
     // The cache only proves predicate results. Recheck MVCC and endpoints
     // through the same iterator as the scalar path before borrowing any run.
     const auto* end = static_cast<const char*>(it.cur) + width * stride;
-    if (!ContiguousCount(it, Neighbors(), end))
+    if (!relation->filter.all && !ContiguousCount(it, Neighbors(), end))
       return false;
     remaining = static_cast<uint8_t>(width);
     Position(bits);
@@ -593,7 +648,7 @@ struct EdgeCursor {
       while (mode == Mode::Batch && it.cur != it.end) {
         if (!SelectWindow()) {
           // Do not retry the same incomplete word for each span on a miss.
-          mode = Mode::Cached;
+          mode = relation->cache ? Mode::Cached : Mode::Direct;
           break;
         }
         if (selected)
@@ -610,9 +665,12 @@ struct EdgeCursor {
       const auto& view = incoming ? relation->incoming : relation->outgoing;
       it = view.get_edges(id).begin();
       mode = Mode::Direct;
-      if (relation->cache && it.cur != it.end &&
-          relation->cache->Repeated(id, incoming))
-        mode = Neighbors().filter.all ? Mode::Batch : Mode::Cached;
+      if (it.cur == it.end)
+        continue;
+      if (relation->filter.all && Neighbors().cache)
+        mode = Mode::Batch;
+      else if (relation->cache && relation->cache->Repeated(id, incoming))
+        mode = Neighbors().filter.stable ? Mode::Batch : Mode::Cached;
     }
   }
 
@@ -641,6 +699,66 @@ struct EdgeCursor {
     return {first, count, stride, Neighbors().prefix};
   }
 };
+
+void PublishWindow(EdgeCursor& state, neug_edge_cursor* cursor,
+                   neug_neighbor_window& out, bool found) {
+  if (found) {
+    const uint64_t before = state.selected;
+    out.first = state.TakeRun();
+    if (state.selected) {
+      // TakeRun left a second run, so first.count is strictly below 64.
+      out.tail_mask = before >> out.first.count;
+      // Remaining runs now belong to the caller. Skip the entire mask
+      // in the native cursor so a subsequent scalar read cannot repeat them.
+      state.Position(0);
+    }
+  }
+  const auto& rules =
+      state.incoming ? state.root->incoming : state.root->outgoing;
+  if (state.it.cur == state.it.end && state.next == rules.size())
+    out.state = NEUG_WINDOW_END;
+  else
+    state.Save(cursor);
+}
+
+void OpenPartial(EdgeCursor& state, neug_edge_cursor* cursor,
+                 neug_neighbor_window& out) {
+  const auto& rules =
+      state.incoming ? state.root->incoming : state.root->outgoing;
+  if (rules.size() != 1) {
+    state.Save(cursor);
+    return;
+  }
+  state.relation = rules.front();
+  const auto& rule = *state.relation;
+  const auto& other = state.Neighbors();
+  // A visit bit only permits a probe. SelectWindow still validates each
+  // position and endpoint, and never evaluates a missing predicate.
+  const bool probe = rule.filter.all
+                         ? other.cache != nullptr
+                         : rule.cache && other.filter.stable &&
+                               rule.cache->CanProbe(state.id, state.incoming);
+  if (!probe) {
+    state.Save(cursor);
+    return;
+  }
+  const auto& view = state.incoming ? rule.incoming : rule.outgoing;
+  state.it = view.get_edges(state.id).begin();
+  state.next = 1;
+  if (state.it.cur == state.it.end) {
+    out.state = NEUG_WINDOW_END;
+    return;
+  }
+  state.mode = EdgeCursor::Mode::Batch;
+  if (state.SelectWindow()) {
+    PublishWindow(state, cursor, out, state.selected != 0);
+    return;
+  }
+  // A miss did not consume a record. Resume the same iterator with exactly
+  // the mode Seek would choose on its first miss. Never probe it twice.
+  state.mode = rule.cache ? EdgeCursor::Mode::Cached : EdgeCursor::Mode::Direct;
+  state.Save(cursor);
+}
 
 size_t NextNodes(neug_node_cursor* cursor, int64_t& value, bool batch) {
   Require(cursor && cursor->_graph, "Invalid node cursor");
@@ -778,6 +896,39 @@ neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
   if (status != NEUG_OK && cursor)
     *cursor = {};
   return status;
+}
+
+neug_status neug_graph_open_neighbor_window(const neug_graph_view* graph,
+                                            int64_t node, uint8_t direction,
+                                            neug_neighbor_window* out,
+                                            neug_edge_cursor* cursor,
+                                            neug_error** error) {
+  const auto status = Guard(error, [&] {
+    Require(cursor, "Edge cursor is NULL");
+    auto& result = Output(out);
+    auto state = EdgeCursor::Open(graph, node, direction);
+    neug_edge_span whole{};
+    if (state.WholeRow(whole)) {
+      result.first = whole.neighbors;
+      result.state = NEUG_WINDOW_COMPLETE_ROW;
+      return;
+    }
+    OpenPartial(state, cursor, result);
+  });
+  if (status != NEUG_OK && cursor)
+    *cursor = {};
+  return status;
+}
+
+neug_status neug_graph_neighbors_next_window(neug_edge_cursor* cursor,
+                                             neug_neighbor_window* out,
+                                             neug_error** error) {
+  return Guard(error, [&] {
+    auto& result = Output(out);
+    auto state = EdgeCursor::Load(cursor);
+    const bool found = state.Seek();
+    PublishWindow(state, cursor, result, found);
+  });
 }
 
 neug_status neug_graph_edges_next(neug_edge_cursor* cursor,

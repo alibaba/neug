@@ -1,6 +1,8 @@
 /** Copyright 2026 Alibaba Group Holding Limited. Licensed under Apache-2.0. */
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -20,6 +22,55 @@
 #include "test_helpers.h"
 
 namespace {
+
+// Compare pointer identity, order and IDs for every visible record, including
+// masked tails. The reference uses only public single-span APIs.
+void CheckBorrowed(const neug_graph_view* g, int64_t root, uint8_t dir,
+                   const std::vector<int64_t>& expected) {
+  neug_error* error = nullptr;
+  neug_edge_cursor ref{};
+  C_OK(neug_graph_edges(g, root, dir, &ref, &error));
+  neug_neighbor_span old{};
+  size_t pos = 0, i = 0;
+  neug_neighbor_window b{};
+  neug_edge_cursor c{};
+  C_OK(neug_graph_open_neighbor_window(g, root, dir, &b, &c, &error));
+  auto check = [&](size_t j) {
+    if (pos == old.count) {
+      C_OK(neug_graph_neighbors_next_span(&ref, &old, &error));
+      ASSERT_GT(old.count, 0u);
+      pos = 0;
+    }
+    ASSERT_LT(i, expected.size());
+    const auto* ptr = b.first.data + j * b.first.stride;
+    ASSERT_EQ(ptr, old.data + pos * old.stride);
+    uint32_t local;
+    std::memcpy(&local, ptr, sizeof local);
+    ASSERT_EQ(static_cast<int64_t>(local | b.first.id_prefix), expected.at(i));
+    ++pos;
+    ++i;
+  };
+  for (size_t iter = 0;; ++iter) {
+    ASSERT_LE(iter, expected.size() + 1);
+    ASSERT_LE(b.state, NEUG_WINDOW_COMPLETE_ROW);
+    if (b.tail_mask) {
+      ASSERT_NE(b.first.count, 0u);
+      ASSERT_LE(b.first.count + std::bit_width(b.tail_mask), 64u);
+    }
+    for (size_t j = 0; j < b.first.count; ++j)
+      check(j);
+    for (uint64_t bits = b.tail_mask; bits; bits &= bits - 1)
+      check(b.first.count + std::countr_zero(bits));
+    if (b.state != NEUG_WINDOW_MORE)
+      break;
+    C_OK(neug_graph_neighbors_next_window(&c, &b, &error));
+    ASSERT_TRUE(b.state != NEUG_WINDOW_MORE || b.first.count);
+  }
+  EXPECT_EQ(i, expected.size());
+  EXPECT_EQ(pos, old.count);
+  C_OK(neug_graph_neighbors_next_span(&ref, &old, &error));
+  EXPECT_EQ(old.count, 0u);
+}
 
 // Cypher DDL creates both CSR directions, and numeric columns normalize NULL
 // to a default. Use a private graph clone for these storage-level inputs.
@@ -106,6 +157,7 @@ struct Walk {
       }
     }
     ASSERT_EQ(edges.size(), neighbors.size());
+    CheckBorrowed(graph, root, direction, neighbors);
     neug_edge_cursor weighted{};
     neug_edge_span span{};
     C_OK(neug_graph_open_row(graph, root, direction, &span, &weighted,
@@ -859,6 +911,119 @@ TEST_F(CApiTest, GraphReadInterleavesCachedEdgePredicatesAndCursors) {
                                   &state, &error));
 }
 
+TEST_F(CApiTest, GraphReadRepeatedFilteredNeighborsInBothDirections) {
+  Contacts();
+  Query("CREATE (:Person {id:3, name:'Chris', age:17})");
+  Query("CREATE REL TABLE LINK(FROM Person TO Person, cost INT64)");
+  // Interleave accepted and rejected endpoints across two bitmap words.
+  for (int i = 1; i <= 130; ++i) {
+    Query(
+        "MATCH (a:Person {id:1}), (b:Person {id:$other}) "
+        "CREATE (a)-[:LINK {cost:$cost}]->(b), "
+        "(b)-[:LINK {cost:$cost}]->(a)",
+        ("{\"other\":" + std::to_string(i % 3 == 0 ? 3 : 2) +
+         ",\"cost\":" + std::to_string(i) + "}")
+            .c_str());
+  }
+  Query("MATCH ()-[e:LINK]->() WHERE e.cost = 100 DELETE e");
+  Query(
+      "CALL project_graph('both', {'Person':'n.age >= $age'}, "
+      "{'[Person,LINK,Person]':'r.cost >= $minimum'})",
+      R"({"age":18,"minimum":4})");
+  Query(
+      "CALL project_graph('vertices', {'Person':'n.age >= $age'}, "
+      "['[Person,LINK,Person]'])",
+      R"({"age":18})");
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  struct State {
+    int64_t root, adult, child;
+    std::vector<int64_t> endpoints, weights;
+    void Check(const neug_graph_view* g) {
+      for (int pass = 0; pass < 3; ++pass) {
+        for (auto dir : {NEUG_OUTGOING, NEUG_INCOMING}) {
+          Walk walk(root, dir);
+          walk.Check(g);
+          EXPECT_EQ(walk.neighbors, endpoints);
+          EXPECT_EQ(walk.bundled_weights, weights);
+          EXPECT_FALSE(walk.complete);
+        }
+      }
+    }
+  } state{Integer(Cell()), Integer(Cell(1)), Integer(Cell(2)), {}, {}};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    static_cast<State*>(data)->Check(g);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  for (int age : {18, 17}) {
+    for (int minimum : {1, 4, 70}) {
+      state.endpoints.clear();
+      state.weights.clear();
+      for (int i = minimum; i <= 130; ++i) {
+        if (i == 100 || (i % 3 == 0 && age > 17))
+          continue;
+        state.endpoints.push_back(i % 3 == 0 ? state.child : state.adult);
+        state.weights.push_back(i);
+      }
+      auto params = "{\"age\":" + std::to_string(age);
+      if (minimum > 1)
+        params += ",\"minimum\":" + std::to_string(minimum);
+      params += "}";
+      C_OK(neug_connection_read_graph(
+          connection, S(minimum == 1 ? "vertices" : "both"), S(params),
+          S("cost"), read, &state, &error));
+    }
+  }
+}
+
+struct GraphReadEndpoint {
+  static constexpr const char* name = "GRAPH_READ_ENDPOINT";
+  static inline bool enabled = true;
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>& args) {
+          // Alice (the root) always matches. Bob can change between scans.
+          return neug::Value::BOOLEAN(args.at(0).GetValue<int64_t>() == 25 ||
+                                      enabled);
+        }));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadDoesNotFreezeVolatileEndpointInEdgeMask) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<GraphReadEndpoint>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('live', "
+      "{'Person':'GRAPH_READ_ENDPOINT(n.age)'}, "
+      "{'[Person,KNOWS,Person]':'r.since > 2000'})");
+  Query("MATCH (p:Person {id:1}) RETURN id(p)");
+  struct State {
+    int64_t root;
+    void Check(const neug_graph_view* g) {
+      for (bool enabled : {true, true, true, false, true, false}) {
+        GraphReadEndpoint::enabled = enabled;
+        Walk walk(root, NEUG_OUTGOING);
+        walk.Check(g);
+        EXPECT_EQ(walk.neighbors.size(), enabled ? 1u : 0u);
+      }
+      GraphReadEndpoint::enabled = true;
+    }
+  } state{Integer(Cell())};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    static_cast<State*>(data)->Check(g);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("live"), {}, S("since"), read,
+                                  &state, &error));
+}
+
 TEST_F(CApiTest, GraphReadSharesVertexMembershipAcrossCursorRoles) {
   Contacts();
   Query(
@@ -1327,6 +1492,19 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
               NEUG_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(neug_graph_edges(graph, 0, 2, &cursor, nullptr),
               NEUG_ERROR_INVALID_ARGUMENT);
+    neug_neighbor_window window{};
+    window.tail_mask = 1;
+    EXPECT_EQ(
+        neug_graph_open_neighbor_window(graph, 0, 2, &window, &cursor, nullptr),
+        NEUG_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(window.tail_mask, 0u);
+    EXPECT_EQ(neug_graph_open_neighbor_window(graph, -1, NEUG_OUTGOING, &window,
+                                              &cursor, nullptr),
+              NEUG_ERROR_INDEX);
+    EXPECT_EQ(neug_graph_neighbors_next_window(&cursor, &window, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(neug_graph_neighbors_next_window(nullptr, &window, nullptr),
+              NEUG_ERROR_INVALID_ARGUMENT);
     uint8_t complete = 1;
     EXPECT_EQ(neug_graph_open_row(graph, 0, 2, &weighted, &cursor, &complete,
                                   nullptr),
@@ -1352,5 +1530,297 @@ TEST_F(CApiTest, GraphReadRejectsInvalidInputsAndReentry) {
   EXPECT_EQ(neug_connection_read_graph(connection, name, {}, {}, never, nullptr,
                                        nullptr),
             NEUG_ERROR_CONNECTION_CLOSED);
+}
+
+// Vertex filtering avoids edge-page alignment effects. Leave slot 63
+// unselected so the run at 62 cannot continue across the word boundary.
+// Both a scalar read on a copy and a refill must then start at slot 65.
+TEST_F(CApiTest, GraphReadWindowAdvancesAcrossMaskedTail) {
+  Contacts();
+  Query("CREATE (:Person {id:3, name:'Chris', age:17})");
+  for (int i = 1; i <= 66; ++i) {
+    Query(
+        "MATCH (a:Person {id:1}), (b:Person {id:$other}) "
+        "CREATE (a)-[:KNOWS {since:$value}]->(b)",
+        ("{\"other\":" + std::to_string(i == 62 || i == 65 ? 2 : 3) +
+         ",\"value\":" + std::to_string(i) + "}")
+            .c_str());
+  }
+  Query(
+      "CALL project_graph('pick',{'Person':'n.age >= "
+      "20'},['[Person,KNOWS,Person]'])");
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  int64_t ids[] = {Integer(Cell()), Integer(Cell(1))};
+  auto read = [](const neug_graph_view* g, void* data, neug_error** err) {
+    auto* ids = static_cast<int64_t*>(data);
+    const auto dst = ids[1];
+    CheckBorrowed(g, ids[0], NEUG_OUTGOING, {dst, dst, dst});
+    neug_edge_cursor cursor{};
+    neug_neighbor_window w{};
+    auto status = neug_graph_open_neighbor_window(g, ids[0], NEUG_OUTGOING, &w,
+                                                  &cursor, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(w.state, NEUG_WINDOW_MORE);
+    EXPECT_EQ(w.first.count, 1u);
+    EXPECT_EQ(w.tail_mask, uint64_t{1} << 61);
+    auto copy = cursor;
+    neug_graph_edge edge{};
+    uint8_t present;
+    status = neug_graph_edges_next(&copy, &edge, &present, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_TRUE(present);
+    EXPECT_EQ(edge.weight, 65);
+    status = neug_graph_neighbors_next_window(&cursor, &w, err);
+    if (status != NEUG_OK)
+      return status;
+    EXPECT_EQ(w.first.count, 1u);
+    EXPECT_EQ(w.tail_mask, 0u);
+    EXPECT_EQ(w.state, NEUG_WINDOW_END);
+    return status;
+  };
+  C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"), read,
+                                  ids, &error));
+}
+
+struct ParallelRow {
+  int64_t src, dst;
+  size_t count;
+  uint8_t direction;
+
+  void Check(const neug_graph_view* graph) const {
+    auto start = direction == NEUG_INCOMING ? dst : src;
+    auto other = direction == NEUG_INCOMING ? src : dst;
+    // Check the first scan, the cache fill and a fully known row.
+    for (int pass = 0; pass < 3; ++pass) {
+      CheckBorrowed(graph, start, direction,
+                    std::vector<int64_t>(count, other));
+    }
+  }
+
+  static neug_status Read(const neug_graph_view* g, void* p, neug_error**) {
+    static_cast<ParallelRow*>(p)->Check(g);
+    return NEUG_OK;
+  }
+};
+TEST_F(CApiTest, GraphReadWindowsRespectDeletionAndRollback) {
+  Contacts();
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  ParallelRow state{Integer(Cell()), Integer(Cell(1)), 1, NEUG_OUTGOING};
+  Query(
+      "CALL project_graph('pick',{'Person':'n.age >= "
+      "20'},{'[Person,KNOWS,Person]':'r.since >= 0'})");
+  auto check = [&] {
+    for (auto d : {NEUG_OUTGOING, NEUG_INCOMING}) {
+      state.direction = d;
+      C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"),
+                                      ParallelRow::Read, &state, &error));
+    }
+  };
+  for (int i = 1; i <= 69; ++i) {
+    const int w = (i % 4 == 1) ? -i : i;
+    Query(("MATCH (a:Person {id:1}), (b:Person {id:2}) CREATE (a)-[:KNOWS "
+           "{since:" +
+           std::to_string(w) + "}]->(b)")
+              .c_str());
+    if (w >= 0)
+      ++state.count;
+    if (i == 9 || i == 62 || i == 63 || i == 64 || i == 69)
+      check();
+  }
+  C_OK(neug_connection_begin(connection, 0, &error));
+  Query("MATCH ()-[e:KNOWS]->() WHERE e.since=6 DELETE e");
+  C_OK(neug_connection_rollback(connection, &error));
+  check();
+  Query("MATCH ()-[e:KNOWS]->() WHERE e.since=6 DELETE e");
+  --state.count;
+  check();
+}
+
+class WindowInsertTest : public GraphInsertTest,
+                         public ::testing::WithParamInterface<bool> {};
+
+TEST_P(WindowInsertTest, BorrowedWindowSurvivesConcurrentCommit) {
+  const bool vertex_only = GetParam();
+  Contacts();
+  Query("CREATE (:Person {id:3, name:'Excluded', age:17})");
+  // Use distinct accepted neighbors so a repeated or reordered window fails
+  // even when the total number of neighbors stays the same.
+  for (int id = 4; id <= 74; ++id)
+    Query("CREATE (:Person {id:$id, name:'Adult', age:25})",
+          ("{\"id\":" + std::to_string(id) + "}").c_str());
+  if (vertex_only)
+    Query(
+        "CALL project_graph('pick', {'Person':'n.age >= 20'}, "
+        "['[Person,KNOWS,Person]'])");
+  else
+    Query(
+        "CALL project_graph('pick', {'Person':'n.age >= 20'}, "
+        "{'[Person,KNOWS,Person]':'r.since >= 0'})");
+
+  // Keep two identical rows in the same arena. A predicate page boundary
+  // can force a span fallback for the first 64 slots of one of them.
+  std::vector<Link> initial;
+  for (int source : {4, 5}) {
+    for (int id = 6; id <= 74; ++id) {
+      initial.push_back({source, id, id});
+      initial.push_back({source, 3, id});
+      if (!vertex_only)
+        initial.push_back({source, id, -id});
+    }
+  }
+  ASSERT_NO_FATAL_FAILURE(Insert(initial));
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  struct Source {
+    int64_t key, id;
+  };
+  const Source sources[] = {{4, Integer(Cell(3))}, {5, Integer(Cell(4))}};
+  const auto added_id = Integer(Cell(1));
+  std::vector<int64_t> expected;
+  for (int id = 6; id <= 74; ++id)
+    expected.push_back(Integer(Cell(id - 1)));
+
+  size_t selected = 0;
+  Read([&](const neug_graph_view* graph) {
+    neug_edge_cursor cursor{};
+    neug_neighbor_window batch{};
+    for (; selected < std::size(sources); ++selected) {
+      const auto src = sources[selected].id;
+      for (int pass = 0; pass < 2; ++pass)
+        ASSERT_NO_FATAL_FAILURE(
+            CheckBorrowed(graph, src, NEUG_OUTGOING, expected));
+      C_OK(neug_graph_open_neighbor_window(graph, src, NEUG_OUTGOING, &batch,
+                                           &cursor, &error));
+      if (batch.tail_mask)
+        break;
+    }
+    ASSERT_LT(selected, std::size(sources));
+    ASSERT_NE(batch.tail_mask, 0u);
+    ASSERT_EQ(batch.state, NEUG_WINDOW_MORE);
+    ASSERT_GT(batch.first.count, 0u);
+
+    // Leave both the borrowed window and its continuation untouched until
+    // the writer has published a larger row.
+    const std::vector<Link> added(130, Link{sources[selected].key, 2, 2026});
+    std::thread writer([&] { Insert(added); });
+    writer.join();
+    ASSERT_FALSE(HasFatalFailure());
+    std::vector<int64_t> seen;
+    auto append = [&](size_t offset) {
+      uint32_t id;
+      std::memcpy(&id, batch.first.data + offset * batch.first.stride,
+                  sizeof(id));
+      seen.push_back(static_cast<int64_t>(batch.first.id_prefix | id));
+    };
+    for (;;) {
+      ASSERT_TRUE(batch.first.count || batch.state == NEUG_WINDOW_END);
+      for (size_t i = 0; i < batch.first.count; ++i)
+        append(i);
+      for (auto bits = batch.tail_mask; bits; bits &= bits - 1)
+        append(batch.first.count + std::countr_zero(bits));
+      ASSERT_LE(seen.size(), expected.size());
+      if (batch.state != NEUG_WINDOW_MORE)
+        break;
+      C_OK(neug_graph_neighbors_next_window(&cursor, &batch, &error));
+    }
+    EXPECT_EQ(batch.state, NEUG_WINDOW_END);
+    EXPECT_EQ(seen, expected);
+    CheckBorrowed(graph, sources[selected].id, NEUG_OUTGOING, expected);
+  });
+  ASSERT_FALSE(HasFatalFailure());
+  expected.insert(expected.end(), 130, added_id);
+  Read([&](const neug_graph_view* graph) {
+    CheckBorrowed(graph, sources[selected].id, NEUG_OUTGOING, expected);
+  });
+}
+INSTANTIATE_TEST_SUITE_P(VertexFilters, WindowInsertTest, ::testing::Bool());
+
+TEST_F(CApiTest, GraphReadWindowsAcrossWordBoundariesAndParameters) {
+  Contacts();
+  Query(
+      "CALL project_graph('pick', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":2020})");
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  ParallelRow state{Integer(Cell()), Integer(Cell(1)), 1, NEUG_OUTGOING};
+  for (int i = 2; i <= 129; ++i) {
+    Query(
+        "MATCH (a:Person {id:1}), (b:Person {id:2}) CREATE (a)-[:KNOWS "
+        "{since:2024}]->(b)");
+    if (i != 63 && i != 64 && i != 65 && i != 128 && i != 129)
+      continue;
+    for (auto d : {NEUG_OUTGOING, NEUG_INCOMING}) {
+      state.direction = d;
+      for (auto year : {2024, 2025, 2023}) {
+        state.count = year > 2024 ? 0 : i;
+        const auto params =
+            std::string("{\"year\":") + std::to_string(year) + "}";
+        C_OK(neug_connection_read_graph(connection, S("pick"),
+                                        S(params.c_str()), S("since"),
+                                        ParallelRow::Read, &state, &error));
+      }
+    }
+  }
+}
+
+struct ReadLazyEdge {
+  static constexpr const char* name = "READ_LAZY_EDGE";
+  static inline int calls = 0;
+  static inline bool keep = false;
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>&) {
+          ++calls;
+          return neug::Value::BOOLEAN(keep);
+        }));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, WindowOpenNeverRunsAnEdgeUdf) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<ReadLazyEdge>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('toggle', ['Person'], "
+      "{'[Person,KNOWS,Person]':'READ_LAZY_EDGE(r.since)'})");
+  Query("MATCH (p:Person {id:1}) RETURN id(p)");
+  int64_t id = Integer(Cell());
+  auto read = [](const neug_graph_view* g, void* p, neug_error** err) {
+    const auto root = *static_cast<int64_t*>(p);
+    ReadLazyEdge::calls = 0;
+    int n = 0;
+    for (bool keep : {true, false, true, true, false}) {
+      neug_edge_cursor c{};
+      neug_neighbor_window b{};
+      for (int i = 0; i < 2; ++i) {
+        ReadLazyEdge::keep = !keep;
+        auto result = neug_graph_open_neighbor_window(g, root, NEUG_OUTGOING,
+                                                      &b, &c, err);
+        if (result != NEUG_OK)
+          return result;
+        EXPECT_EQ(ReadLazyEdge::calls, n);
+        EXPECT_EQ(b.first.count, 0u);
+        EXPECT_EQ(b.state, NEUG_WINDOW_MORE);
+      }
+      ReadLazyEdge::keep = keep;
+      auto result = neug_graph_neighbors_next_window(&c, &b, err);
+      if (result != NEUG_OK)
+        return result;
+      EXPECT_EQ(ReadLazyEdge::calls, ++n);
+      EXPECT_EQ(b.first.count, keep ? 1u : 0u);
+      EXPECT_EQ(b.state, NEUG_WINDOW_END);
+    }
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("toggle"), {}, S("since"), read,
+                                  &id, &error));
 }
 }  // namespace

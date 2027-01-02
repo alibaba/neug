@@ -29,6 +29,15 @@ static neug_status bfs(const neug_graph_view* graph, void* data,
     if (run.neighbors.count != 1 || !run.neighbors.data || run.weights ||
         run.weight_type != NEUG_TYPE_DOUBLE || run.constant_weight != 1.0)
       return NEUG_ERROR_INTERNAL;
+    neug_neighbor_window window;
+    neug_edge_cursor cursor;
+    status = neug_graph_open_neighbor_window(graph, queue[head], NEUG_OUTGOING,
+                                             &window, &cursor, error);
+    if (status != NEUG_OK)
+      return status;
+    if (window.state != NEUG_WINDOW_COMPLETE_ROW || window.tail_mask ||
+        window.first.count != 1 || window.first.data != run.neighbors.data)
+      return NEUG_ERROR_INTERNAL;
     uint32_t local;
     memcpy(&local, run.neighbors.data, sizeof(local));
     int64_t node = (int64_t) (run.neighbors.id_prefix | local);
