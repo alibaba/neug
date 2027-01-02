@@ -140,6 +140,15 @@ struct EdgeCache {
     return repeated;
   }
 
+  // Opening a cursor must not mark a row visited or allocate cache pages.
+  bool CanProbe(vid_t id, bool incoming) const {
+    const auto* page = last ? visited.Find(id) : nullptr;
+    if (!page)
+      return false;
+    const auto& mask = incoming ? page->incoming : page->outgoing;
+    return mask[id % kSlots / 64] & (uint64_t{1} << (id % 64));
+  }
+
   PredicatePage* Resolve(uintptr_t block, bool create = true) {
     if (last && block == last_block)
       return last;
@@ -473,7 +482,7 @@ struct EdgeCursor {
 
   // Never advance this cursor on a miss. A degree can include tombstones
   // and newer inserts even in a database reopened from a checkpoint.
-  bool WholeRow(neug_edge_span& span) const {
+  NEUG_ALWAYS_INLINE bool WholeRow(neug_edge_span& span) const {
     // Reopening a complete row must not require re-evaluating a volatile
     // root predicate, even for a label with no incident relations.
     if (!root->filter.all && !root->filter.stable)
@@ -691,6 +700,66 @@ struct EdgeCursor {
   }
 };
 
+void PublishWindow(EdgeCursor& state, neug_edge_cursor* cursor,
+                   neug_neighbor_window& out, bool found) {
+  if (found) {
+    const uint64_t before = state.selected;
+    out.first = state.TakeRun();
+    if (state.selected) {
+      // TakeRun left a second run, so first.count is strictly below 64.
+      out.tail_mask = before >> out.first.count;
+      // Remaining runs now belong to the caller. Skip the entire mask
+      // in the native cursor so a subsequent scalar read cannot repeat them.
+      state.Position(0);
+    }
+  }
+  const auto& rules =
+      state.incoming ? state.root->incoming : state.root->outgoing;
+  if (state.it.cur == state.it.end && state.next == rules.size())
+    out.state = NEUG_WINDOW_END;
+  else
+    state.Save(cursor);
+}
+
+void OpenPartial(EdgeCursor& state, neug_edge_cursor* cursor,
+                 neug_neighbor_window& out) {
+  const auto& rules =
+      state.incoming ? state.root->incoming : state.root->outgoing;
+  if (rules.size() != 1) {
+    state.Save(cursor);
+    return;
+  }
+  state.relation = rules.front();
+  const auto& rule = *state.relation;
+  const auto& other = state.Neighbors();
+  // A visit bit only permits a probe. SelectWindow still validates each
+  // position and endpoint, and never evaluates a missing predicate.
+  const bool probe = rule.filter.all
+                         ? other.cache != nullptr
+                         : rule.cache && other.filter.stable &&
+                               rule.cache->CanProbe(state.id, state.incoming);
+  if (!probe) {
+    state.Save(cursor);
+    return;
+  }
+  const auto& view = state.incoming ? rule.incoming : rule.outgoing;
+  state.it = view.get_edges(state.id).begin();
+  state.next = 1;
+  if (state.it.cur == state.it.end) {
+    out.state = NEUG_WINDOW_END;
+    return;
+  }
+  state.mode = EdgeCursor::Mode::Batch;
+  if (state.SelectWindow()) {
+    PublishWindow(state, cursor, out, state.selected != 0);
+    return;
+  }
+  // A miss did not consume a record. Resume the same iterator with exactly
+  // the mode Seek would choose on its first miss. Never probe it twice.
+  state.mode = rule.cache ? EdgeCursor::Mode::Cached : EdgeCursor::Mode::Direct;
+  state.Save(cursor);
+}
+
 size_t NextNodes(neug_node_cursor* cursor, int64_t& value, bool batch) {
   Require(cursor && cursor->_graph, "Invalid node cursor");
   const auto& nodes = cursor->_graph->nodes;
@@ -827,6 +896,39 @@ neug_status neug_graph_open_row(const neug_graph_view* graph, int64_t node,
   if (status != NEUG_OK && cursor)
     *cursor = {};
   return status;
+}
+
+neug_status neug_graph_open_neighbor_window(const neug_graph_view* graph,
+                                            int64_t node, uint8_t direction,
+                                            neug_neighbor_window* out,
+                                            neug_edge_cursor* cursor,
+                                            neug_error** error) {
+  const auto status = Guard(error, [&] {
+    Require(cursor, "Edge cursor is NULL");
+    auto& result = Output(out);
+    auto state = EdgeCursor::Open(graph, node, direction);
+    neug_edge_span whole{};
+    if (state.WholeRow(whole)) {
+      result.first = whole.neighbors;
+      result.state = NEUG_WINDOW_COMPLETE_ROW;
+      return;
+    }
+    OpenPartial(state, cursor, result);
+  });
+  if (status != NEUG_OK && cursor)
+    *cursor = {};
+  return status;
+}
+
+neug_status neug_graph_neighbors_next_window(neug_edge_cursor* cursor,
+                                             neug_neighbor_window* out,
+                                             neug_error** error) {
+  return Guard(error, [&] {
+    auto& result = Output(out);
+    auto state = EdgeCursor::Load(cursor);
+    const bool found = state.Seek();
+    PublishWindow(state, cursor, result, found);
+  });
 }
 
 neug_status neug_graph_edges_next(neug_edge_cursor* cursor,

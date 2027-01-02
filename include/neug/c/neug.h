@@ -284,6 +284,42 @@ NEUG_C_API neug_status neug_graph_neighbors_next_span(
     neug_edge_cursor* cursor, neug_neighbor_span* out_span,
     neug_error** out_error);
 
+/* A neighbor window can include several runs in one physical CSR row.
+ * Decode first as a normal span, then visit set bits of tail_mask in
+ * increasing order. For bit i, read a uint32_t at
+ * first.data + (first.count + i) * first.stride with the same id_prefix.
+ * No other bytes are readable. When tail_mask is nonzero, first.count
+ * is positive and all selected positions lie within 64 slots of first.data.
+ * An ordinary contiguous span may be longer. The borrow ends on return
+ * from the graph callback. */
+enum {
+  NEUG_WINDOW_MORE = 0,
+  NEUG_WINDOW_END = 1,
+  NEUG_WINDOW_COMPLETE_ROW = 2
+};
+typedef struct {
+  neug_neighbor_span first;
+  uint64_t tail_mask;
+  uint8_t state;
+} neug_neighbor_window;
+
+/* Open a neighbor-only row. Both outputs are required. Consume the window
+ * before inspecting state. MORE leaves a cursor immediately after the
+ * window, even when first.count is zero (lazy open). END finishes this
+ * traversal. Only COMPLETE_ROW permits reusing first for the same node and
+ * direction in this callback, including empty rows. Ignore the cursor for
+ * both terminal states. Opening never evaluates a new edge predicate. */
+NEUG_C_API neug_status neug_graph_open_neighbor_window(
+    const neug_graph_view* graph, int64_t node, uint8_t direction,
+    neug_neighbor_window* out_window, neug_edge_cursor* out_cursor,
+    neug_error** out_error);
+/* Advance a live edge cursor past all returned neighbors. MORE guarantees
+ * a nonempty window on this call. END can include a final nonempty window.
+ * As with open, only use the cursor again after MORE. */
+NEUG_C_API neug_status neug_graph_neighbors_next_window(
+    neug_edge_cursor* cursor, neug_neighbor_window* out_window,
+    neug_error** out_error);
+
 /* Like neighbors_next_span, including its cursor and callback lifetime rules.
  * A nonempty span contains one relationship type. If weights is non-NULL,
  * memcpy the native numeric value from weights + i * neighbors.stride,

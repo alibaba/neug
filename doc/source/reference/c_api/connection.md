@@ -126,6 +126,18 @@ neug_status out_degree(neug_connection *conn, struct degree *d,
   from `<string.h>`. The neighbor ID is `(int64_t)(span.id_prefix | local)`.
   Only these four bytes per entry are readable. Continue until the count is
   zero, since filters and gaps can split a row into multiple spans.
+- On SDKs that provide `neug_graph_open_neighbor_window`, you can read
+  several disjoint runs from a filtered row at once. Decode `window.first`
+  like a neighbor span. Then, for each set bit `i` of `window.tail_mask`
+  in ascending order, use the same ID formula at position
+  `window.first.count + i`. Skip all other positions. For example, if the
+  matching positions are 0, 2, 3 and 6, the first span can contain position
+  0 and the mask can have bits 1, 2 and 5 set.
+  After consuming the window, call `neug_graph_neighbors_next_window` only
+  for `NEUG_WINDOW_MORE`. Opening can yield an empty first window while
+  leaving a live cursor. A final window can contain data. Only
+  `NEUG_WINDOW_COMPLETE_ROW` allows reusing the first span for this row
+  during the callback. Older SDKs can continue using the span API.
 - For weighted traversal, pass a `neug_edge_span` to
   `neug_graph_edges_next_span` on the same cursor. Read `span.neighbors`
   as above. A zero count ends the row. Each run has one
