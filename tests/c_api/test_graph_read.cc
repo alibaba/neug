@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -1636,113 +1637,102 @@ TEST_F(CApiTest, GraphReadWindowsRespectDeletionAndRollback) {
   --state.count;
   check();
 }
-// The writer owns new CSR buffers. Keep the allocator alive through DB
-// shutdown.
-class WindowInsertTest : public CApiTest,
-                         public ::testing::WithParamInterface<bool> {
- protected:
-  neug::Allocator alloc{neug::MemoryLevel::kInMemory, ""};
-};
+
+class WindowInsertTest : public GraphInsertTest,
+                         public ::testing::WithParamInterface<bool> {};
+
 TEST_P(WindowInsertTest, BorrowedWindowSurvivesConcurrentCommit) {
+  const bool vertex_only = GetParam();
   Contacts();
-  for (int i = 1; i <= 136; ++i) {
-    auto cost = (!GetParam() && i % 2) ? -i : i;
-    Query(("MATCH (a:Person {id:1}), (b:Person {id:2}) CREATE (a)-[:KNOWS "
-           "{since:" +
-           std::to_string(cost) + "}]->(b)")
-              .c_str());
-  }
-  if (GetParam())
+  Query("CREATE (:Person {id:3, name:'Excluded', age:17})");
+  // Use distinct accepted neighbors so a repeated or reordered window fails
+  // even when the total number of neighbors stays the same.
+  for (int id = 4; id <= 74; ++id)
+    Query("CREATE (:Person {id:$id, name:'Adult', age:25})",
+          ("{\"id\":" + std::to_string(id) + "}").c_str());
+  if (vertex_only)
     Query(
-        "CALL project_graph('pick',{'Person':'n.age >= "
-        "20'},['[Person,KNOWS,Person]'])");
+        "CALL project_graph('pick', {'Person':'n.age >= 20'}, "
+        "['[Person,KNOWS,Person]'])");
   else
     Query(
-        "CALL project_graph('pick',{'Person':'n.age >= "
-        "20'},{'[Person,KNOWS,Person]':'r.since >= 0'})");
-  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
-  struct Context {
-    ParallelRow state;
-    neug_database* db;
-    neug::Allocator* alloc;
-  };
-  Context ctx{{Integer(Cell()), Integer(Cell(1)), GetParam() ? 137u : 69u,
-               NEUG_OUTGOING},
-              db,
-              &alloc};
-  auto read = [](const neug_graph_view* g, void* p, neug_error** err) {
-    auto& c = *static_cast<Context*>(p);
-    c.state.Check(g);
-    neug_edge_cursor before{};
-    neug_neighbor_window batch{};
-    auto st = neug_graph_open_neighbor_window(g, c.state.src, NEUG_OUTGOING,
-                                              &batch, &before, err);
-    if (st != NEUG_OK)
-      return st;
-    // A page boundary can require a scalar refill. In either case hold
-    // borrowed bytes and a live cursor across the commit.
-    if (!batch.first.count && batch.state == NEUG_WINDOW_MORE) {
-      st = neug_graph_neighbors_next_window(&before, &batch, err);
-      if (st != NEUG_OK)
-        return st;
+        "CALL project_graph('pick', {'Person':'n.age >= 20'}, "
+        "{'[Person,KNOWS,Person]':'r.since >= 0'})");
+
+  // Keep two identical rows in the same arena. A predicate page boundary
+  // can force a span fallback for the first 64 slots of one of them.
+  std::vector<Link> initial;
+  for (int source : {4, 5}) {
+    for (int id = 6; id <= 74; ++id) {
+      initial.push_back({source, id, id});
+      initial.push_back({source, 3, id});
+      if (!vertex_only)
+        initial.push_back({source, id, -id});
     }
-    EXPECT_GT(batch.first.count, 0u);
-    EXPECT_NE(batch.state, NEUG_WINDOW_COMPLETE_ROW);
-    // Real insert and version manager. Separate test-only WAL sink and
-    // allocator.
-    bool committed = false;
-    std::thread writer([&] {
-      neug::DummyWalWriter wal;
-      auto& vm = c.db->impl->GetVersionManagerForTest();
-      auto ts = vm.acquire_insert_timestamp();
-      neug::MvccInsertTransaction tx(
-          neug::SnapshotGuard(c.db->impl->graph_snapshot_store()), *c.alloc,
-          wal, vm, ts);
-      const void* prop = nullptr;
-      const auto& schema = c.db->impl->graph().schema();
-      auto v = schema.get_vertex_label_id("Person");
-      auto e = schema.get_edge_label_id("KNOWS");
-      neug::vid_t src, dst;
-      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(1), src));
-      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(2), dst));
-      for (int i = 0; i < 130; ++i)
-        ASSERT_TRUE(
-            tx.AddEdge(v, src, v, dst, e, {neug::Value::INT64(2026)}, prop)
-                .ok());
-      committed = tx.Commit();
-    });
+  }
+  ASSERT_NO_FATAL_FAILURE(Insert(initial));
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  struct Source {
+    int64_t key, id;
+  };
+  const Source sources[] = {{4, Integer(Cell(3))}, {5, Integer(Cell(4))}};
+  const auto added_id = Integer(Cell(1));
+  std::vector<int64_t> expected;
+  for (int id = 6; id <= 74; ++id)
+    expected.push_back(Integer(Cell(id - 1)));
+
+  size_t selected = 0;
+  Read([&](const neug_graph_view* graph) {
+    neug_edge_cursor cursor{};
+    neug_neighbor_window batch{};
+    for (; selected < std::size(sources); ++selected) {
+      const auto src = sources[selected].id;
+      for (int pass = 0; pass < 2; ++pass)
+        ASSERT_NO_FATAL_FAILURE(
+            CheckBorrowed(graph, src, NEUG_OUTGOING, expected));
+      C_OK(neug_graph_open_neighbor_window(graph, src, NEUG_OUTGOING, &batch,
+                                           &cursor, &error));
+      if (batch.tail_mask)
+        break;
+    }
+    ASSERT_LT(selected, std::size(sources));
+    ASSERT_NE(batch.tail_mask, 0u);
+    ASSERT_EQ(batch.state, NEUG_WINDOW_MORE);
+    ASSERT_GT(batch.first.count, 0u);
+
+    // Leave both the borrowed window and its continuation untouched until
+    // the writer has published a larger row.
+    const std::vector<Link> added(130, Link{sources[selected].key, 2, 2026});
+    std::thread writer([&] { Insert(added); });
     writer.join();
-    EXPECT_TRUE(committed);
-    size_t total = 0;
-    for (size_t step = 0; step <= c.state.count + 1; ++step) {
-      auto check = [&](size_t offset) {
-        uint32_t id;
-        std::memcpy(&id, batch.first.data + offset * batch.first.stride,
-                    sizeof(id));
-        EXPECT_EQ(static_cast<int64_t>(batch.first.id_prefix | id),
-                  c.state.dst);
-        ++total;
-      };
-      for (size_t j = 0; j < batch.first.count; ++j)
-        check(j);
+    ASSERT_FALSE(HasFatalFailure());
+    std::vector<int64_t> seen;
+    auto append = [&](size_t offset) {
+      uint32_t id;
+      std::memcpy(&id, batch.first.data + offset * batch.first.stride,
+                  sizeof(id));
+      seen.push_back(static_cast<int64_t>(batch.first.id_prefix | id));
+    };
+    for (;;) {
+      ASSERT_TRUE(batch.first.count || batch.state == NEUG_WINDOW_END);
+      for (size_t i = 0; i < batch.first.count; ++i)
+        append(i);
       for (auto bits = batch.tail_mask; bits; bits &= bits - 1)
-        check(batch.first.count + std::countr_zero(bits));
+        append(batch.first.count + std::countr_zero(bits));
+      ASSERT_LE(seen.size(), expected.size());
       if (batch.state != NEUG_WINDOW_MORE)
         break;
-      st = neug_graph_neighbors_next_window(&before, &batch, err);
-      if (st != NEUG_OK)
-        return st;
+      C_OK(neug_graph_neighbors_next_window(&cursor, &batch, &error));
     }
-    EXPECT_EQ(total, c.state.count);
     EXPECT_EQ(batch.state, NEUG_WINDOW_END);
-    c.state.Check(g);
-    return static_cast<neug_status>(NEUG_OK);
-  };
-  C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"), read,
-                                  &ctx, &error));
-  ctx.state.count += 130;
-  C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"),
-                                  ParallelRow::Read, &ctx.state, &error));
+    EXPECT_EQ(seen, expected);
+    CheckBorrowed(graph, sources[selected].id, NEUG_OUTGOING, expected);
+  });
+  ASSERT_FALSE(HasFatalFailure());
+  expected.insert(expected.end(), 130, added_id);
+  Read([&](const neug_graph_view* graph) {
+    CheckBorrowed(graph, sources[selected].id, NEUG_OUTGOING, expected);
+  });
 }
 INSTANTIATE_TEST_SUITE_P(VertexFilters, WindowInsertTest, ::testing::Bool());
 
