@@ -755,6 +755,104 @@ TEST_F(CApiTest, GraphReadRepeatedEdgeFiltersAcrossGapsAndWordBoundaries) {
   }
 }
 
+// Keep the allocator backing the writer's new CSR buffers alive until the
+// database has closed. Only the WAL sink is stubbed.
+class GraphInsertTest : public CApiTest {
+ protected:
+  struct Link {
+    int64_t from, to, since;
+  };
+
+  void Insert(const std::vector<Link>& links) {
+    neug::DummyWalWriter wal;
+    auto& vm = db->impl->GetVersionManagerForTest();
+    neug::MvccInsertTransaction tx(
+        neug::SnapshotGuard(db->impl->graph_snapshot_store()), alloc, wal, vm,
+        vm.acquire_insert_timestamp());
+    const auto& schema = db->impl->graph().schema();
+    auto v = schema.get_vertex_label_id("Person");
+    auto e = schema.get_edge_label_id("KNOWS");
+    for (const auto& link : links) {
+      neug::vid_t src, dst;
+      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(link.from), src));
+      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(link.to), dst));
+      const void* prop = nullptr;
+      ASSERT_TRUE(
+          tx.AddEdge(v, src, v, dst, e, {neug::Value::INT64(link.since)}, prop)
+              .ok());
+    }
+    ASSERT_TRUE(tx.Commit());
+  }
+
+  template <class F>
+  void Read(F fn) {
+    auto read = [](const neug_graph_view* graph, void* data, neug_error**) {
+      (*static_cast<F*>(data))(graph);
+      return static_cast<neug_status>(NEUG_OK);
+    };
+    C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"), read,
+                                    &fn, &error));
+  }
+
+ private:
+  neug::Allocator alloc{neug::MemoryLevel::kInMemory, ""};
+};
+
+TEST_F(GraphInsertTest, CachedEdgeSpansSurviveConcurrentCommit) {
+  Contacts();
+  Query(
+      "CALL project_graph('pick', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since > 0'})");
+  Query("MATCH (p:Person {id:1}) RETURN id(p)");
+  const auto src = Integer(Cell());
+  std::vector<int64_t> expected{2024};  // Contacts creates the first edge.
+  std::vector<Link> initial, added;
+  for (int i = 1; i <= 136; ++i) {
+    initial.push_back({1, 2, i % 2 ? -i : i});
+    if (i % 2 == 0)
+      expected.push_back(i);
+  }
+  ASSERT_NO_FATAL_FAILURE(Insert(initial));
+  for (int i = 0; i < 130; ++i)
+    added.push_back({1, 2, 3000 + i});
+
+  auto check = [&](const neug_graph_view* graph) {
+    Walk walk(src, NEUG_OUTGOING);
+    walk.Check(graph);
+    EXPECT_EQ(walk.bundled_weights, expected);
+  };
+  Read([&](const neug_graph_view* graph) {
+    // Walk scans the row with separate cursors, filling the predicate cache.
+    ASSERT_NO_FATAL_FAILURE(check(graph));
+    neug_edge_cursor cursor{};
+    C_OK(neug_graph_edges(graph, src, NEUG_OUTGOING, &cursor, &error));
+    // Every other edge is rejected, so each span contains one distinct
+    // weight. Pause mid-word and resume the same cursor after publication.
+    neug_edge_span span{};
+    for (size_t i = 0; i < expected.size(); ++i) {
+      if (i == expected.size() / 2) {
+        std::thread writer([&] { Insert(added); });
+        writer.join();
+        ASSERT_FALSE(HasFatalFailure());
+      }
+      C_OK(neug_graph_edges_next_span(&cursor, &span, &error));
+      ASSERT_EQ(span.neighbors.count, 1u);
+      ASSERT_EQ(span.weight_type, NEUG_TYPE_INT64);
+      ASSERT_NE(span.weights, nullptr);
+      int64_t weight;
+      std::memcpy(&weight, span.weights, sizeof(weight));
+      EXPECT_EQ(weight, expected[i]) << "edge " << i;
+    }
+    C_OK(neug_graph_edges_next_span(&cursor, &span, &error));
+    EXPECT_EQ(span.neighbors.count, 0u);
+    check(graph);
+  });
+  ASSERT_FALSE(HasFatalFailure());
+  for (const auto& link : added)
+    expected.push_back(link.since);
+  Read(check);
+}
+
 TEST_F(CApiTest, GraphReadInterleavesCachedEdgePredicatesAndCursors) {
   Contacts();
   Query("CREATE REL TABLE LINK(FROM Person TO Person, cost INT32)");
