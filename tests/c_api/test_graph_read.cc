@@ -759,6 +759,119 @@ TEST_F(CApiTest, GraphReadInterleavesCachedEdgePredicatesAndCursors) {
                                   &state, &error));
 }
 
+TEST_F(CApiTest, GraphReadRepeatedFilteredNeighborsInBothDirections) {
+  Contacts();
+  Query("CREATE (:Person {id:3, name:'Chris', age:17})");
+  Query("CREATE REL TABLE LINK(FROM Person TO Person, cost INT64)");
+  // Interleave accepted and rejected endpoints across two bitmap words.
+  for (int i = 1; i <= 130; ++i) {
+    Query(
+        "MATCH (a:Person {id:1}), (b:Person {id:$other}) "
+        "CREATE (a)-[:LINK {cost:$cost}]->(b), "
+        "(b)-[:LINK {cost:$cost}]->(a)",
+        ("{\"other\":" + std::to_string(i % 3 == 0 ? 3 : 2) +
+         ",\"cost\":" + std::to_string(i) + "}")
+            .c_str());
+  }
+  Query("MATCH ()-[e:LINK]->() WHERE e.cost = 100 DELETE e");
+  Query(
+      "CALL project_graph('both', {'Person':'n.age >= $age'}, "
+      "{'[Person,LINK,Person]':'r.cost >= $minimum'})",
+      R"({"age":18,"minimum":4})");
+  Query(
+      "CALL project_graph('vertices', {'Person':'n.age >= $age'}, "
+      "['[Person,LINK,Person]'])",
+      R"({"age":18})");
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  struct State {
+    int64_t root, adult, child;
+    std::vector<int64_t> endpoints, weights;
+    void Check(const neug_graph_view* g) {
+      for (int pass = 0; pass < 3; ++pass) {
+        for (auto dir : {NEUG_OUTGOING, NEUG_INCOMING}) {
+          Walk walk(root, dir);
+          walk.Check(g);
+          EXPECT_EQ(walk.neighbors, endpoints);
+          EXPECT_EQ(walk.bundled_weights, weights);
+          EXPECT_FALSE(walk.complete);
+        }
+      }
+    }
+  } state{Integer(Cell()), Integer(Cell(1)), Integer(Cell(2)), {}, {}};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    static_cast<State*>(data)->Check(g);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  for (int age : {18, 17}) {
+    for (int minimum : {1, 4, 70}) {
+      state.endpoints.clear();
+      state.weights.clear();
+      for (int i = minimum; i <= 130; ++i) {
+        if (i == 100 || (i % 3 == 0 && age > 17))
+          continue;
+        state.endpoints.push_back(i % 3 == 0 ? state.child : state.adult);
+        state.weights.push_back(i);
+      }
+      auto params = "{\"age\":" + std::to_string(age);
+      if (minimum > 1)
+        params += ",\"minimum\":" + std::to_string(minimum);
+      params += "}";
+      C_OK(neug_connection_read_graph(
+          connection, S(minimum == 1 ? "vertices" : "both"), S(params),
+          S("cost"), read, &state, &error));
+    }
+  }
+}
+
+struct GraphReadEndpoint {
+  static constexpr const char* name = "GRAPH_READ_ENDPOINT";
+  static inline bool enabled = true;
+  static neug::function::function_set getFunctionSet() {
+    using neug::DataTypeId;
+    neug::function::function_set functions;
+    functions.emplace_back(std::make_unique<neug::function::NeugScalarFunction>(
+        name, std::vector<DataTypeId>{DataTypeId::kInt64}, DataTypeId::kBoolean,
+        [](const std::vector<neug::Value>& args) {
+          // Alice (the root) always matches. Bob can change between scans.
+          return neug::Value::BOOLEAN(args.at(0).GetValue<int64_t>() == 25 ||
+                                      enabled);
+        }));
+    return functions;
+  }
+};
+
+TEST_F(CApiTest, GraphReadDoesNotFreezeVolatileEndpointInEdgeMask) {
+  Contacts();
+  {
+    auto scope = db->impl->extension_manager().EnterScope();
+    neug::extension::ExtensionAPI::registerFunction<GraphReadEndpoint>(
+        neug::catalog::CatalogEntryType::SCALAR_FUNCTION_ENTRY);
+  }
+  Query(
+      "CALL project_graph('live', "
+      "{'Person':'GRAPH_READ_ENDPOINT(n.age)'}, "
+      "{'[Person,KNOWS,Person]':'r.since > 2000'})");
+  Query("MATCH (p:Person {id:1}) RETURN id(p)");
+  struct State {
+    int64_t root;
+    void Check(const neug_graph_view* g) {
+      for (bool enabled : {true, true, true, false, true, false}) {
+        GraphReadEndpoint::enabled = enabled;
+        Walk walk(root, NEUG_OUTGOING);
+        walk.Check(g);
+        EXPECT_EQ(walk.neighbors.size(), enabled ? 1u : 0u);
+      }
+      GraphReadEndpoint::enabled = true;
+    }
+  } state{Integer(Cell())};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    static_cast<State*>(data)->Check(g);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("live"), {}, S("since"), read,
+                                  &state, &error));
+}
+
 TEST_F(CApiTest, GraphReadSharesVertexMembershipAcrossCursorRoles) {
   Contacts();
   Query(

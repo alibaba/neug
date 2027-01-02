@@ -141,7 +141,10 @@ projection and parameters. Node enumeration, row validation and neighbor
 traversal share the same per-label mask of stable vertex predicate results.
 Both matches and rejections are recorded on demand after visibility checks.
 An edge predicate gets its own cache when a row is scanned again in the
-same direction. A vertex predicate alone needs no edge cache.
+same direction. When both the edge predicate and the opposite vertex
+predicate are stable, a single bit records whether both passed. A vertex
+predicate alone needs no edge cache. Each traversal still checks edge
+visibility and endpoint validity against the read snapshot.
 The graph view budgets up to 8 MiB for bitmap data plus indexing overhead.
 After the budget is exhausted, uncached records use ordinary predicate
 evaluation. Unfiltered traversals need no masks. A new graph read always
