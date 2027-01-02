@@ -454,27 +454,15 @@ struct EdgeCursor {
   // Borrow only a physically contiguous sequence from the read snapshot.
   // Advancing the storage iterator skips invisible records, including holes
   // just after the last requested edge. The caller can fall back on any gap.
-  static NEUG_ALWAYS_INLINE size_t
-  ContiguousCount(NbrIterator probe, const Nodes& other, const void* end,
-                  uint64_t* vertex_bits = nullptr) {
+  static NEUG_ALWAYS_INLINE size_t ContiguousCount(NbrIterator probe,
+                                                   const Nodes& other,
+                                                   const void* end) {
     const auto stride = static_cast<size_t>(probe.cfg.stride);
     const auto* first = static_cast<const char*>(probe.cur);
     size_t count = 0;
     do {
-      const auto v = *probe;
-      if (!other.vertices.valid(v))
+      if (!other.vertices.valid(*probe))
         return 0;
-      if (vertex_bits) {
-        // IDs need not be consecutive. Reuse the per-label pages without
-        // creating edge pages or filling in any unknown predicates.
-        const auto* page = other.cache->Find(v);
-        if (!page)
-          return 0;
-        const auto hit = page->Lookup(v);
-        if (!hit)
-          return 0;
-        *vertex_bits |= static_cast<uint64_t>(*hit) << count;
-      }
       ++probe;
       ++count;
       if (probe.cur != first + count * stride)
@@ -542,7 +530,7 @@ struct EdgeCursor {
 
   NEUG_ALWAYS_INLINE bool Matches() const {
     const auto& other = Neighbors();
-    const vid_t neighbor = *it;
+    const auto neighbor = *it;
     if (mode == Mode::Direct)
       return other.Contains(neighbor) &&
              (relation->filter.all || MatchesEdge(neighbor));
@@ -556,14 +544,13 @@ struct EdgeCursor {
   }
 
   bool MatchesCached(const Nodes& other, vid_t neighbor) const {
-    // Check visibility on every visit. Volatile vertex predicates must also
-    // run before every lookup of the edge predicate.
+    // Never put visibility or volatile vertex results in an edge page.
+    // Keys distinguish direction, so a stable endpoint predicate can share
+    // the same bit as the stable edge predicate.
     if (!other.filter.stable)
       return other.Contains(neighbor) &&
              relation->cache->Test(it, incoming,
                                    [&] { return MatchesEdge(neighbor); });
-    // An edge key includes its direction, fixing the opposite endpoint.
-    // One bit can therefore record the conjunction of both stable filters.
     return other.vertices.valid(neighbor) &&
            relation->cache->Test(it, incoming, [&] {
              return (other.filter.all || other.MatchesFilter(neighbor)) &&
@@ -571,23 +558,44 @@ struct EdgeCursor {
            });
   }
 
-  // Only batch fully known stable predicates. Never evaluate a new
-  // predicate or read a weight ahead of the caller.
+  // The endpoints need not have consecutive IDs. Gather only known vertex
+  // bits into this cursor, without allocating a row or an edge page.
+  bool VertexWindow(size_t width, uint64_t& bits) const {
+    const auto& other = Neighbors();
+    auto probe = it;
+    bits = 0;
+    for (size_t i = 0; i < width; ++i) {
+      const auto v = *probe;
+      if (!other.vertices.valid(v))
+        return false;
+      const auto* page = other.cache->Find(v);
+      if (!page)
+        return false;
+      const auto hit = page->Lookup(v);
+      if (!hit)
+        return false;
+      bits |= static_cast<uint64_t>(*hit) << i;
+      const auto* prev = static_cast<const char*>(probe.cur);
+      ++probe;
+      if (probe.cur != prev + it.cfg.stride)
+        return false;
+    }
+    return true;
+  }
+
+  // Only batch fully evaluated, stable predicates.
+  // Never evaluate a new predicate or read a weight ahead of the caller.
   bool SelectWindow() {
     const auto stride = static_cast<size_t>(it.cfg.stride);
     const size_t size =
         (static_cast<const char*>(it.end) - static_cast<const char*>(it.cur)) /
         stride;
     size_t width = std::min<size_t>(size, 64);
-    uint64_t bits = 0;
-    const bool vertices_only = relation->filter.all;
-    if (!vertices_only && !relation->cache->Window(it, incoming, width, bits))
-      return false;
-
-    // The mask never proves visibility. On vertex-only rows collect the
-    // known bits in CSR order during the same visibility check.
-    const auto* end = static_cast<const char*>(it.cur) + width * stride;
-    if (!ContiguousCount(it, Neighbors(), end, vertices_only ? &bits : nullptr))
+    uint64_t bits;
+    if (relation->filter.all) {
+      if (!VertexWindow(width, bits))
+        return false;
+    } else if (!relation->cache->Window(it, incoming, width, bits))
       return false;
 
     // Keep a run that crosses the word boundary together. Let the next
@@ -599,6 +607,11 @@ struct EdgeCursor {
       if (width < 64)
         bits &= (uint64_t{1} << width) - 1;
     }
+    // The cache only proves predicate results. Recheck MVCC and endpoints
+    // through the same iterator as the scalar path before borrowing any run.
+    const auto* end = static_cast<const char*>(it.cur) + width * stride;
+    if (!relation->filter.all && !ContiguousCount(it, Neighbors(), end))
+      return false;
     remaining = static_cast<uint8_t>(width);
     Position(bits);
     return true;
@@ -645,11 +658,10 @@ struct EdgeCursor {
       mode = Mode::Direct;
       if (it.cur == it.end)
         continue;
-      const auto& other = Neighbors();
-      if (relation->filter.all && other.cache)
+      if (relation->filter.all && Neighbors().cache)
         mode = Mode::Batch;
       else if (relation->cache && relation->cache->Repeated(id, incoming))
-        mode = other.filter.stable ? Mode::Batch : Mode::Cached;
+        mode = Neighbors().filter.stable ? Mode::Batch : Mode::Cached;
     }
   }
 
