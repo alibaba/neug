@@ -15,6 +15,8 @@
 #include "neug/compiler/function/scalar_function.h"
 #include "neug/main/execution_slot.h"
 #include "neug/storages/graph/property_graph.h"
+#include "neug/transaction/mvcc_insert_transaction.h"
+#include "neug/transaction/wal/dummy_wal_writer.h"
 #include "test_helpers.h"
 
 namespace {
@@ -626,6 +628,235 @@ TEST_F(CApiTest, GraphReadCachesPredicateResultsOnlyWithinOneRead) {
   C_OK(neug_connection_read_graph(connection, S("links"), S(R"({"limit":2})"),
                                   {}, read, &state, &error));
   EXPECT_EQ(cost->reads, 8u);
+}
+
+TEST_F(CApiTest, GraphReadRepeatedEdgeFiltersAcrossGapsAndWordBoundaries) {
+  Contacts();
+  // Separate statements make physical order independent of how a single
+  // CREATE with several parallel edges is planned.
+  for (int i = 1; i <= 160; ++i) {
+    Query(
+        "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+        "CREATE (a)-[:KNOWS {since:$value}]->(b)",
+        ("{\"value\":" + std::to_string(i) + "}").c_str());
+  }
+  Query("MATCH ()-[e:KNOWS]->() WHERE e.since=146 DELETE e");
+  Query(
+      "CALL project_graph('recent', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since >= $year'})",
+      R"({"year":1})");
+  Query("MATCH (p:Person) RETURN id(p) ORDER BY p.id");
+  struct State {
+    int64_t source, target;
+    std::vector<int64_t> expected;
+    int year = 0;
+    void Check(const neug_graph_view* g, uint8_t dir) {
+      const int64_t root = dir == NEUG_OUTGOING ? source : target;
+      neug_edge_cursor partial{};
+      neug_error* error = nullptr;
+      for (int pass = 0; pass < 2; ++pass) {
+        C_OK(neug_graph_edges(g, root, dir, &partial, &error));
+        neug_graph_edge edge{};
+        uint8_t present;
+        C_OK(neug_graph_edges_next(&partial, &edge, &present, &error));
+        ASSERT_TRUE(present);
+        EXPECT_EQ(edge.weight, expected.front());
+      }
+      // The prefix is now known, but the rest of the row is not. Walk checks
+      // scalar, neighbor and weighted cursors against one another.
+      for (int pass = 0; pass < 2; ++pass) {
+        Walk walk(root, dir);
+        walk.Check(g);
+        EXPECT_FALSE(walk.complete);
+        EXPECT_EQ(walk.bundled_weights, expected);
+        if (year == 60)
+          EXPECT_EQ(walk.runs, (std::vector<size_t>{1, 86, 14}));
+      }
+      // A suspended cursor must survive other scans filling the same pages.
+      auto copy = partial;
+      for (size_t i = 1; i < expected.size(); ++i) {
+        neug_graph_edge edge{};
+        uint8_t present;
+        C_OK(neug_graph_edges_next(&copy, &edge, &present, &error));
+        ASSERT_TRUE(present);
+        EXPECT_EQ(edge.weight, expected[i]);
+      }
+    }
+  } state{Integer(Cell()), Integer(Cell(1)), {}};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    auto& state = *static_cast<State*>(data);
+    state.Check(g, NEUG_OUTGOING);
+    state.Check(g, NEUG_INCOMING);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  // A run starting at 60 crosses a word boundary. With 2024 the next
+  // entire word is rejected, followed by a gap in the final word.
+  for (int year : {1, 60, 72, 2024}) {
+    state.year = year;
+    state.expected = {2024};
+    for (int i = year; i <= 160; ++i) {
+      if (i != 146)
+        state.expected.push_back(i);
+    }
+    const std::string params = "{\"year\":" + std::to_string(year) + "}";
+    C_OK(neug_connection_read_graph(connection, S("recent"), S(params),
+                                    S("since"), read, &state, &error));
+  }
+}
+
+// Keep the allocator backing the writer's new CSR buffers alive until the
+// database has closed. Only the WAL sink is stubbed.
+class GraphInsertTest : public CApiTest {
+ protected:
+  struct Link {
+    int64_t from, to, since;
+  };
+
+  void Insert(const std::vector<Link>& links) {
+    neug::DummyWalWriter wal;
+    auto& vm = db->impl->GetVersionManagerForTest();
+    neug::MvccInsertTransaction tx(
+        neug::SnapshotGuard(db->impl->graph_snapshot_store()), alloc, wal, vm,
+        vm.acquire_insert_timestamp());
+    const auto& schema = db->impl->graph().schema();
+    auto v = schema.get_vertex_label_id("Person");
+    auto e = schema.get_edge_label_id("KNOWS");
+    for (const auto& link : links) {
+      neug::vid_t src, dst;
+      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(link.from), src));
+      ASSERT_TRUE(tx.GetVertexIndex(v, neug::Value::INT64(link.to), dst));
+      const void* prop = nullptr;
+      ASSERT_TRUE(
+          tx.AddEdge(v, src, v, dst, e, {neug::Value::INT64(link.since)}, prop)
+              .ok());
+    }
+    ASSERT_TRUE(tx.Commit());
+  }
+
+  template <class F>
+  void Read(F fn) {
+    auto read = [](const neug_graph_view* graph, void* data, neug_error**) {
+      (*static_cast<F*>(data))(graph);
+      return static_cast<neug_status>(NEUG_OK);
+    };
+    C_OK(neug_connection_read_graph(connection, S("pick"), {}, S("since"), read,
+                                    &fn, &error));
+  }
+
+ private:
+  neug::Allocator alloc{neug::MemoryLevel::kInMemory, ""};
+};
+
+TEST_F(GraphInsertTest, CachedEdgeSpansSurviveConcurrentCommit) {
+  Contacts();
+  Query(
+      "CALL project_graph('pick', ['Person'], "
+      "{'[Person,KNOWS,Person]':'r.since > 0'})");
+  Query("MATCH (p:Person {id:1}) RETURN id(p)");
+  const auto src = Integer(Cell());
+  std::vector<int64_t> expected{2024};  // Contacts creates the first edge.
+  std::vector<Link> initial, added;
+  for (int i = 1; i <= 136; ++i) {
+    initial.push_back({1, 2, i % 2 ? -i : i});
+    if (i % 2 == 0)
+      expected.push_back(i);
+  }
+  ASSERT_NO_FATAL_FAILURE(Insert(initial));
+  for (int i = 0; i < 130; ++i)
+    added.push_back({1, 2, 3000 + i});
+
+  auto check = [&](const neug_graph_view* graph) {
+    Walk walk(src, NEUG_OUTGOING);
+    walk.Check(graph);
+    EXPECT_EQ(walk.bundled_weights, expected);
+  };
+  Read([&](const neug_graph_view* graph) {
+    // Walk scans the row with separate cursors, filling the predicate cache.
+    ASSERT_NO_FATAL_FAILURE(check(graph));
+    neug_edge_cursor cursor{};
+    C_OK(neug_graph_edges(graph, src, NEUG_OUTGOING, &cursor, &error));
+    // Every other edge is rejected, so each span contains one distinct
+    // weight. Pause mid-word and resume the same cursor after publication.
+    neug_edge_span span{};
+    for (size_t i = 0; i < expected.size(); ++i) {
+      if (i == expected.size() / 2) {
+        std::thread writer([&] { Insert(added); });
+        writer.join();
+        ASSERT_FALSE(HasFatalFailure());
+      }
+      C_OK(neug_graph_edges_next_span(&cursor, &span, &error));
+      ASSERT_EQ(span.neighbors.count, 1u);
+      ASSERT_EQ(span.weight_type, NEUG_TYPE_INT64);
+      ASSERT_NE(span.weights, nullptr);
+      int64_t weight;
+      std::memcpy(&weight, span.weights, sizeof(weight));
+      EXPECT_EQ(weight, expected[i]) << "edge " << i;
+    }
+    C_OK(neug_graph_edges_next_span(&cursor, &span, &error));
+    EXPECT_EQ(span.neighbors.count, 0u);
+    check(graph);
+  });
+  ASSERT_FALSE(HasFatalFailure());
+  for (const auto& link : added)
+    expected.push_back(link.since);
+  Read(check);
+}
+
+TEST_F(CApiTest, GraphReadInterleavesCachedEdgePredicatesAndCursors) {
+  Contacts();
+  Query("CREATE REL TABLE LINK(FROM Person TO Person, cost INT32)");
+  for (int cost : {1, 2, 0, 3, 0, 4}) {
+    const auto query =
+        "MATCH (a:Person {id:1}), (b:Person {id:2}) "
+        "CREATE (a)-[:LINK {cost:" +
+        std::to_string(cost) + "}]->(b)";
+    Query(query.c_str());
+  }
+  Query(
+      "CALL project_graph('links', ['Person'], "
+      "{'[Person,LINK,Person]':'r.cost > 0'})");
+  Query("MATCH (a:Person {id:1}) RETURN id(a)");
+  struct State {
+    int64_t source;
+    void Check(const neug_graph_view* g) {
+      neug_error* error = nullptr;
+      for (int pass = 0; pass < 4; ++pass) {
+        neug_edge_cursor cur{};
+        C_OK(neug_graph_edges(g, source, NEUG_OUTGOING, &cur, &error));
+        neug_graph_edge edge{};
+        uint8_t present;
+        C_OK(neug_graph_edges_next(&cur, &edge, &present, &error));
+        ASSERT_TRUE(present);
+        EXPECT_EQ(edge.weight, 1);
+        auto copy = cur;
+        neug_neighbor_span span{};
+        C_OK(neug_graph_neighbors_next_span(&cur, &span, &error));
+        EXPECT_EQ(span.count, 1u);
+        neug_edge_span weighted{};
+        C_OK(neug_graph_edges_next_span(&cur, &weighted, &error));
+        ASSERT_EQ(weighted.neighbors.count, 1u);
+        ASSERT_EQ(weighted.weight_type, NEUG_TYPE_INT32);
+        ASSERT_NE(weighted.weights, nullptr);
+        int32_t cost;
+        std::memcpy(&cost, weighted.weights, sizeof(cost));
+        EXPECT_EQ(cost, 3);
+        C_OK(neug_graph_edges_next(&cur, &edge, &present, &error));
+        ASSERT_TRUE(present);
+        EXPECT_EQ(edge.weight, 4);
+        C_OK(neug_graph_edges_next(&cur, &edge, &present, &error));
+        EXPECT_FALSE(present);
+        C_OK(neug_graph_edges_next(&copy, &edge, &present, &error));
+        ASSERT_TRUE(present);
+        EXPECT_EQ(edge.weight, 2);
+      }
+    }
+  } state{Integer(Cell())};
+  auto read = [](const neug_graph_view* g, void* data, neug_error**) {
+    static_cast<State*>(data)->Check(g);
+    return static_cast<neug_status>(NEUG_OK);
+  };
+  C_OK(neug_connection_read_graph(connection, S("links"), {}, S("cost"), read,
+                                  &state, &error));
 }
 
 TEST_F(CApiTest, GraphReadSharesVertexMembershipAcrossCursorRoles) {
